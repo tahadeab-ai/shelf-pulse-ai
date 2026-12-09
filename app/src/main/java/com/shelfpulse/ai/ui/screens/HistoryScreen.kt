@@ -31,6 +31,7 @@ import com.shelfpulse.ai.data.sync.ConnectorPreset
 import com.shelfpulse.ai.data.sync.SyncConfig
 import com.shelfpulse.ai.data.sync.SyncPreferences
 import com.shelfpulse.ai.domain.model.InventorySession
+import com.shelfpulse.ai.domain.model.totalAuditedUnits
 import com.shelfpulse.ai.ui.components.LanguageSwitcherSegmented
 import com.shelfpulse.ai.ui.components.LanguageSwitcherTopBarButton
 import com.shelfpulse.ai.ui.theme.*
@@ -876,7 +877,7 @@ private fun StoreSummaryBar(
     onExportAllCsv: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val totalUnits = remember(sessions) { sessions.sumOf { it.totalCount } }
+    val totalUnits = remember(sessions) { totalAuditedUnits(sessions) }
     val totalFinancialValue = remember(sessions) {
         sessions.mapNotNull { it.totalFinancialValue }.sum()
     }

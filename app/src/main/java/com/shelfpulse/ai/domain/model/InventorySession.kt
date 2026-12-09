@@ -75,6 +75,9 @@ data class InventorySession(
     }
 }
 
+internal fun totalAuditedUnits(sessions: List<InventorySession>): Long =
+    sessions.sumOf { it.totalCount.toLong() }
+
 data class ShelfScanRecord(
     val id: Long = 0,
     val sessionId: Long,
