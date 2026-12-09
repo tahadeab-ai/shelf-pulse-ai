@@ -53,6 +53,7 @@
     <string name="res_640_hd">640px HD</string>
     <string name="dialog_view_photo">Annotated Shelf Photo</string>
     <string name="view_photo">View Photo</string>
+    <string name="history_delete_session">Delete audit session</string>
     <string name="btn_close">Close</string>
     <string name="txt_video_ready">Video Ready for Audit</string>
     <string name="txt_video_duration">Duration: %1$.1fs (%2$d frames)</string>

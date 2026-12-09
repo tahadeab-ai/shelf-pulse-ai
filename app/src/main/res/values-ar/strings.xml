@@ -54,6 +54,7 @@
     <string name="res_640_hd">640 فائق الدقة</string>
     <string name="dialog_view_photo">صورة الرف الموثقة</string>
     <string name="view_photo">عرض الصورة</string>
+    <string name="history_delete_session">حذف جلسة الجرد</string>
     <string name="btn_close">إغلاق</string>
     <string name="txt_video_ready">الفيديو جاهز للتدقيق</string>
     <string name="txt_video_duration">المدة: %1$.1f ثانية (%2$d إطار)</string>

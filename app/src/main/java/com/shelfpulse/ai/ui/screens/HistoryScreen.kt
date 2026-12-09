@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -158,7 +159,7 @@ fun HistoryScreen(
             },
             title = {
                 Text(
-                    text = "${session.shelfLocation} (${session.totalCount} items)",
+                    text = "${session.shelfLocation} (${stringResource(R.string.txt_items_counted, session.totalCount)})",
                     color = Slate100,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold
@@ -175,7 +176,7 @@ fun HistoryScreen(
                     if (bmp != null) {
                         Image(
                             bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Annotated Shelf Photo",
+                            contentDescription = stringResource(R.string.dialog_view_photo),
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -538,12 +539,12 @@ private fun SessionCard(
                             .fillMaxWidth()
                             .height(130.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { onPhotoClick(session) }
+                            .clickable(role = Role.Button) { onPhotoClick(session) }
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
                             Image(
                                 bitmap = bmp.asImageBitmap(),
-                                contentDescription = "Shelf Photo Thumbnail",
+                                contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -596,7 +597,7 @@ private fun SessionCard(
                 IconButton(onClick = onDelete) {
                     Icon(
                         imageVector = Icons.Default.Delete,
-                        contentDescription = "Delete",
+                        contentDescription = stringResource(R.string.history_delete_session),
                         tint = Rose500,
                         modifier = Modifier.size(20.dp)
                     )
@@ -977,7 +978,7 @@ private fun StoreSummaryBar(
             ) {
                 Icon(
                     imageVector = Icons.Default.FileDownload,
-                    contentDescription = stringResource(R.string.btn_export_all_csv),
+                    contentDescription = null,
                     modifier = Modifier.size(15.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
