@@ -30,6 +30,7 @@ import androidx.core.content.ContextCompat
 import com.shelfpulse.ai.R
 import com.shelfpulse.ai.data.barcode.BarcodeScannerHelper
 import com.shelfpulse.ai.data.remote.OpenFoodFactsClient
+import com.shelfpulse.ai.domain.model.InventoryNumberInput
 import com.shelfpulse.ai.ui.theme.*
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
@@ -53,7 +54,9 @@ fun BarcodeScanSheet(
     var productName by remember { mutableStateOf(initialProductName ?: "") }
     var brand by remember { mutableStateOf("") }
     var expectedStockStr by remember { mutableStateOf(initialExpectedStock?.toString() ?: "") }
-    var unitPriceStr by remember { mutableStateOf(initialUnitPrice?.toString() ?: "") }
+    var unitPriceStr by remember { mutableStateOf(initialUnitPrice?.let(InventoryNumberInput::editablePrice) ?: "") }
+    val expectedStock = remember(expectedStockStr) { InventoryNumberInput.parseStock(expectedStockStr) }
+    val unitPrice = remember(unitPriceStr) { InventoryNumberInput.parsePrice(unitPriceStr) }
 
     var isLiveCameraActive by remember { mutableStateOf(false) }
     var isLookingUp by remember { mutableStateOf(false) }
@@ -278,16 +281,20 @@ fun BarcodeScanSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // Expected Stock & Unit Price
-            Row(
+            // Keep enough width for localized labels and validation at large text sizes.
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedTextField(
                     value = expectedStockStr,
-                    onValueChange = { expectedStockStr = it.filter { char -> char.isDigit() } },
+                    onValueChange = { expectedStockStr = it },
                     label = { Text(stringResource(R.string.lbl_expected_stock)) },
-                    placeholder = { Text("24") },
+                    placeholder = { Text(stringResource(R.string.hint_expected_stock_number)) },
+                    isError = expectedStock == null,
+                    supportingText = if (expectedStock == null) {
+                        { Text(stringResource(R.string.error_expected_stock_number)) }
+                    } else null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Emerald500,
@@ -296,14 +303,18 @@ fun BarcodeScanSheet(
                         unfocusedTextColor = Slate100
                     ),
                     singleLine = true,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth()
                 )
 
                 OutlinedTextField(
                     value = unitPriceStr,
-                    onValueChange = { unitPriceStr = it.filter { char -> char.isDigit() || char == '.' } },
+                    onValueChange = { unitPriceStr = it },
                     label = { Text(stringResource(R.string.lbl_unit_price)) },
-                    placeholder = { Text("1.50") },
+                    placeholder = { Text(stringResource(R.string.hint_unit_price_number)) },
+                    isError = unitPrice == null,
+                    supportingText = if (unitPrice == null) {
+                        { Text(stringResource(R.string.error_unit_price_number)) }
+                    } else null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Emerald500,
@@ -312,7 +323,7 @@ fun BarcodeScanSheet(
                         unfocusedTextColor = Slate100
                     ),
                     singleLine = true,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
 
@@ -334,11 +345,12 @@ fun BarcodeScanSheet(
 
                 Button(
                     onClick = {
-                        val stock = expectedStockStr.toIntOrNull() ?: 0
-                        val price = unitPriceStr.toDoubleOrNull() ?: 0.0
-                        onConfirm(barcode.trim(), productName.trim(), brand.trim(), stock, price)
+                        if (expectedStock != null && unitPrice != null) {
+                            onConfirm(barcode.trim(), productName.trim(), brand.trim(), expectedStock, unitPrice)
+                        }
                     },
-                    enabled = barcode.isNotBlank() || productName.isNotBlank(),
+                    enabled = (barcode.isNotBlank() || productName.isNotBlank()) &&
+                        expectedStock != null && unitPrice != null,
                     colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
