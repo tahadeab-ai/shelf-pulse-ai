@@ -91,6 +91,10 @@
     <string name="lbl_unit_price">سعر الوحدة</string>
     <string name="btn_link_sku_confirm">تأكيد وربط رمز المنتج</string>
     <string name="btn_link_barcode_sku">ربط رمز المنتج</string>
+    <string name="scan_replace_linked_sku">تغيير رمز المنتج المرتبط</string>
+    <string name="scan_clear_linked_sku">إزالة ربط رمز المنتج</string>
+    <string name="scan_show_threshold_controls">إظهار عناصر التحكم في عتبات الكشف</string>
+    <string name="scan_hide_threshold_controls">إخفاء عناصر التحكم في عتبات الكشف</string>
     <string name="lbl_sku_linked">المنتج: %1$s</string>
     <string name="lbl_variance_surplus">+%1$d فائض</string>
     <string name="lbl_variance_shortage">%1$d عجز</string>

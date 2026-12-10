@@ -24,7 +24,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -241,12 +243,20 @@ fun LiveScanScreen(
                 horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (uiState.linkedBarcode != null) {
+                val linkedBarcode = uiState.linkedBarcode
+                if (linkedBarcode != null) {
                     Surface(
                         color = Slate800.copy(alpha = 0.9f),
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, Emerald500),
-                        modifier = Modifier.clickable { showBarcodeSheet = true }
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(
+                                onClickLabel = stringResource(R.string.scan_replace_linked_sku),
+                                role = Role.Button
+                            ) { showBarcodeSheet = true }
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -254,19 +264,27 @@ fun LiveScanScreen(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Icon(Icons.Default.QrCode, contentDescription = null, tint = Emerald400, modifier = Modifier.size(16.dp))
+                            val productName = uiState.linkedProductName?.takeIf { it.isNotBlank() }
                             Text(
-                                text = "${uiState.linkedProductName ?: uiState.linkedBarcode} (${uiState.linkedBarcode})",
+                                text = if (productName != null) "$productName ($linkedBarcode)" else linkedBarcode,
                                 color = Emerald400,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            IconButton(
-                                onClick = { viewModel.clearLinkedProduct() },
-                                modifier = Modifier.size(18.dp)
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear", tint = Slate400, modifier = Modifier.size(14.dp))
-                            }
                         }
+                    }
+                    IconButton(
+                        onClick = { viewModel.clearLinkedProduct() },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = stringResource(R.string.scan_clear_linked_sku),
+                            tint = Slate200,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 } else {
                     OutlinedButton(
@@ -482,7 +500,10 @@ fun LiveScanScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Tune,
-                        contentDescription = null,
+                        contentDescription = stringResource(
+                            if (showSliders) R.string.scan_hide_threshold_controls
+                            else R.string.scan_show_threshold_controls
+                        ),
                         tint = if (showSliders) Slate900 else Slate100
                     )
                 }
