@@ -89,6 +89,10 @@
     <string name="lbl_product_brand">العلامة التجارية (اختياري)</string>
     <string name="lbl_expected_stock">المخزون المتوقع</string>
     <string name="lbl_unit_price">سعر الوحدة</string>
+    <string name="hint_expected_stock_number">٢٤</string>
+    <string name="hint_unit_price_number">١٫٥٠</string>
+    <string name="error_expected_stock_number">أدخل عددًا صحيحًا من ٠ إلى ٢١٤٧٤٨٣٦٤٧ دون فواصل.</string>
+    <string name="error_unit_price_number">أدخل مبلغًا صالحًا غير سالب دون فواصل آلاف (مثل ١٫٥٠).</string>
     <string name="btn_link_sku_confirm">تأكيد وربط رمز المنتج</string>
     <string name="btn_link_barcode_sku">ربط رمز المنتج</string>
     <string name="scan_replace_linked_sku">تغيير رمز المنتج المرتبط</string>

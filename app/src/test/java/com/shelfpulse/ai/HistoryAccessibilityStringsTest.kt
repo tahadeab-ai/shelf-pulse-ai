@@ -23,6 +23,16 @@ class HistoryAccessibilityStringsTest {
         ))
     }
 
+    @Test
+    fun inventoryNumericHintsAndErrorsAreAvailableInEnglishAndArabic() {
+        assertLocalizedLabels(listOf(
+            "hint_expected_stock_number",
+            "hint_unit_price_number",
+            "error_expected_stock_number",
+            "error_unit_price_number"
+        ))
+    }
+
     private fun assertLocalizedLabels(keys: List<String>) {
         val english = readStrings("values")
         val arabic = readStrings("values-ar")

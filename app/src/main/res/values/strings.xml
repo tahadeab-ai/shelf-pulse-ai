@@ -88,6 +88,10 @@
     <string name="lbl_product_brand">Brand (Optional)</string>
     <string name="lbl_expected_stock">Expected Stock</string>
     <string name="lbl_unit_price">Unit Price ($)</string>
+    <string name="hint_expected_stock_number">24</string>
+    <string name="hint_unit_price_number">1.50</string>
+    <string name="error_expected_stock_number">Enter a whole number from 0 to 2147483647, without separators.</string>
+    <string name="error_unit_price_number">Enter a valid non-negative amount, without grouping separators (e.g., 1.50).</string>
     <string name="btn_link_sku_confirm">Confirm &amp; Link SKU</string>
     <string name="btn_link_barcode_sku">Link SKU</string>
     <string name="scan_replace_linked_sku">Change linked SKU</string>
