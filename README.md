@@ -320,6 +320,10 @@ ShelfPulse AI is built on the shoulders of remarkable open-source engineering:
 
 ---
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for test expectations, reporting guidance, and pull request requirements.
+
 ## 📄 License & Compliance
 
 - **Application & Native Engine:** Licensed under the [Apache License, Version 2.0](LICENSE).
