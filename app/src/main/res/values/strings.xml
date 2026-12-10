@@ -90,6 +90,10 @@
     <string name="lbl_unit_price">Unit Price ($)</string>
     <string name="btn_link_sku_confirm">Confirm &amp; Link SKU</string>
     <string name="btn_link_barcode_sku">Link SKU</string>
+    <string name="scan_replace_linked_sku">Change linked SKU</string>
+    <string name="scan_clear_linked_sku">Clear linked SKU</string>
+    <string name="scan_show_threshold_controls">Show detection threshold controls</string>
+    <string name="scan_hide_threshold_controls">Hide detection threshold controls</string>
     <string name="lbl_sku_linked">SKU: %1$s</string>
     <string name="lbl_variance_surplus">+%1$d Surplus</string>
     <string name="lbl_variance_shortage">%1$d Shortage</string>

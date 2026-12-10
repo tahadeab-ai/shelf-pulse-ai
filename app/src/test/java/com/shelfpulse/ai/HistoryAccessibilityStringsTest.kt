@@ -10,10 +10,24 @@ import org.w3c.dom.Element
 class HistoryAccessibilityStringsTest {
     @Test
     fun historyActionLabelsAreAvailableInEnglishAndArabic() {
+        assertLocalizedLabels(listOf("history_delete_session", "view_photo", "dialog_view_photo", "btn_export_all_csv"))
+    }
+
+    @Test
+    fun liveScanActionLabelsAreAvailableInEnglishAndArabic() {
+        assertLocalizedLabels(listOf(
+            "scan_replace_linked_sku",
+            "scan_clear_linked_sku",
+            "scan_show_threshold_controls",
+            "scan_hide_threshold_controls"
+        ))
+    }
+
+    private fun assertLocalizedLabels(keys: List<String>) {
         val english = readStrings("values")
         val arabic = readStrings("values-ar")
 
-        for (key in listOf("history_delete_session", "view_photo", "dialog_view_photo", "btn_export_all_csv")) {
+        for (key in keys) {
             assertTrue("Missing English label for $key", !english[key].isNullOrBlank())
             assertTrue("Missing Arabic label for $key", !arabic[key].isNullOrBlank())
             assertNotEquals("Arabic label should be translated for $key", english[key], arabic[key])
