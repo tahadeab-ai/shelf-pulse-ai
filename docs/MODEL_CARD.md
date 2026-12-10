@@ -6,7 +6,10 @@
 - **Task:** Class-agnostic dense retail product detection and counting
 - **Target Hardware:** Android ARM64 (`arm64-v8a`) mobile edge devices (CPU NEON + Vulkan Compute GPU)
 - **Inference Engine:** Tencent `ncnn` (v20241226) with zero-copy JNI direct byte buffer bindings
-- **Model License:** Apache 2.0 (weights and edge deployment pipeline)
+- **Exported Model License:** Not verified for the exact NCNN files distributed under `models-v1.1.0`. Do not assume that the repository's source-code license applies to those files.
+
+### Provenance & Redistribution
+The documented training recipe references Ultralytics YOLO11 and SKU-110K. [Ultralytics states AGPL-3.0 as the default for its trained models](https://www.ultralytics.com/license); the [SKU-110K maintainers state that the dataset is for academic, non-commercial use](https://github.com/eg4000/SKU110K_CVPR19#dataset). These are upstream terms, not a determination of the license of the exact exported files. Hosting the files in a GitHub Release does not establish redistribution rights. Before distributing a new APK containing weights or publishing the files separately, record the exact base checkpoint, training data, export recipe, file checksums, and applicable licenses or grants.
 
 ---
 
@@ -37,7 +40,7 @@
 
 ## Weights Fetching & Packaging
 
-The binary model parameters and network definition files are distributed via the official GitHub Releases under tag `models-v1.1.0`:
+The historical GitHub Release tagged `models-v1.1.0` lists these files; their availability does not establish permission to redistribute them:
 - `model.ncnn.param`: Network topology and layer definitions (~24 KB)
 - `model.ncnn.bin`: Quantized FP16 weights (~5.8 MB)
 
@@ -108,7 +111,7 @@ For upgrading weights or tailoring to custom retail SKUs, the repository include
 ## Performance Benchmarks (Samsung SM-N970U)
 
 > [!NOTE]
-> Physical device benchmarks were verified on Samsung Galaxy Note 10 (SM-N970U, Exynos 9825 / Mali-G76 MP12) running Android 12 prior to v2.0.1+. Pending re-benchmarking upon device reconnection.
+> These are historical measurements reported for a Samsung Galaxy Note 10 (SM-N970U, Android 12) prior to v2.0.1+. They were not reverified for the current branch or by release preflight.
 
 | Engine Mode | Input Dimension | Inference Time | Total Frame Latency | Effective FPS |
 | :--- | :--- | :--- | :--- | :--- |

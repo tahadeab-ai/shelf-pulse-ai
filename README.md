@@ -6,7 +6,7 @@
 
 **Flagship Offline Edge-AI Android Retail Inventory Counter powered by YOLO11, NCNN C++17, Native SAHI 3x3 Ultra Tiling, ByteTrack-cpp, zxing-cpp Barcode Scanner, In-App Arabic/English Switcher, Shelf Depth Multiplier, Internal Photo Storage with Embedded PDF Reports, Store Summary Bar & Bulk CSV Export, and Pluggable ERP Sync.**
 
-[![Android Release](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-release.yml/badge.svg)](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-release.yml)
+[![Android Release Preflight](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-release.yml/badge.svg)](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-release.yml)
 [![Android CI](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-ci.yml/badge.svg)](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-ci.yml)
 [![GitHub Release](https://img.shields.io/github/v/release/tahadeab-ai/shelf-pulse-ai?color=22c55e&label=release)](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/latest)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/tahadeab-ai/shelf-pulse-ai/blob/main/notebooks/train_yolo11_sku110k_colab.ipynb)
@@ -294,11 +294,13 @@ Train or fine-tune YOLO11 on the universal retail **SKU-110K** dataset with zero
    git clone https://github.com/tahadeab-ai/shelf-pulse-ai.git
    cd shelf-pulse-ai
    ```
-2. Trigger the automated GitHub Actions workflow:
+2. Run the manual GitHub Actions preflight:
    ```bash
-   gh workflow run android-release.yml -f tag_name=v2.4.0
+   gh workflow run android-release.yml
    ```
-3. GitHub Actions builds the native C++17 library using cached NDK r27, NCNN, opencv-mobile, and Eigen, runs all unit tests, and publishes the signed artifact.
+3. Preflight runs native regression tests and Android unit tests, then compiles the release variant without fetching model weights. It does not upload an APK, create a release, or attest that hardware tests passed.
+
+New releases require confirmed model and asset redistribution rights, a production signing identity compatible with existing installs, and runtime verification of the exact candidate on supported Android hardware. The repository's release variant currently uses debug signing; it is not a publishable update. See the [model card](docs/MODEL_CARD.md) for provenance requirements.
 
 ---
 
@@ -321,4 +323,4 @@ ShelfPulse AI is built on the shoulders of remarkable open-source engineering:
 ## 📄 License & Compliance
 
 - **Application & Native Engine:** Licensed under the [Apache License, Version 2.0](LICENSE).
-- **Google Colab Training Notebook:** Utilizes Ultralytics YOLO11, licensed under the GNU Affero General Public License v3.0 (AGPL-3.0). Training is strictly segregated to the cloud notebook to keep the core Android application free from copyleft encumbrance.
+- **Google Colab Training Notebook:** Uses Ultralytics YOLO11 and SKU-110K under their upstream terms. Running training separately does not establish redistribution permission for the exported weights or an APK that bundles them; see the [model card](docs/MODEL_CARD.md).

@@ -1,28 +1,21 @@
-name: Android Release
+name: Android Release Preflight
 
-on:
-  push:
-    tags:
-      - 'v*.*.*'
-  workflow_dispatch:
-    inputs:
-      tag_name:
-        description: 'Release Tag (e.g., v1.0.0)'
-        required: true
-        default: 'v1.0.0'
+on: workflow_dispatch
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    name: Build & Publish Release
+  preflight:
+    name: Build & Test (no publication)
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -59,13 +52,6 @@ jobs:
             -o test_bytetrack
           ./test_bytetrack
 
-      - name: Fetch NCNN Model Weights
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          chmod +x scripts/fetch_models.sh
-          ./scripts/fetch_models.sh models-v1.1.0
-
       - name: Grant Execute Permission to Gradle Wrapper
         run: chmod +x gradlew
 
@@ -75,47 +61,7 @@ jobs:
       - name: Run Unit Tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
-      - name: Build Release APK
+      # Compile the release variant without fetching or verifying model assets.
+      # This variant uses debug signing and must never be published as an update.
+      - name: Build Release Variant (compile only; no publication)
         run: ./gradlew assembleRelease --stacktrace
-
-      - name: Prepare Release Artifacts
-        run: |
-          mkdir -p release_package
-          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            cp app/build/outputs/apk/release/app-release.apk release_package/ShelfPulse-AI-arm64-v8a.apk
-          else
-            cp app/build/outputs/apk/release/app-release-unsigned.apk release_package/ShelfPulse-AI-arm64-v8a.apk
-          fi
-          if [ -f app/src/main/assets/models/model.ncnn.param ]; then
-            cp app/src/main/assets/models/model.ncnn.param release_package/
-            cp app/src/main/assets/models/model.ncnn.bin release_package/
-          fi
-          cd release_package
-          sha256sum * > SHA256SUMS.txt || true
-
-      - name: Determine Tag
-        id: vars
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ github.event.inputs.tag_name }}" >> $GITHUB_OUTPUT
-          else
-            echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.vars.outputs.tag }}
-          name: "ShelfPulse AI ${{ steps.vars.outputs.tag }}"
-          body: |
-            ## ShelfPulse AI ${{ steps.vars.outputs.tag }} Release
-            - **Target:** Android (`arm64-v8a`)
-            - **Vision Engine:** C++17 (YOLO11 NCNN FP16 + Vulkan GPU + ByteTrack-cpp)
-            - **UI Framework:** Kotlin + Jetpack Compose + CameraX (100% Offline)
-            - **Verification:** Tested on physical Android hardware via ADB
-
-            ### Included Artifacts
-            - `ShelfPulse-AI-arm64-v8a.apk`
-            - `model.ncnn.param` & `model.ncnn.bin`
-            - `SHA256SUMS.txt`
-          files: release_package/*
