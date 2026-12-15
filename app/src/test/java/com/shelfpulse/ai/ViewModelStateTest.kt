@@ -3,6 +3,7 @@ package com.shelfpulse.ai
 import com.google.common.truth.Truth.assertThat
 import com.shelfpulse.ai.domain.model.DetectionResult
 import com.shelfpulse.ai.ui.viewmodel.SnapVerifyUiState
+import com.shelfpulse.ai.ui.viewmodel.VideoAuditStatus
 import org.junit.Test
 
 class ViewModelStateTest {
@@ -42,7 +43,8 @@ class ViewModelStateTest {
     fun videoAuditUiState_defaults_areIdle() {
         val state = com.shelfpulse.ai.ui.viewmodel.VideoAuditUiState()
         assertThat(state.isAuditing).isFalse()
-        assertThat(state.isComplete).isFalse()
+        assertThat(state.auditStatus).isEqualTo(VideoAuditStatus.IDLE)
+        assertThat(state.canSave).isFalse()
         assertThat(state.uniqueTrackedCount).isEqualTo(0)
         assertThat(state.depthMultiplier).isEqualTo(1)
         assertThat(state.totalCountWithDepth).isEqualTo(0)
@@ -71,6 +73,9 @@ class ViewModelStateTest {
     @Test
     fun videoAuditUiState_depthAndSkuCalculations() {
         val state = com.shelfpulse.ai.ui.viewmodel.VideoAuditUiState(
+            auditStatus = VideoAuditStatus.COMPLETE,
+            totalFrames = 4,
+            currentFrame = 4,
             uniqueTrackedCount = 20,
             depthMultiplier = 4,
             linkedBarcode = "628700987654",
