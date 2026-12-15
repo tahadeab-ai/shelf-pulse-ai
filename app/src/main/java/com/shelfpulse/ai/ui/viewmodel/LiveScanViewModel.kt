@@ -21,6 +21,8 @@ import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
+enum class LiveFrameStatus { WAITING, READY, FAILED }
+
 data class LiveScanUiState(
     val activeDetections: List<DetectionResult> = emptyList(),
     val frameWidth: Int = 0,
@@ -41,13 +43,16 @@ data class LiveScanUiState(
     val linkedUnitPrice: Double? = null,
     val isSaved: Boolean = false,
     val lastSavedSessionId: Long? = null,
-    val lastCapturedBitmap: Bitmap? = null
+    val lastCapturedBitmap: Bitmap? = null,
+    val frameStatus: LiveFrameStatus = LiveFrameStatus.WAITING
 ) {
     val frontFacings: Int
         get() = cumulativeTrackCount.coerceAtLeast(activeDetections.size)
 
     val totalCountWithDepth: Int
         get() = frontFacings * depthMultiplier.coerceIn(1, 20)
+
+    val canSaveLiveResult: Boolean get() = frameStatus == LiveFrameStatus.READY
 
     val variance: Int?
         get() = linkedExpectedStock?.let { totalCountWithDepth - it }
@@ -98,17 +103,34 @@ class LiveScanViewModel(
             val orientedWidth = if (rotationDegrees == 90 || rotationDegrees == 270) height else width
             val orientedHeight = if (rotationDegrees == 90 || rotationDegrees == 270) width else height
 
-            val (detections, telem) = nativeEngine.detectRgba(
-                rgbaBuffer = rgbaBuffer,
-                width = width,
-                height = height,
-                rowStride = rowStride,
-                rotationDegrees = rotationDegrees,
-                confThresh = _uiState.value.confThresh,
-                nmsThresh = _uiState.value.nmsThresh,
-                enableTracking = true,
-                targetSize = _uiState.value.targetResolution
-            )
+            val result = try {
+                nativeEngine.detectRgba(
+                    rgbaBuffer = rgbaBuffer,
+                    width = width,
+                    height = height,
+                    rowStride = rowStride,
+                    rotationDegrees = rotationDegrees,
+                    confThresh = _uiState.value.confThresh,
+                    nmsThresh = _uiState.value.nmsThresh,
+                    enableTracking = true,
+                    targetSize = _uiState.value.targetResolution
+                )
+            } catch (_: UnsatisfiedLinkError) {
+                null
+            } catch (_: RuntimeException) {
+                null
+            }
+            if (result == null) {
+                _uiState.update {
+                    it.copy(
+                        frameStatus = LiveFrameStatus.FAILED,
+                        activeDetections = emptyList(),
+                        telemetry = Telemetry()
+                    )
+                }
+                return
+            }
+            val (detections, telem) = result
 
             // Track unique cumulative track IDs
             synchronized(seenTrackIds) {
@@ -127,6 +149,7 @@ class LiveScanViewModel(
 
             _uiState.update {
                 it.copy(
+                    frameStatus = LiveFrameStatus.READY,
                     activeDetections = detections,
                     frameWidth = orientedWidth,
                     frameHeight = orientedHeight,
@@ -252,6 +275,7 @@ class LiveScanViewModel(
         nativeEngine.resetTracker()
         _uiState.update {
             it.copy(
+                frameStatus = LiveFrameStatus.WAITING,
                 activeDetections = emptyList(),
                 cumulativeTrackCount = 0,
                 isSaved = false,
@@ -314,6 +338,7 @@ class LiveScanViewModel(
         onComplete: (Long) -> Unit = {}
     ) {
         val state = _uiState.value
+        if (!state.canSaveLiveResult) return
         val snapshotDetections = state.activeDetections
         val capturedBmp = state.lastCapturedBitmap
 

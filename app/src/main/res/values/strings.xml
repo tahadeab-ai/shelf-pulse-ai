@@ -160,4 +160,6 @@
     <string name="lbl_store_summary">Store Summary</string>
     <string name="lbl_total_value">Total Value</string>
     <string name="lbl_sessions_count">Sessions</string>
+    <string name="live_frame_waiting">Waiting for a processed frame</string>
+    <string name="live_frame_failed">Detection failed. Saving is unavailable until a frame is processed.</string>
 </resources>

@@ -49,7 +49,7 @@ class ShelfPulseNativeEngine {
         nmsThresh: Float,
         enableTracking: Boolean,
         targetSize: Int
-    ): FloatArray
+    ): FloatArray?
 
     private external fun nativeDetectYuv(
         yBuffer: ByteBuffer,
@@ -119,7 +119,7 @@ class ShelfPulseNativeEngine {
         nmsThresh: Float = 0.45f,
         enableTracking: Boolean = true,
         targetSize: Int = 320
-    ): Pair<List<DetectionResult>, Telemetry> {
+    ): Pair<List<DetectionResult>, Telemetry>? {
         val rawArray = nativeDetectRgba(
             rgbaBuffer,
             width, height,
@@ -129,6 +129,7 @@ class ShelfPulseNativeEngine {
             enableTracking,
             targetSize
         )
+        if (rawArray == null || !isCompleteLiveRgbaPacket(rawArray)) return null
         return parseRawOutput(rawArray)
     }
 
