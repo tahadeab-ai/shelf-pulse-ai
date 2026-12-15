@@ -1,0 +1,27 @@
+name: Shelf count evaluation
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/evaluate_shelf_counts.py'
+      - 'scripts/tests/test_evaluate_shelf_counts.py'
+      - '.github/workflows/shelf-count-evaluation.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/evaluate_shelf_counts.py'
+      - 'scripts/tests/test_evaluate_shelf_counts.py'
+      - '.github/workflows/shelf-count-evaluation.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s scripts/tests -p test_evaluate_shelf_counts.py
