@@ -163,4 +163,9 @@
     <string name="live_frame_waiting">Waiting for a processed frame</string>
     <string name="live_frame_failed">Detection failed. Saving is unavailable until a frame is processed.</string>
     <string name="photo_scan_failed">This photo scan did not finish. Retake the photo, import another image, or try a different scan mode.</string>
+    <string name="video_audit_loading">Preparing video…</string>
+    <string name="video_audit_failed">Could not process the video. Try another clip.</string>
+    <string name="video_audit_partial">The video audit did not finish. Partial counts cannot be saved.</string>
+    <string name="video_audit_cancelled">Video audit cancelled. No result was saved.</string>
+    <string name="video_audit_sample_progress">Samples processed: %1$d of %2$d</string>
 </resources>
