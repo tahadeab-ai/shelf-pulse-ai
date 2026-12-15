@@ -161,4 +161,6 @@
     <string name="lbl_store_summary">ملخص المتجر</string>
     <string name="lbl_total_value">القيمة الإجمالية</string>
     <string name="lbl_sessions_count">الجلسات</string>
+    <string name="live_frame_waiting">بانتظار اكتمال معالجة إطار</string>
+    <string name="live_frame_failed">تعذّر الكشف. لا يمكن الحفظ حتى تنجح معالجة إطار.</string>
 </resources>

@@ -151,13 +151,13 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeDetectRgba(
     shelfpulse::StageTimings timings;
     if (!g_detector) {
         LOGE("nativeDetectRgba called before nativeInit()");
-        return pack_detections_to_jfloat_array(env, {}, timings, false);
+        return nullptr;
     }
 
     const auto* rgba_ptr = static_cast<const uint8_t*>(env->GetDirectBufferAddress(rgba_buffer));
     if (!rgba_ptr) {
         LOGE("rgba_buffer direct address is null");
-        return pack_detections_to_jfloat_array(env, {}, timings, false);
+        return nullptr;
     }
 
     auto prep_start = std::chrono::high_resolution_clock::now();
@@ -168,7 +168,7 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeDetectRgba(
         width, height, row_stride, rotation_degrees, s_rgba_contiguous, s_rotated_rgba);
     if (!packed.data) {
         LOGE("Invalid direct RGBA buffer dimensions or capacity");
-        return pack_detections_to_jfloat_array(env, {}, timings, false);
+        return nullptr;
     }
 
     shelfpulse::ImageFrame frame;
@@ -185,6 +185,7 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeDetectRgba(
     std::vector<shelfpulse::Detection> detections = g_detector->detect(
         frame, conf_thresh, nms_thresh, target_size, &timings
     );
+    if (!timings.single_frame_valid) return nullptr;
     timings.preprocess_ms += native_prep_ms;
 
     if (enable_tracking && g_tracker) {

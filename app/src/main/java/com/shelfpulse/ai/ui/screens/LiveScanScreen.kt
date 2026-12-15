@@ -201,7 +201,7 @@ fun LiveScanScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "${uiState.frontFacings}",
+                            text = if (uiState.canSaveLiveResult) "${uiState.frontFacings}" else "—",
                             color = Cyan400,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold
@@ -235,6 +235,17 @@ fun LiveScanScreen(
                         )
                     }
                 }
+            }
+
+            if (!uiState.canSaveLiveResult) {
+                Text(
+                    text = stringResource(
+                        if (uiState.frameStatus == com.shelfpulse.ai.ui.viewmodel.LiveFrameStatus.FAILED)
+                            R.string.live_frame_failed else R.string.live_frame_waiting
+                    ),
+                    color = Amber500,
+                    modifier = Modifier.background(Slate900, RoundedCornerShape(8.dp)).padding(8.dp)
+                )
             }
 
             // Link SKU Chip / Button Row
@@ -479,6 +490,7 @@ fun LiveScanScreen(
                 }
 
                 Button(
+                    enabled = uiState.canSaveLiveResult,
                     onClick = {
                         viewModel.updateCapturedBitmap(previewViewRef?.bitmap)
                         showSaveDialog = true
@@ -510,8 +522,12 @@ fun LiveScanScreen(
             }
         }
 
+        LaunchedEffect(uiState.canSaveLiveResult) {
+            if (!uiState.canSaveLiveResult) showSaveDialog = false
+        }
+
         // Save Live Scan Session Dialog
-        if (showSaveDialog) {
+        if (showSaveDialog && uiState.canSaveLiveResult) {
             AlertDialog(
                 onDismissRequest = { showSaveDialog = false },
                 containerColor = Slate800,

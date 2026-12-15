@@ -186,7 +186,7 @@ void Yolo11Ncnn::nms_sorted_bboxes(const std::vector<Detection>& bboxes, std::ve
     }
 }
 
-void Yolo11Ncnn::decode_detections(
+bool Yolo11Ncnn::decode_detections(
     const ncnn::Mat& out0,
     const LetterboxInfo& info,
     int offset_x,
@@ -196,6 +196,8 @@ void Yolo11Ncnn::decode_detections(
     float conf_thresh,
     int active_target_size,
     std::vector<Detection>& candidates) {
+
+    if (out0.empty() || out0.elempack != 1 || out0.elemsize != sizeof(float)) return false;
 
     // Check if raw dynamic multi-stride tensor from PNNX export: [N, 64 + C]
     // where w = 64 bbox reg + C class scores (65 for SKU-110K 1-class), h = N anchors (2100 or 8400)
@@ -215,7 +217,7 @@ void Yolo11Ncnn::decode_detections(
             if (pred_row_offset + num_grid > out0.h) {
                 LOGW("Grid overflow in stride %d: offset %d + grid %d > total %d",
                      stride, pred_row_offset, num_grid, out0.h);
-                break;
+                return false;
             }
 
             for (int y = 0; y < num_grid_y; y++) {
@@ -308,12 +310,12 @@ void Yolo11Ncnn::decode_detections(
             }
         } else {
             LOGE("Unexpected out0 dimension count: %d", out0.dims);
-            return;
+            return false;
         }
 
         if (num_classes <= 0 || num_anchors <= 0) {
             LOGE("Invalid tensor shape parsed: num_classes=%d, num_anchors=%d", num_classes, num_anchors);
-            return;
+            return false;
         }
 
         candidates.reserve(candidates.size() + num_anchors / 4);
@@ -393,6 +395,7 @@ void Yolo11Ncnn::decode_detections(
             candidates.emplace_back(norm_x1, norm_y1, norm_x2, norm_y2, max_score, best_class, -1);
         }
     }
+    return true;
 }
 
 std::vector<Detection> Yolo11Ncnn::detect(const ImageFrame& frame, float conf_thresh, float nms_thresh, int target_size, StageTimings* timings) {
@@ -422,9 +425,11 @@ std::vector<Detection> Yolo11Ncnn::detect(const ImageFrame& frame, float conf_th
     }
 
     // Apply letterbox preprocessing
+    if (in_rgb.empty()) return {};
     LetterboxInfo info;
     ncnn::Mat in_letterboxed;
     preprocess_letterbox(in_rgb, in_letterboxed, info, active_target_size);
+    if (in_letterboxed.empty()) return {};
 
     // Normalize: scale [0, 255] to [0.0, 1.0]
     const float norm_vals[3] = {1 / 255.0f, 1 / 255.0f, 1 / 255.0f};
@@ -438,7 +443,10 @@ std::vector<Detection> Yolo11Ncnn::detect(const ImageFrame& frame, float conf_th
     // Run inference
     auto inf_start = std::chrono::high_resolution_clock::now();
     ncnn::Extractor ex = net_.create_extractor();
-    ex.input("in0", in_letterboxed);
+    if (ex.input("in0", in_letterboxed) != 0) {
+        LOGE("Failed to bind NCNN input 'in0'");
+        return {};
+    }
 
     ncnn::Mat out0;
     int ret = ex.extract("out0", out0);
@@ -448,7 +456,11 @@ std::vector<Detection> Yolo11Ncnn::detect(const ImageFrame& frame, float conf_th
     }
 
     std::vector<Detection> candidates;
-    decode_detections(out0, info, 0, 0, frame.width, frame.height, conf_thresh, active_target_size, candidates);
+    if (!decode_detections(out0, info, 0, 0, frame.width, frame.height, conf_thresh, active_target_size, candidates)) {
+        LOGE("Unsupported or incomplete detection output");
+        return {};
+    }
+    if (timings) timings->single_frame_valid = true;
 
     auto inf_end = std::chrono::high_resolution_clock::now();
     if (timings) {

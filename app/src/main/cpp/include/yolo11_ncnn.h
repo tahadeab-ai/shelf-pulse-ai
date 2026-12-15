@@ -34,7 +34,7 @@ private:
     };
 
     void preprocess_letterbox(const ncnn::Mat& in, ncnn::Mat& out, LetterboxInfo& info, int target_size);
-    void decode_detections(
+    bool decode_detections(
         const ncnn::Mat& out0,
         const LetterboxInfo& info,
         int offset_x,
