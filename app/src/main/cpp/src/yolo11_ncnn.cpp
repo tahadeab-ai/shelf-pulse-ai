@@ -517,7 +517,7 @@ std::vector<Detection> Yolo11Ncnn::detect_tiled(
 
     int W = frame.width;
     int H = frame.height;
-    if (W <= 0 || H <= 0) return {};
+    if (!frame.data || W <= 0 || H <= 0) return {};
 
     auto prep_start = std::chrono::high_resolution_clock::now();
 
@@ -532,6 +532,8 @@ std::vector<Detection> Yolo11Ncnn::detect_tiled(
         LOGE("Unsupported frame channel count: %d", frame.channels);
         return {};
     }
+
+    if (in_rgb.empty()) return {};
 
     int grid = (grid_size >= 3) ? 3 : 2;
     float overlap = std::clamp(overlap_ratio, 0.05f, 0.50f);
@@ -596,9 +598,12 @@ std::vector<Detection> Yolo11Ncnn::detect_tiled(
             ncnn::copy_cut_border(in_rgb, patch_rgb, top, bottom, left, right);
         }
 
+        if (patch_rgb.empty()) return {};
+
         LetterboxInfo info;
         ncnn::Mat in_letterboxed;
         preprocess_letterbox(patch_rgb, in_letterboxed, info, 640);
+        if (in_letterboxed.empty()) return {};
         in_letterboxed.substract_mean_normalize(nullptr, norm_vals);
 
         auto t_prep_end = std::chrono::high_resolution_clock::now();
@@ -606,15 +611,21 @@ std::vector<Detection> Yolo11Ncnn::detect_tiled(
 
         auto t_inf_start = std::chrono::high_resolution_clock::now();
         ncnn::Extractor ex = net_.create_extractor();
-        ex.input("in0", in_letterboxed);
+        if (ex.input("in0", in_letterboxed) != 0) {
+            LOGE("Cannot bind tiled NCNN input");
+            return {};
+        }
 
         ncnn::Mat out0;
         int ret = ex.extract("out0", out0);
         auto t_inf_end = std::chrono::high_resolution_clock::now();
         total_infer_ms += std::chrono::duration<float, std::milli>(t_inf_end - t_inf_start).count();
 
-        if (ret == 0) {
-            decode_detections(out0, info, tile.x, tile.y, W, H, conf_thresh, 640, all_candidates);
+        if (ret != 0 ||
+            !decode_detections(out0, info, tile.x, tile.y, W, H, conf_thresh, 640, all_candidates)) {
+            // A partial tile set does not represent a completed shelf scan.
+            LOGE("Tiled NCNN inference did not complete (extract=%d)", ret);
+            return {};
         }
     }
 
@@ -642,6 +653,7 @@ std::vector<Detection> Yolo11Ncnn::detect_tiled(
     float total_ms = std::chrono::duration<float, std::milli>(total_end - total_start).count();
 
     if (timings) {
+        timings->tiled_scan_valid = true;
         timings->preprocess_ms = total_prep_ms;
         timings->infer_ms = total_infer_ms;
         timings->nms_ms = nms_ms;

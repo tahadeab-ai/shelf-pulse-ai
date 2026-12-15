@@ -163,4 +163,5 @@
     <string name="lbl_sessions_count">الجلسات</string>
     <string name="live_frame_waiting">بانتظار اكتمال معالجة إطار</string>
     <string name="live_frame_failed">تعذّر الكشف. لا يمكن الحفظ حتى تنجح معالجة إطار.</string>
+    <string name="photo_scan_failed">لم يكتمل تحليل الصورة. أعد التقاطها أو استورد صورة أخرى أو جرّب وضع مسح مختلفًا.</string>
 </resources>

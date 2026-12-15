@@ -29,7 +29,7 @@ class ShelfPulseNativeEngine {
         nmsThresh: Float,
         enableTracking: Boolean,
         targetSize: Int
-    ): FloatArray
+    ): FloatArray?
 
     private external fun nativeDetectBitmapTiled(
         bitmap: Bitmap,
@@ -37,7 +37,7 @@ class ShelfPulseNativeEngine {
         nmsThresh: Float,
         overlapRatio: Float,
         gridSize: Int
-    ): FloatArray
+    ): FloatArray?
 
     private external fun nativeDetectRgba(
         rgbaBuffer: ByteBuffer,
@@ -87,16 +87,25 @@ class ShelfPulseNativeEngine {
         }
     }
 
+    // Compatibility wrapper for Video Audit until its completion gate also handles failures.
     fun detectBitmap(
         bitmap: Bitmap,
         confThresh: Float = 0.40f,
         nmsThresh: Float = 0.45f,
         enableTracking: Boolean = false,
         targetSize: Int = 640
-    ): Pair<List<DetectionResult>, Telemetry> {
-        val rawArray = nativeDetectBitmap(bitmap, confThresh, nmsThresh, enableTracking, targetSize)
-        return parseRawOutput(rawArray)
-    }
+    ): Pair<List<DetectionResult>, Telemetry> =
+        detectBitmapOrNull(bitmap, confThresh, nmsThresh, enableTracking, targetSize)
+            ?: Pair(emptyList(), Telemetry())
+
+    internal fun detectBitmapOrNull(
+        bitmap: Bitmap,
+        confThresh: Float,
+        nmsThresh: Float,
+        enableTracking: Boolean = false,
+        targetSize: Int = 640
+    ): Pair<List<DetectionResult>, Telemetry>? =
+        parseCompleteOutput(nativeDetectBitmap(bitmap, confThresh, nmsThresh, enableTracking, targetSize))
 
     fun detectBitmapTiled(
         bitmap: Bitmap,
@@ -104,10 +113,8 @@ class ShelfPulseNativeEngine {
         nmsThresh: Float = 0.45f,
         overlapRatio: Float = 0.20f,
         gridSize: Int = 2
-    ): Pair<List<DetectionResult>, Telemetry> {
-        val rawArray = nativeDetectBitmapTiled(bitmap, confThresh, nmsThresh, overlapRatio, gridSize)
-        return parseRawOutput(rawArray)
-    }
+    ): Pair<List<DetectionResult>, Telemetry>? =
+        parseCompleteOutput(nativeDetectBitmapTiled(bitmap, confThresh, nmsThresh, overlapRatio, gridSize))
 
     fun detectRgba(
         rgbaBuffer: ByteBuffer,
@@ -129,9 +136,11 @@ class ShelfPulseNativeEngine {
             enableTracking,
             targetSize
         )
-        if (rawArray == null || !isCompleteLiveRgbaPacket(rawArray)) return null
-        return parseRawOutput(rawArray)
+        return parseCompleteOutput(rawArray)
     }
+
+    private fun parseCompleteOutput(raw: FloatArray?): Pair<List<DetectionResult>, Telemetry>? =
+        if (raw != null && isCompleteLiveRgbaPacket(raw)) parseRawOutput(raw) else null
 
     fun detectYuv(
         yBuffer: ByteBuffer,

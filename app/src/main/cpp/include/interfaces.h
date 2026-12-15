@@ -41,6 +41,7 @@ struct StageTimings {
     int raw_box_count;
     int merged_box_count;
     bool single_frame_valid = false;
+    bool tiled_scan_valid = false;
 
     StageTimings()
         : preprocess_ms(0.0f),

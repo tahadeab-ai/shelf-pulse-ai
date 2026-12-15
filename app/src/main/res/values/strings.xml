@@ -162,4 +162,5 @@
     <string name="lbl_sessions_count">Sessions</string>
     <string name="live_frame_waiting">Waiting for a processed frame</string>
     <string name="live_frame_failed">Detection failed. Saving is unavailable until a frame is processed.</string>
+    <string name="photo_scan_failed">This photo scan did not finish. Retake the photo, import another image, or try a different scan mode.</string>
 </resources>
