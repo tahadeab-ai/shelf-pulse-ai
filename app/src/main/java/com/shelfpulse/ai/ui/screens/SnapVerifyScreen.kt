@@ -47,6 +47,7 @@ import com.shelfpulse.ai.ui.components.ImageImportHelper
 import com.shelfpulse.ai.ui.components.InteractiveBoundingBoxCanvas
 import com.shelfpulse.ai.ui.components.LanguageSwitcherTopBarButton
 import com.shelfpulse.ai.ui.theme.*
+import com.shelfpulse.ai.ui.viewmodel.PhotoScanStatus
 import com.shelfpulse.ai.ui.viewmodel.ScanMode
 import com.shelfpulse.ai.ui.viewmodel.SnapVerifyViewModel
 import java.util.concurrent.Executors
@@ -61,7 +62,7 @@ fun SnapVerifyScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsState()
 
-    var showSaveDialog by remember { mutableStateOf(false) }
+    var showSaveDialog by remember(uiState.capturedBitmap, uiState.scanMode) { mutableStateOf(false) }
     var showBarcodeSheet by remember { mutableStateOf(false) }
     var shelfInput by remember { mutableStateOf("") }
     var notesInput by remember { mutableStateOf("") }
@@ -313,8 +314,8 @@ fun SnapVerifyScreen(
                                 onDepthChange = { viewModel.setDepthMultiplier(it) }
                             )
 
-                            // Products / Units Badge
-                            Surface(
+                            // A failed or unfinished scan has no count.
+                            if (uiState.canSaveResult) Surface(
                                 color = Slate800,
                                 shape = RoundedCornerShape(14.dp),
                                 border = androidx.compose.foundation.BorderStroke(1.5.dp, Emerald500)
@@ -353,6 +354,14 @@ fun SnapVerifyScreen(
                                     }
                                 }
                             }
+                        }
+
+                        if (uiState.scanStatus == PhotoScanStatus.FAILED) {
+                            Text(
+                                text = stringResource(R.string.photo_scan_failed),
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
 
                         // Row 2: [Labels] Compact Toggle & Confidence Threshold Live Slider
@@ -667,6 +676,7 @@ fun SnapVerifyScreen(
                         // Save Session
                         Button(
                             onClick = { showSaveDialog = true },
+                            enabled = uiState.canSaveResult,
                             colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
@@ -698,7 +708,7 @@ fun SnapVerifyScreen(
         }
 
         // Save Session Dialog
-        if (showSaveDialog) {
+        if (showSaveDialog && uiState.canSaveResult) {
             AlertDialog(
                 onDismissRequest = { showSaveDialog = false },
                 containerColor = Slate800,

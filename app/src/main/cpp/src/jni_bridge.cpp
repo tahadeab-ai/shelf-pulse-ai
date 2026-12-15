@@ -221,24 +221,24 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeDetectBitmap(
     shelfpulse::StageTimings timings;
     if (!g_detector) {
         LOGE("nativeDetectBitmap called before nativeInit()");
-        return pack_detections_to_jfloat_array(env, {}, timings, false);
+        return nullptr;
     }
 
     AndroidBitmapInfo info;
     if (AndroidBitmap_getInfo(env, bitmap, &info) < 0) {
         LOGE("Failed to get AndroidBitmapInfo");
-        return pack_detections_to_jfloat_array(env, {}, timings, false);
+        return nullptr;
     }
 
     if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
         LOGE("nativeDetectBitmap: Unsupported bitmap format %d (expected RGBA_8888 = 1)", info.format);
-        return pack_detections_to_jfloat_array(env, {}, timings, false);
+        return nullptr;
     }
 
     void* pixels = nullptr;
     if (AndroidBitmap_lockPixels(env, bitmap, &pixels) < 0) {
         LOGE("Failed to lock bitmap pixels");
-        return pack_detections_to_jfloat_array(env, {}, timings, false);
+        return nullptr;
     }
 
     shelfpulse::ImageFrame frame;
@@ -254,7 +254,7 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeDetectBitmap(
         frame, conf_thresh, nms_thresh, active_target, &timings
     );
 
-    if (enable_tracking && g_tracker) {
+    if (timings.single_frame_valid && enable_tracking && g_tracker) {
         auto trk_start = std::chrono::high_resolution_clock::now();
         detections = g_tracker->update(detections);
         auto trk_end = std::chrono::high_resolution_clock::now();
@@ -265,6 +265,7 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeDetectBitmap(
     timings.total_ms = std::chrono::duration<float, std::milli>(end_time - start_time).count();
 
     AndroidBitmap_unlockPixels(env, bitmap);
+    if (!timings.single_frame_valid) return nullptr;
 
     return pack_detections_to_jfloat_array(env, detections, timings, g_detector->is_gpu_active());
 }
@@ -285,24 +286,24 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeDetectBitmapTil
     shelfpulse::StageTimings timings;
     if (!g_detector) {
         LOGE("nativeDetectBitmapTiled called before nativeInit()");
-        return pack_detections_to_jfloat_array(env, {}, timings, false);
+        return nullptr;
     }
 
     AndroidBitmapInfo info;
     if (AndroidBitmap_getInfo(env, bitmap, &info) < 0) {
         LOGE("Failed to get AndroidBitmapInfo in nativeDetectBitmapTiled");
-        return pack_detections_to_jfloat_array(env, {}, timings, false);
+        return nullptr;
     }
 
     if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
         LOGE("nativeDetectBitmapTiled: Unsupported bitmap format %d (expected RGBA_8888 = 1)", info.format);
-        return pack_detections_to_jfloat_array(env, {}, timings, false);
+        return nullptr;
     }
 
     void* pixels = nullptr;
     if (AndroidBitmap_lockPixels(env, bitmap, &pixels) < 0) {
         LOGE("Failed to lock bitmap pixels in nativeDetectBitmapTiled");
-        return pack_detections_to_jfloat_array(env, {}, timings, false);
+        return nullptr;
     }
 
     shelfpulse::ImageFrame frame;
@@ -322,6 +323,7 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeDetectBitmapTil
     timings.total_ms = std::chrono::duration<float, std::milli>(end_time - start_time).count();
 
     AndroidBitmap_unlockPixels(env, bitmap);
+    if (!timings.tiled_scan_valid) return nullptr;
 
     return pack_detections_to_jfloat_array(env, detections, timings, g_detector->is_gpu_active());
 }
