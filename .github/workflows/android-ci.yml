@@ -52,6 +52,14 @@ jobs:
             -o test_bytetrack
           ./test_bytetrack
 
+      - name: Verify CameraX to NCNN RGBA rotation mapping
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror \
+            -Iapp/src/main/cpp/include \
+            app/src/main/cpp/tests/test_rgba_rotation.cpp \
+            -o test_rgba_rotation
+          ./test_rgba_rotation
+
       - name: Fetch NCNN Model Weights
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

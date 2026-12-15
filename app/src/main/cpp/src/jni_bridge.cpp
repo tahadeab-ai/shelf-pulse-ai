@@ -10,6 +10,7 @@
 
 #include "yolo11_ncnn.h"
 #include "bytetrack_wrapper.h"
+#include "rgba_rotation.h"
 
 #define TAG "ShelfPulseNative"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -174,24 +175,15 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeDetectRgba(
         src_rgba = s_rgba_contiguous.data();
     }
 
-    // 2. Fused Upright Rotation via ncnn::kanna_rotate_c4
-    int cur_w = width;
-    int cur_h = height;
-    if (rotation_degrees == 90) {
-        cur_w = height;
-        cur_h = width;
+    // CameraX sends clockwise degrees; NCNN accepts EXIF orientation codes.
+    const auto rotation = shelfpulse::rgba_rotation_plan(rotation_degrees, width, height);
+    const int cur_w = rotation.width;
+    const int cur_h = rotation.height;
+    if (rotation.ncnn_orientation != 1) {
         s_rotated_rgba.resize(cur_w * cur_h * 4);
-        ncnn::kanna_rotate_c4(src_rgba, width, height, s_rotated_rgba.data(), cur_w, cur_h, 1);
-        src_rgba = s_rotated_rgba.data();
-    } else if (rotation_degrees == 180) {
-        s_rotated_rgba.resize(cur_w * cur_h * 4);
-        ncnn::kanna_rotate_c4(src_rgba, width, height, s_rotated_rgba.data(), cur_w, cur_h, 2);
-        src_rgba = s_rotated_rgba.data();
-    } else if (rotation_degrees == 270) {
-        cur_w = height;
-        cur_h = width;
-        s_rotated_rgba.resize(cur_w * cur_h * 4);
-        ncnn::kanna_rotate_c4(src_rgba, width, height, s_rotated_rgba.data(), cur_w, cur_h, 3);
+        ncnn::kanna_rotate_c4(
+            src_rgba, width, height, s_rotated_rgba.data(),
+            cur_w, cur_h, rotation.ncnn_orientation);
         src_rgba = s_rotated_rgba.data();
     }
 
