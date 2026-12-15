@@ -10,6 +10,7 @@
 
 #include "yolo11_ncnn.h"
 #include "bytetrack_wrapper.h"
+#include "rgba_preprocess.h"
 
 #define TAG "ShelfPulseNative"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -161,46 +162,21 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeDetectRgba(
 
     auto prep_start = std::chrono::high_resolution_clock::now();
 
-    // 1. Stride compensation using reusable buffer
-    const uint8_t* src_rgba = rgba_ptr;
-    int expected_stride = width * 4;
-    if (row_stride != expected_stride) {
-        s_rgba_contiguous.resize(width * height * 4);
-        for (int r = 0; r < height; r++) {
-            memcpy(s_rgba_contiguous.data() + r * expected_stride,
-                   rgba_ptr + r * row_stride,
-                   expected_stride);
-        }
-        src_rgba = s_rgba_contiguous.data();
-    }
-
-    // 2. Fused Upright Rotation via ncnn::kanna_rotate_c4
-    int cur_w = width;
-    int cur_h = height;
-    if (rotation_degrees == 90) {
-        cur_w = height;
-        cur_h = width;
-        s_rotated_rgba.resize(cur_w * cur_h * 4);
-        ncnn::kanna_rotate_c4(src_rgba, width, height, s_rotated_rgba.data(), cur_w, cur_h, 1);
-        src_rgba = s_rotated_rgba.data();
-    } else if (rotation_degrees == 180) {
-        s_rotated_rgba.resize(cur_w * cur_h * 4);
-        ncnn::kanna_rotate_c4(src_rgba, width, height, s_rotated_rgba.data(), cur_w, cur_h, 2);
-        src_rgba = s_rotated_rgba.data();
-    } else if (rotation_degrees == 270) {
-        cur_w = height;
-        cur_h = width;
-        s_rotated_rgba.resize(cur_w * cur_h * 4);
-        ncnn::kanna_rotate_c4(src_rgba, width, height, s_rotated_rgba.data(), cur_w, cur_h, 3);
-        src_rgba = s_rotated_rgba.data();
+    const jlong available = env->GetDirectBufferCapacity(rgba_buffer);
+    const auto packed = shelfpulse::prepare_rgba_frame(
+        rgba_ptr, available > 0 ? static_cast<std::size_t>(available) : 0,
+        width, height, row_stride, rotation_degrees, s_rgba_contiguous, s_rotated_rgba);
+    if (!packed.data) {
+        LOGE("Invalid direct RGBA buffer dimensions or capacity");
+        return pack_detections_to_jfloat_array(env, {}, timings, false);
     }
 
     shelfpulse::ImageFrame frame;
-    frame.data = src_rgba;
-    frame.width = cur_w;
-    frame.height = cur_h;
+    frame.data = packed.data;
+    frame.width = packed.width;
+    frame.height = packed.height;
     frame.channels = 4; // RGBA_8888
-    frame.step = cur_w * 4;
+    frame.step = packed.width * 4;
     frame.rotation_degrees = 0;
 
     auto prep_end = std::chrono::high_resolution_clock::now();

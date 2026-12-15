@@ -52,6 +52,36 @@ jobs:
             -o test_bytetrack
           ./test_bytetrack
 
+      - name: Verify CameraX to NCNN RGBA rotation mapping
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror \
+            -Iapp/src/main/cpp/include \
+            app/src/main/cpp/tests/test_rgba_rotation.cpp \
+            -o test_rgba_rotation
+          ./test_rgba_rotation
+
+      - name: Compare CameraX RGBA preprocessing with reference pixels
+        env:
+          NCNN_SOURCE_REV: 7e36d25cb153092ba87a60530455c7376fedf452 # 20261020
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          curl --fail --silent --show-error --location --retry 2 \
+            "https://codeload.github.com/Tencent/ncnn/tar.gz/${NCNN_SOURCE_REV}" -o "$work/ncnn.tar.gz"
+          mkdir "$work/ncnn"
+          tar -xzf "$work/ncnn.tar.gz" -C "$work/ncnn" --strip-components=1
+          # Configure required headers only; do not build a second native SDK.
+          cmake -S "$work/ncnn" -B "$work/config" -DNCNN_VULKAN=OFF \
+            -DNCNN_PIXEL_ROTATE=ON -DNCNN_OPENMP=OFF -DNCNN_RUNTIME_CPU=OFF \
+            -DNCNN_BUILD_TOOLS=OFF -DNCNN_BUILD_EXAMPLES=OFF -DNCNN_BUILD_BENCHMARK=OFF
+          g++ -std=c++17 -O2 -I"$work/ncnn/src" -I"$work/config/src" \
+            -c "$work/ncnn/src/mat_pixel_rotate.cpp" -o "$work/rotate.o"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror \
+            -Iapp/src/main/cpp/include -isystem "$work/ncnn/src" -isystem "$work/config/src" \
+            app/src/main/cpp/tests/test_rgba_preprocess.cpp "$work/rotate.o" -o "$work/test"
+          "$work/test"
+
       - name: Fetch NCNN Model Weights
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
