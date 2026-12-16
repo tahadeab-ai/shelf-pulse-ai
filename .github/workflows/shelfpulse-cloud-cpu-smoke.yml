@@ -199,8 +199,9 @@ jobs:
           grep -F 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-instrumentation.log"
           adb shell am instrument -w -r -e class com.shelfpulse.ai.ShelfPulsePublicPhotoSmokeTest \
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-public-photo.log"
-          adb logcat -d -s ShelfPulsePhotoQA:I > "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
-          cat "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          adb logcat -d -s ShelfPulsePhotoQA:I ShelfPulseNative:I > "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -E 'SHELFPULSE_PUBLIC_PHOTO|SHELFPULSE_NATIVE_PARITY|SHELFPULSE_DECODE' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'SHELFPULSE_DECODE frame=285x98' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
           grep -F 'SHELFPULSE_PUBLIC_PHOTO fixture=public-empty-shelf.png expected=0 observed=' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
           grep -F 'SHELFPULSE_PUBLIC_PHOTO fixture=public-one-facing.png expected=1 observed=' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
           grep -F 'SHELFPULSE_NATIVE_PARITY fixture=public-empty-shelf.png' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"

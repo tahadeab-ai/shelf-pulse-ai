@@ -34,7 +34,8 @@ android {
                 arguments(
                     "-DANDROID_STL=c++_static",
                     "-DANDROID_ARM_NEON=ON",
-                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+                    "-DSHELFPULSE_CLOUD_PHOTO_DIAGNOSTICS=${if (shelfPulseEmulatorSmoke.get()) "ON" else "OFF"}"
                 )
             }
         }

@@ -199,6 +199,18 @@ bool Yolo11Ncnn::decode_detections(
 
     if (out0.empty() || out0.elempack != 1 || out0.elemsize != sizeof(float)) return false;
 
+#ifdef SHELFPULSE_CLOUD_PHOTO_DIAGNOSTICS
+    const auto before = candidates.size();
+    int finite_scores = 0;
+    int above_threshold = 0;
+    float max_confidence = 0.0f;
+    auto observe_score = [&](float confidence) {
+        if (!std::isfinite(confidence)) return;
+        ++finite_scores;
+        max_confidence = std::max(max_confidence, confidence);
+        if (confidence >= conf_thresh) ++above_threshold;
+    };
+#endif
     // Check if raw dynamic multi-stride tensor from PNNX export: [N, 64 + C]
     // where w = 64 bbox reg + C class scores (65 for SKU-110K 1-class), h = N anchors (2100 or 8400)
     if (out0.dims == 2 && out0.w >= 65) {
@@ -236,6 +248,9 @@ bool Yolo11Ncnn::decode_detections(
                     }
 
                     float score = sigmoid(max_score);
+#ifdef SHELFPULSE_CLOUD_PHOTO_DIAGNOSTICS
+                    observe_score(score);
+#endif
                     if (score < conf_thresh) continue;
 
                     // Decode DFL bboxes: 4 sides * 16 bins
@@ -354,6 +369,9 @@ bool Yolo11Ncnn::decode_detections(
                 }
             }
 
+#ifdef SHELFPULSE_CLOUD_PHOTO_DIAGNOSTICS
+            observe_score(max_score);
+#endif
             if (max_score < conf_thresh) continue;
 
             float x1 = cx - w * 0.5f;
@@ -395,6 +413,13 @@ bool Yolo11Ncnn::decode_detections(
             candidates.emplace_back(norm_x1, norm_y1, norm_x2, norm_y2, max_score, best_class, -1);
         }
     }
+#ifdef SHELFPULSE_CLOUD_PHOTO_DIAGNOSTICS
+    LOGI("SHELFPULSE_DECODE frame=%dx%d target=%d tensor=%dx%dx%d dims=%d layout=%s "
+         "threshold=%.3f finite=%d max_confidence=%.6f accepted_score=%d after_geometry=%zu",
+         max_w, max_h, active_target_size, out0.w, out0.h, out0.d, out0.dims,
+         out0.dims == 2 && out0.w >= 65 ? "dfl" : "decoded",
+         conf_thresh, finite_scores, max_confidence, above_threshold, candidates.size() - before);
+#endif
     return true;
 }
 

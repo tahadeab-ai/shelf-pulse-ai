@@ -44,6 +44,10 @@ set(SOURCE_FILES
 )
 
 add_library(_shelfpulse_native SHARED ${SOURCE_FILES})
+option(SHELFPULSE_CLOUD_PHOTO_DIAGNOSTICS "Log aggregate decoder diagnostics in the cloud fixture" OFF)
+if(SHELFPULSE_CLOUD_PHOTO_DIAGNOSTICS AND ANDROID_ABI STREQUAL "x86_64")
+    target_compile_definitions(_shelfpulse_native PRIVATE SHELFPULSE_CLOUD_PHOTO_DIAGNOSTICS)
+endif()
 
 # Link libraries
 target_link_libraries(_shelfpulse_native
