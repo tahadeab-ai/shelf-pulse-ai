@@ -71,7 +71,13 @@ jobs:
             "$manager" --sdk_root="$sdk" --install emulator
           fi
           "$manager" --sdk_root="$sdk" --install "$system_image"
-          "${manager%/*}/avdmanager" create avd --force --name shelfpulse_cpu_smoke --package "$system_image" <<< no
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "${manager%/*}/avdmanager" create avd --force --name shelfpulse_cpu_smoke \
+            --package "$system_image" --path "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.avd" <<< no
+          test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
+          "$sdk/emulator/emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
       - name: Assemble isolated debug APK and instrumentation APK
         shell: bash
         run: |
@@ -93,6 +99,10 @@ jobs:
         run: |
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           emulator="$sdk/emulator/emulator"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
+          "$emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
           adb_bin="$sdk/platform-tools/adb"
           emulator_log="$RUNNER_TEMP/shelfpulse-emulator.log"
           serial=emulator-5554
