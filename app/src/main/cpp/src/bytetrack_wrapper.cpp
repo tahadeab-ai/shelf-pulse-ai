@@ -311,7 +311,6 @@ std::vector<STrack> BYTETracker::update(const std::vector<STrack>& detections) {
     frame_id_++;
 
     std::vector<STrack> activated_stracks;
-    std::vector<STrack> refind_stracks;
     std::vector<STrack> lost_stracks;
     std::vector<STrack> removed_stracks;
 
@@ -391,9 +390,40 @@ std::vector<STrack> BYTETracker::update(const std::vector<STrack>& detections) {
         lost_stracks.push_back(*r_tracked_stracks[idx]);
     }
 
-    // Deal with unmatched high-score detections (new tracks)
-    // Frame 1 detections and high-confidence detections (>= 0.30f) activate immediately
-    for (int idx : u_detection1) {
+    // Offer a short, unambiguous re-association before minting a new ID.
+    // Confirmed active tracks already had priority in the two passes above.
+    constexpr int kMaxReassociationGap = 8;
+    constexpr float kMaxReassociationDistance = 0.30f; // IoU >= 0.70
+    std::vector<int> lost_candidate(u_detection1.size(), -1);
+    std::vector<int> candidates_per_detection(u_detection1.size(), 0);
+    std::vector<int> candidates_per_lost(lost_stracks_.size(), 0);
+    for (size_t d = 0; d < u_detection1.size(); ++d) {
+        const auto& detection = detections_high[u_detection1[d]];
+        if (detection.score < high_thresh_) continue;
+        const auto detection_box = detection.tlbr();
+        for (size_t l = 0; l < lost_stracks_.size(); ++l) {
+            const auto& lost = lost_stracks_[l];
+            const int gap = frame_id_ - lost.frame_id;
+            if (gap > kMaxReassociationGap || gap >= max_time_lost_ ||
+                lost.class_id != detection.class_id) continue;
+            if (iou_distance(lost.tlbr(), detection_box) > kMaxReassociationDistance) continue;
+            lost_candidate[d] = static_cast<int>(l);
+            ++candidates_per_detection[d];
+            ++candidates_per_lost[l];
+        }
+    }
+
+    // If either side is ambiguous, preserve separate evidence with a new ID.
+    for (size_t d = 0; d < u_detection1.size(); ++d) {
+        const int idx = u_detection1[d];
+        const int lost_idx = lost_candidate[d];
+        if (lost_idx >= 0 && candidates_per_detection[d] == 1 && candidates_per_lost[lost_idx] == 1) {
+            auto& lost = lost_stracks_[lost_idx];
+            lost.re_activate(detections_high[idx], frame_id_, false);
+            activated_stracks.push_back(lost);
+            continue;
+        }
+
         STrack track = detections_high[idx];
         if (track.score >= high_thresh_ || frame_id_ == 1) {
             track.activate(kalman_filter_, frame_id_);

@@ -97,7 +97,62 @@ void test_bytetrack_tracking() {
     std::cout << "SUCCESS: All ByteTrack regression tests passed 100%!" << std::endl;
 }
 
+static void requireTrack(bool condition, const char* description) {
+    if (!condition) {
+        std::cerr << "FAIL: " << description << std::endl;
+        std::exit(1);
+    }
+}
+
+static void test_short_occlusion_reassociation() {
+    const Detection product(0.20f, 0.20f, 0.34f, 0.40f, 0.90f, 0);
+    const Detection shifted(0.21f, 0.20f, 0.35f, 0.40f, 0.90f, 0);
+    const Detection other_class(0.20f, 0.20f, 0.34f, 0.40f, 0.90f, 1);
+    const Detection distant(0.75f, 0.20f, 0.89f, 0.40f, 0.90f, 0);
+    const Detection low_score(0.20f, 0.20f, 0.34f, 0.40f, 0.22f, 0);
+    ByteTrackWrapper tracker(30, 60);
+    const auto start = [&]() {
+        tracker.reset();
+        const auto first = tracker.update({product});
+        requireTrack(first.size() == 1 && first.front().track_id > 0, "initial identity");
+        requireTrack(tracker.update({}).empty(), "occluded object does not appear as active");
+        return first.front().track_id;
+    };
+
+    const int first_id = start();
+    const auto returned = tracker.update({shifted});
+    requireTrack(returned.size() == 1 && returned.front().track_id == first_id,
+                 "short, unambiguous occlusion retains identity");
+    const auto continuously_visible = tracker.update({shifted});
+    requireTrack(continuously_visible.size() == 1 && continuously_visible.front().track_id == first_id,
+                 "re-activated track remains stable on the next frame");
+
+    for (const auto& unrelated : {other_class, distant}) {
+        const int original = start();
+        const auto result = tracker.update({unrelated});
+        requireTrack(result.size() == 1 && result.front().track_id != original,
+                     "distant or differently classified object never inherits old identity");
+    }
+
+    const int expired = start();
+    for (int i = 0; i < 8; ++i) tracker.update({});
+    const auto later = tracker.update({product});
+    requireTrack(later.size() == 1 && later.front().track_id != expired, "long absence stays unresolved");
+
+    const int ambiguous = start();
+    const auto alternatives = tracker.update({product, shifted});
+    requireTrack(alternatives.size() == 2 &&
+                 alternatives[0].track_id != ambiguous && alternatives[1].track_id != ambiguous &&
+                 alternatives[0].track_id != alternatives[1].track_id,
+                 "ambiguous overlap never reuses the stale identity");
+
+    start();
+    requireTrack(tracker.update({low_score}).empty(), "low-score detections do not revive lost tracks");
+    std::cout << "PASS: short occlusion, class and distance gates, gap, ambiguity and confidence." << std::endl;
+}
+
 int main() {
     test_bytetrack_tracking();
+    test_short_occlusion_reassociation();
     return 0;
 }
