@@ -31,6 +31,7 @@ import com.shelfpulse.ai.ui.components.CompactDepthStepper
 import com.shelfpulse.ai.ui.components.InteractiveBoundingBoxCanvas
 import com.shelfpulse.ai.ui.components.TelemetryChip
 import com.shelfpulse.ai.ui.theme.*
+import com.shelfpulse.ai.ui.viewmodel.VideoAuditStatus
 import com.shelfpulse.ai.ui.viewmodel.VideoAuditViewModel
 
 @Composable
@@ -42,7 +43,7 @@ fun VideoAuditScreen(
     val uiState by viewModel.uiState.collectAsState()
 
     var showBarcodeSheet by remember { mutableStateOf(false) }
-    var showSaveDialog by remember { mutableStateOf(false) }
+    var showSaveDialog by remember(uiState.generation) { mutableStateOf(false) }
     var shelfInput by remember { mutableStateOf("") }
     var notesInput by remember { mutableStateOf("") }
 
@@ -201,7 +202,7 @@ fun VideoAuditScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "${uiState.frontFacings}",
+                                    text = if (uiState.canSave) "${uiState.frontFacings}" else "—",
                                     color = Emerald400,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Bold
@@ -349,11 +350,22 @@ fun VideoAuditScreen(
                                 trackColor = Slate700
                             )
                             Text(
-                                text = "${uiState.currentFrame} / ${uiState.totalFrames} frames (${(progress * 100).toInt()}%)",
+                                text = stringResource(R.string.video_audit_sample_progress, uiState.currentFrame, uiState.totalFrames),
                                 color = Slate400,
                                 fontSize = 11.sp
                             )
                         }
+                    }
+
+                    val statusText = when (uiState.auditStatus) {
+                        VideoAuditStatus.LOADING -> R.string.video_audit_loading
+                        VideoAuditStatus.PARTIAL -> R.string.video_audit_partial
+                        VideoAuditStatus.FAILED -> R.string.video_audit_failed
+                        VideoAuditStatus.CANCELLED -> R.string.video_audit_cancelled
+                        else -> null
+                    }
+                    statusText?.let {
+                        Text(text = stringResource(it), color = Slate100, fontSize = 12.sp)
                     }
 
                     if (uiState.isAuditing) {
@@ -402,10 +414,11 @@ fun VideoAuditScreen(
                             Text(text = stringResource(R.string.btn_import_video), fontSize = 13.sp)
                         }
 
-                        if (!uiState.isComplete) {
+                        if (!uiState.canSave) {
                             // Start Audit Button
                             Button(
                                 onClick = { viewModel.startAudit(context) },
+                                enabled = uiState.canStart,
                                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
@@ -443,7 +456,7 @@ fun VideoAuditScreen(
         }
 
         // Save Completed Video Audit Session Dialog
-        if (showSaveDialog) {
+        if (showSaveDialog && uiState.canSave) {
             AlertDialog(
                 onDismissRequest = { showSaveDialog = false },
                 containerColor = Slate800,

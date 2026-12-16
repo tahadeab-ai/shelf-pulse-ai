@@ -15,22 +15,40 @@ import com.shelfpulse.ai.domain.model.InventorySession
 import com.shelfpulse.ai.domain.model.ShelfScanRecord
 import com.shelfpulse.ai.domain.model.Telemetry
 import com.shelfpulse.ai.nativebridge.ShelfPulseNativeEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+
+enum class VideoAuditStatus { IDLE, LOADING, RUNNING, COMPLETE, PARTIAL, FAILED, CANCELLED }
+
+private const val VIDEO_SAMPLE_INTERVAL_MS = 250L
+
+internal fun scheduledVideoSamples(durationMs: Long): Int {
+    if (durationMs <= 0L) return 0
+    val samples = (durationMs - 1L) / VIDEO_SAMPLE_INTERVAL_MS + 1L
+    return if (samples <= Int.MAX_VALUE.toLong()) samples.toInt() else 0
+}
+
+internal fun videoAuditFailureStatus(processed: Int): VideoAuditStatus =
+    if (processed > 0) VideoAuditStatus.PARTIAL else VideoAuditStatus.FAILED
 
 data class VideoAuditUiState(
     val videoUri: Uri? = null,
     val videoDurationMs: Long = 0L,
     val totalFrames: Int = 0,
     val currentFrame: Int = 0,
-    val isAuditing: Boolean = false,
-    val isComplete: Boolean = false,
+    val auditStatus: VideoAuditStatus = VideoAuditStatus.IDLE,
+    internal val generation: Long = 0L,
+    internal val verifiedRecords: List<ShelfScanRecord> = emptyList(),
     val currentPreviewBitmap: Bitmap? = null,
     val currentDetections: List<DetectionResult> = emptyList(),
     val uniqueTrackedCount: Int = 0,
@@ -47,6 +65,10 @@ data class VideoAuditUiState(
     val linkedExpectedStock: Int? = null,
     val linkedUnitPrice: Double? = null
 ) {
+    val isAuditing: Boolean get() = auditStatus == VideoAuditStatus.RUNNING
+    val canStart: Boolean get() = videoUri != null && totalFrames > 0 && !isAuditing
+    val canSave: Boolean get() = auditStatus == VideoAuditStatus.COMPLETE && totalFrames > 0 && currentFrame == totalFrames
+
     val frontFacings: Int
         get() = uniqueTrackedCount
 
@@ -54,10 +76,10 @@ data class VideoAuditUiState(
         get() = frontFacings * depthMultiplier.coerceIn(1, 20)
 
     val variance: Int?
-        get() = linkedExpectedStock?.let { totalCountWithDepth - it }
+        get() = linkedExpectedStock?.takeIf { canSave }?.let { totalCountWithDepth - it }
 
     val totalFinancialValue: Double?
-        get() = linkedUnitPrice?.let { totalCountWithDepth * it }
+        get() = linkedUnitPrice?.takeIf { canSave }?.let { totalCountWithDepth * it }
 }
 
 class VideoAuditViewModel(
@@ -67,177 +89,179 @@ class VideoAuditViewModel(
 
     companion object {
         private const val TAG = "VideoAuditViewModel"
-        private const val FRAME_INTERVAL_MS = 250L // 4 FPS sampling for optimal tracking continuity
     }
 
     private val _uiState = MutableStateFlow(VideoAuditUiState())
     val uiState: StateFlow<VideoAuditUiState> = _uiState.asStateFlow()
 
     private var auditJob: Job? = null
-    private val uniqueTrackIds = mutableSetOf<Int>()
-    private val accumulatedRecords = mutableListOf<ShelfScanRecord>()
+    private var metadataJob: Job? = null
+    // A cancelled native inference can finish later. Serialize video runs so an old
+    // frame cannot enter the shared native tracker after the new run resets it.
+    private val auditMutex = Mutex()
+
+    private inline fun updateRun(generation: Long, transform: (VideoAuditUiState) -> VideoAuditUiState) {
+        _uiState.update { state -> if (state.generation == generation) transform(state) else state }
+    }
 
     fun setVideoUri(context: Context, uri: Uri) {
         cancelAudit()
-        viewModelScope.launch(Dispatchers.IO) {
-            val retriever = MediaMetadataRetriever()
+        metadataJob?.cancel()
+        val selection = _uiState.value.generation + 1
+        _uiState.update {
+            VideoAuditUiState(
+                videoUri = uri,
+                auditStatus = VideoAuditStatus.LOADING,
+                generation = selection,
+                confThresh = it.confThresh,
+                nmsThresh = it.nmsThresh
+            )
+        }
+        metadataJob = viewModelScope.launch {
             try {
-                retriever.setDataSource(context, uri)
-                val durationStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                val durationMs = durationStr?.toLongOrNull() ?: 0L
-                val frameCount = (durationMs / FRAME_INTERVAL_MS).toInt().coerceAtLeast(1)
-
-                _uiState.update {
-                    VideoAuditUiState(
-                        videoUri = uri,
-                        videoDurationMs = durationMs,
-                        totalFrames = frameCount,
-                        confThresh = it.confThresh,
-                        nmsThresh = it.nmsThresh
-                    )
+                val durationMs = withContext(Dispatchers.IO) {
+                    withVideo(context, uri) {
+                        it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    }
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to read video metadata from uri: $uri", e)
-            } finally {
-                retriever.release()
+                val frames = scheduledVideoSamples(durationMs)
+                updateRun(selection) {
+                    it.copy(videoDurationMs = durationMs, totalFrames = frames,
+                        auditStatus = if (frames > 0) VideoAuditStatus.IDLE else VideoAuditStatus.FAILED)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Log.w(TAG, "Unable to read video metadata")
+                updateRun(selection) { it.copy(auditStatus = VideoAuditStatus.FAILED) }
             }
         }
     }
 
     fun startAudit(context: Context) {
-        val uri = _uiState.value.videoUri ?: return
-        if (_uiState.value.isAuditing) return
-
-        cancelAudit()
-        uniqueTrackIds.clear()
-        accumulatedRecords.clear()
-
-        // Guardrail 2: Call resetTracker() JNI method before starting Video Audit
-        nativeEngine.resetTracker()
-
+        val previous = _uiState.value
+        val uri = previous.videoUri ?: return
+        if (!previous.canStart || previous.canSave) return
+        val generation = previous.generation + 1
+        _uiState.update {
+            it.copy(
+                generation = generation, auditStatus = VideoAuditStatus.RUNNING,
+                currentFrame = 0, uniqueTrackedCount = 0, verifiedRecords = emptyList(),
+                currentPreviewBitmap = null, currentDetections = emptyList(), telemetry = Telemetry(),
+                isSaved = false, lastSavedSessionId = null
+            )
+        }
         auditJob = viewModelScope.launch(Dispatchers.Default) {
-            _uiState.update { it.copy(isAuditing = true, isComplete = false, currentFrame = 0, uniqueTrackedCount = 0) }
-
-            val retriever = MediaMetadataRetriever()
+            var processed = 0
+            val records = linkedMapOf<Int, ShelfScanRecord>()
             try {
-                retriever.setDataSource(context, uri)
-                val durationMs = _uiState.value.videoDurationMs
-                val totalFrames = _uiState.value.totalFrames
-                val conf = _uiState.value.confThresh
-                val nms = _uiState.value.nmsThresh
-                val targetRes = _uiState.value.targetResolution
-
-                var frameIdx = 0
-
-                while (isActive && frameIdx < totalFrames) {
-                    val timeUs = frameIdx * FRAME_INTERVAL_MS * 1000L
-
-                    val rawFrame = try {
-                        retriever.getScaledFrameAtTime(
-                            timeUs,
-                            MediaMetadataRetriever.OPTION_CLOSEST,
-                            targetRes,
-                            targetRes
-                        ) ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
-                    } catch (e: Throwable) {
-                        retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
-                    }
-
-                    if (rawFrame != null) {
-                        // Ensure software ARGB_8888 bitmap for NDK native processing
-                        val swBmp = if (rawFrame.config == Bitmap.Config.HARDWARE || rawFrame.config != Bitmap.Config.ARGB_8888) {
-                            val converted = rawFrame.copy(Bitmap.Config.ARGB_8888, false)
-                            if (converted != null) {
-                                rawFrame.recycle()
-                                converted
-                            } else {
-                                val sw = Bitmap.createBitmap(rawFrame.width, rawFrame.height, Bitmap.Config.ARGB_8888)
-                                val c = android.graphics.Canvas(sw)
-                                c.drawBitmap(rawFrame, 0f, 0f, null)
-                                rawFrame.recycle()
-                                sw
+                auditMutex.withLock {
+                    nativeEngine.resetTracker()
+                    withVideo(context, uri) { retriever ->
+                        for (index in 0 until previous.totalFrames) {
+                            ensureActive()
+                            val timeUs = index * VIDEO_SAMPLE_INTERVAL_MS * 1000L
+                            val frame = readFrame(retriever, timeUs, previous.targetResolution) ?: break
+                            val output = try {
+                                ensureActive()
+                                nativeEngine.detectBitmapOrNull(
+                                    bitmap = frame,
+                                    confThresh = previous.confThresh,
+                                    nmsThresh = previous.nmsThresh,
+                                    enableTracking = true,
+                                    targetSize = previous.targetResolution
+                                ).also { ensureActive() }
+                            } catch (e: Exception) {
+                                frame.recycle()
+                                throw e
+                            } catch (e: LinkageError) {
+                                frame.recycle()
+                                throw e
                             }
-                        } else {
-                            rawFrame
-                        }
-
-                        val finalFrame = if (swBmp.width > targetRes || swBmp.height > targetRes) {
-                            val maxSide = maxOf(swBmp.width, swBmp.height)
-                            val scale = targetRes.toFloat() / maxSide.toFloat()
-                            val scaled = Bitmap.createScaledBitmap(
-                                swBmp,
-                                (swBmp.width * scale).toInt().coerceAtLeast(1),
-                                (swBmp.height * scale).toInt().coerceAtLeast(1),
-                                true
-                            )
-                            if (scaled != swBmp) swBmp.recycle()
-                            scaled
-                        } else {
-                            swBmp
-                        }
-
-                        // Pass to YOLO11 + ByteTrack-cpp pipeline
-                        val (dets, telem) = nativeEngine.detectBitmap(
-                            bitmap = finalFrame,
-                            confThresh = conf,
-                            nmsThresh = nms,
-                            enableTracking = true,
-                            targetSize = targetRes
-                        )
-
-                        // Update unique active tracks
-                        for (d in dets) {
-                            if (d.trackId > 0) {
-                                if (uniqueTrackIds.add(d.trackId)) {
-                                    accumulatedRecords.add(
-                                        ShelfScanRecord(
-                                            sessionId = 0,
-                                            x1 = d.x1,
-                                            y1 = d.y1,
-                                            x2 = d.x2,
-                                            y2 = d.y2,
-                                            confidence = d.score,
-                                            classId = d.classId,
-                                            trackId = d.trackId
-                                        )
+                            if (output == null) {
+                                frame.recycle()
+                                break
+                            }
+                            val (detections, telemetry) = output
+                            for (d in detections) {
+                                if (d.trackId > 0 && d.trackId !in records) {
+                                    records[d.trackId] = ShelfScanRecord(
+                                        sessionId = 0, x1 = d.x1, y1 = d.y1, x2 = d.x2, y2 = d.y2,
+                                        confidence = d.score, classId = d.classId, trackId = d.trackId
                                     )
                                 }
                             }
-                        }
-
-                        _uiState.update {
-                            it.copy(
-                                currentFrame = frameIdx + 1,
-                                currentPreviewBitmap = finalFrame,
-                                currentDetections = dets,
-                                uniqueTrackedCount = uniqueTrackIds.size,
-                                telemetry = telem
-                            )
+                            processed++
+                            updateRun(generation) {
+                                it.copy(currentFrame = processed, currentPreviewBitmap = frame,
+                                    currentDetections = detections, uniqueTrackedCount = records.size, telemetry = telemetry)
+                            }
                         }
                     }
-
-                    frameIdx++
                 }
-
-                _uiState.update {
+                ensureActive()
+                updateRun(generation) {
+                    val complete = processed == previous.totalFrames
                     it.copy(
-                        isAuditing = false,
-                        isComplete = true
+                        auditStatus = if (complete) VideoAuditStatus.COMPLETE else videoAuditFailureStatus(processed),
+                        verifiedRecords = if (complete) records.values.toList() else emptyList()
                     )
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Video audit processing exception", e)
-                _uiState.update { it.copy(isAuditing = false) }
-            } finally {
-                retriever.release()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Log.w(TAG, "Video audit could not process all scheduled samples")
+                updateRun(generation) { it.copy(auditStatus = videoAuditFailureStatus(processed)) }
+            } catch (_: LinkageError) {
+                Log.w(TAG, "Native video inference unavailable")
+                updateRun(generation) { it.copy(auditStatus = videoAuditFailureStatus(processed)) }
             }
         }
     }
 
+    private inline fun <T> withVideo(context: Context, uri: Uri, block: (MediaMetadataRetriever) -> T): T {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            return block(retriever)
+        } finally {
+            retriever.release()
+        }
+    }
+
+    private fun readFrame(retriever: MediaMetadataRetriever, timeUs: Long, size: Int): Bitmap? {
+        val scaled = try {
+            retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, size, size)
+        } catch (_: RuntimeException) {
+            null
+        }
+        val raw = scaled ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST) ?: return null
+        val software = if (raw.config == Bitmap.Config.ARGB_8888) raw else {
+            try {
+                raw.copy(Bitmap.Config.ARGB_8888, false)
+            } finally {
+                raw.recycle()
+            } ?: return null
+        }
+        if (software.width <= size && software.height <= size) return software
+        val factor = size.toFloat() / maxOf(software.width, software.height)
+        return try {
+            Bitmap.createScaledBitmap(
+                software, (software.width * factor).toInt().coerceAtLeast(1),
+                (software.height * factor).toInt().coerceAtLeast(1), true
+            ).also { if (it !== software) software.recycle() }
+        } catch (e: RuntimeException) {
+            software.recycle()
+            throw e
+        }
+    }
+
     fun cancelAudit() {
+        _uiState.update {
+            if (it.isAuditing) it.copy(auditStatus = VideoAuditStatus.CANCELLED, generation = it.generation + 1)
+            else it
+        }
         auditJob?.cancel()
-        auditJob = null
-        _uiState.update { it.copy(isAuditing = false) }
     }
 
     fun setDepthMultiplier(depth: Int) {
@@ -282,6 +306,8 @@ class VideoAuditViewModel(
         onComplete: (Long) -> Unit = {}
     ) {
         val state = _uiState.value
+        if (!state.canSave) return
+        val records = state.verifiedRecords
         val uniqueCount = state.uniqueTrackedCount
         val bestFrame = state.currentPreviewBitmap
 
@@ -307,7 +333,7 @@ class VideoAuditViewModel(
                 totalCount = totalCount,
                 operatorNotes = notes,
                 mode = "VIDEO_AUDIT",
-                rawBoxCount = accumulatedRecords.size,
+                rawBoxCount = records.size,
                 mergedBoxCount = uniqueCount,
                 tileCount = 1,
                 durationMs = state.videoDurationMs,
@@ -319,7 +345,7 @@ class VideoAuditViewModel(
                 depthMultiplier = depth
             )
 
-            val sessionId = repository.saveSession(session, accumulatedRecords.toList())
+            val sessionId = repository.saveSession(session, records)
 
             if (context != null && bestFrame != null) {
                 val savedPath = SessionPhotoStore.savePhoto(context, sessionId, bestFrame)
@@ -328,7 +354,7 @@ class VideoAuditViewModel(
                 }
             }
 
-            _uiState.update { it.copy(isSaved = true, lastSavedSessionId = sessionId) }
+            updateRun(state.generation) { it.copy(isSaved = true, lastSavedSessionId = sessionId) }
             onComplete(sessionId)
         }
     }
@@ -340,15 +366,9 @@ class VideoAuditViewModel(
 
     fun reset() {
         cancelAudit()
-        uniqueTrackIds.clear()
-        accumulatedRecords.clear()
-        _uiState.value.currentPreviewBitmap?.recycle()
-        _uiState.value = VideoAuditUiState()
-    }
-
-    override fun onCleared() {
-        super.onCleared()
-        cancelAudit()
-        _uiState.value.currentPreviewBitmap?.recycle()
+        metadataJob?.cancel()
+        _uiState.update { VideoAuditUiState(generation = it.generation + 1) }
+        // Preview bitmaps can still be held by Compose or a save already in flight.
+        // Drop the state reference rather than recycling a bitmap another consumer may draw.
     }
 }

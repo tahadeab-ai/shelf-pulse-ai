@@ -87,17 +87,6 @@ class ShelfPulseNativeEngine {
         }
     }
 
-    // Compatibility wrapper for Video Audit until its completion gate also handles failures.
-    fun detectBitmap(
-        bitmap: Bitmap,
-        confThresh: Float = 0.40f,
-        nmsThresh: Float = 0.45f,
-        enableTracking: Boolean = false,
-        targetSize: Int = 640
-    ): Pair<List<DetectionResult>, Telemetry> =
-        detectBitmapOrNull(bitmap, confThresh, nmsThresh, enableTracking, targetSize)
-            ?: Pair(emptyList(), Telemetry())
-
     internal fun detectBitmapOrNull(
         bitmap: Bitmap,
         confThresh: Float,
