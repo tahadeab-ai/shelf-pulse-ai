@@ -20,27 +20,38 @@ import java.util.regex.Pattern
 class ShelfPulsePublicPhotoSmokeTest {
     @Test
     fun importsReviewedEmptyShelfCropThroughSystemPicker() {
+        verifyPhotoCount("public-empty-shelf.png", expected = 0)
+    }
+
+    @Test
+    fun importsReviewedSingleFacingCropThroughSystemPicker() {
+        verifyPhotoCount("public-one-facing.png", expected = 1)
+    }
+
+    private fun verifyPhotoCount(fixture: String, expected: Int) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val app = instrumentation.targetContext
         check(app.packageName == "com.shelfpulse.ai.emulator") { "Run on the isolated cloud APK only" }
         val device = UiDevice.getInstance(instrumentation)
         val resolver = app.contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "shelfpulse-public-empty-shelf.png")
+            put(MediaStore.Images.Media.DISPLAY_NAME, "shelfpulse-$fixture")
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
             put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/ShelfPulse QA")
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
         val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
         try {
-            instrumentation.context.assets.open("public-empty-shelf.png").use { input ->
+            instrumentation.context.assets.open(fixture).use { input ->
                 checkNotNull(resolver.openOutputStream(uri)).use { output -> input.copyTo(output) }
             }
             check(resolver.update(uri, ContentValues().apply {
                 put(MediaStore.Images.Media.IS_PENDING, 0)
             }, null, null) == 1)
 
-            app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            app.startActivity(Intent(app, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            ))
             val importPhoto = By.desc(app.getString(R.string.btn_import_photo)).pkg(app.packageName)
             checkNotNull(device.wait(Until.findObject(importPhoto), 30_000)) {
                 "Snap & Verify did not show Import Photo"
@@ -60,8 +71,8 @@ class ShelfPulsePublicPhotoSmokeTest {
             val number = Pattern.compile("[0-9]+")
             val count = countLabel.parent?.findObject(By.text(number))?.text?.toIntOrNull()
             val observed = checkNotNull(count) { "Result count was not visible next to the completed result" }
-            Log.i("ShelfPulsePhotoQA", "SHELFPULSE_PUBLIC_PHOTO expected=0 observed=$observed")
-            assertEquals("False positives in the reviewed empty shelf crop", 0, observed)
+            Log.i("ShelfPulsePhotoQA", "SHELFPULSE_PUBLIC_PHOTO fixture=$fixture expected=$expected observed=$observed")
+            assertEquals("Visible facing count for $fixture", expected, observed)
         } finally {
             resolver.delete(uri, null, null)
         }

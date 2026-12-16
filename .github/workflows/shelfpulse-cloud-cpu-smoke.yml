@@ -107,6 +107,32 @@ jobs:
           Image.frombytes("RGB", crop.size, pixels).save(sys.argv[2])
           PY
           sha256sum "$fixture"
+      - name: Prepare the locked public single-facing crop
+        shell: bash
+        run: |
+          source_image="$RUNNER_TEMP/shelfpulse-one-facing-960.jpg"
+          curl --proto '=https' --fail --silent --show-error --location --retry 2 \
+            --max-time 60 --user-agent 'ShelfPulseAI-QA/1.0 (https://github.com/tahadeab-ai/shelf-pulse-ai)' \
+            'https://upload.wikimedia.org/wikipedia/commons/thumb/1/1e/Covid_-_P1630413.jpg/960px-Covid_-_P1630413.jpg' --output "$source_image"
+          echo "de3e2dd11ab7d6671dda0ba77a3b54e664d470967da9c804275d90c0cf8bf377  $source_image" | sha256sum --check
+          fixture=app/src/androidTest/assets/public-one-facing.png
+          "$RUNNER_TEMP/shelfpulse-fixture-tools/bin/python" - "$source_image" "$fixture" <<'PY'
+          import hashlib
+          import sys
+          from PIL import Image
+
+          # citytransportinfo, CC0: https://commons.wikimedia.org/wiki/File:Covid_-_P1630413.jpg
+          # Crop coordinates are in the pinned, orientation-normalized Wikimedia 960px rendition.
+          with Image.open(sys.argv[1]) as image:
+              if image.size != (960, 720) or image.getexif().get(274, 1) != 1:
+                  raise ValueError("Public fixture dimensions/orientation changed")
+              crop = image.crop((335, 330, 620, 428)).convert("RGB")
+              pixels = crop.tobytes()
+          if hashlib.sha256(pixels).hexdigest() != "6c4e03f7d9d70bb093acfaad45c7033e523f438ebd028dd45b81ef347e99f05e":
+              raise ValueError("Decoded RGB fixture differs from the reviewed crop")
+          Image.frombytes("RGB", crop.size, pixels).save(sys.argv[2])
+          PY
+          sha256sum "$fixture"
       - name: Assemble isolated debug APK and instrumentation APK
         shell: bash
         run: |
@@ -175,5 +201,6 @@ jobs:
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-public-photo.log"
           adb logcat -d -s ShelfPulsePhotoQA:I > "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
           cat "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
-          grep -F 'SHELFPULSE_PUBLIC_PHOTO expected=0 observed=0' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
-          grep -F 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-public-photo.log"
+          grep -F 'SHELFPULSE_PUBLIC_PHOTO fixture=public-empty-shelf.png expected=0 observed=' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'SHELFPULSE_PUBLIC_PHOTO fixture=public-one-facing.png expected=1 observed=' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'OK (2 tests)' "$RUNNER_TEMP/shelfpulse-public-photo.log"
