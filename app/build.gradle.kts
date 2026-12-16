@@ -11,6 +11,10 @@ val shelfPulseEmulatorSmoke = providers.gradleProperty("shelfpulseEmulatorSmoke"
     .orElse(false)
 
 android {
+    if (shelfPulseEmulatorSmoke.get()) {
+        sourceSets.getByName("androidTest").java.srcDir("src/cloudPhotoTest/java")
+    }
+
     namespace = "com.shelfpulse.ai"
     compileSdk = 35
     ndkVersion = "30.0.16248370"
@@ -138,4 +142,7 @@ dependencies {
 
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
+    if (shelfPulseEmulatorSmoke.get()) {
+        androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+    }
 }

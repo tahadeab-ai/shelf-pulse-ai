@@ -78,6 +78,35 @@ jobs:
             --package "$system_image" --path "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.avd" <<< no
           test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
           "$sdk/emulator/emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
+      - name: Prepare the locked public empty-shelf photo crop
+        shell: bash
+        run: |
+          original="$RUNNER_TEMP/shelfpulse-empty-original.jpg"
+          curl --proto '=https' --fail --silent --show-error --location --retry 2 \
+            --max-time 60 --user-agent 'ShelfPulseAI-QA/1.0 (https://github.com/tahadeab-ai/shelf-pulse-ai)' \
+            'https://upload.wikimedia.org/wikipedia/commons/3/3f/Empty-Shelves-P1630832.jpg' --output "$original"
+          echo "6129b4e0ed0f05e44427cab1619cd53602a8b1b328d01ba4d95f44b33c25e01a  $original" | sha256sum --check
+          python3 -m venv "$RUNNER_TEMP/shelfpulse-fixture-tools"
+          "$RUNNER_TEMP/shelfpulse-fixture-tools/bin/python" -m pip install 'Pillow==12.1.1'
+          fixture=app/src/androidTest/assets/public-empty-shelf.png
+          mkdir -p "$(dirname "$fixture")"
+          "$RUNNER_TEMP/shelfpulse-fixture-tools/bin/python" - "$original" "$fixture" <<'PY'
+          import hashlib
+          import sys
+          from PIL import Image
+
+          # citytransportinfo, CC0: https://commons.wikimedia.org/wiki/File:Empty-Shelves-P1630832.jpg
+          # The full image is not empty. This reviewed crop excludes the produce on the right.
+          with Image.open(sys.argv[1]) as image:
+              if image.size != (4320, 3240) or image.getexif().get(274) != 1:
+                  raise ValueError("Public fixture dimensions/orientation changed")
+              crop = image.crop((0, 585, 1836, 2106)).convert("RGB")
+              pixels = crop.tobytes()
+          if hashlib.sha256(pixels).hexdigest() != "2faeac45c0e73a888c18455b438a6b8ff6c962d829466cc8c08b3b00e3977fe5":
+              raise ValueError("Decoded RGB fixture differs from the reviewed crop")
+          Image.frombytes("RGB", crop.size, pixels).save(sys.argv[2])
+          PY
+          sha256sum "$fixture"
       - name: Assemble isolated debug APK and instrumentation APK
         shell: bash
         run: |
@@ -142,3 +171,9 @@ jobs:
           adb shell am instrument -w -r -e class com.shelfpulse.ai.ShelfPulseCpuRuntimeSmokeTest \
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-instrumentation.log"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-instrumentation.log"
+          adb shell am instrument -w -r -e class com.shelfpulse.ai.ShelfPulsePublicPhotoSmokeTest \
+            "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-public-photo.log"
+          adb logcat -d -s ShelfPulsePhotoQA:I > "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          cat "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'SHELFPULSE_PUBLIC_PHOTO expected=0 observed=0' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-public-photo.log"
