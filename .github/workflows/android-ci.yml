@@ -106,6 +106,7 @@ jobs:
           python3 - <<'PY'
           import json
           import re
+          import subprocess
           from pathlib import Path
 
           source = Path("app/src/main/java/com/shelfpulse/ai/data/db/ShelfPulseDatabase.kt")
@@ -114,29 +115,9 @@ jobs:
           database = json.loads(schema.read_text(encoding="utf-8"))["database"]
           if database["version"] != int(version) or not database.get("identityHash") or not database["entities"]:
               raise SystemExit("The exported Room schema is incomplete or has the wrong version.")
-          print(f"Verified compiler-exported Room schema v{version}.")
-          PY
-
-      # Temporary recovery path for the public v6 DDL; remove after checking it in.
-      - name: Emit public Room v6 schema for baseline recovery
-        if: github.event_name == 'pull_request' && github.head_ref == 'test/room-schema-export' && github.event.pull_request.head.repo.full_name == github.repository
-        run: |
-          python3 - <<'PY'
-          import base64
-          import hashlib
-          import json
-          from pathlib import Path
-
-          schema = Path("app/schemas/com.shelfpulse.ai.data.db.ShelfPulseDatabase/6.json")
-          if not 0 < schema.stat().st_size <= 65536:
-              raise SystemExit("Unexpected Room v6 schema size.")
-          raw = schema.read_bytes()
-          if json.loads(raw)["database"]["version"] != 6:
-              raise SystemExit("Unexpected Room schema version.")
-          print("ROOM_V6_SHA256=" + hashlib.sha256(raw).hexdigest())
-          encoded = base64.b64encode(raw).decode("ascii")
-          for index in range(0, len(encoded), 512):
-              print(f"ROOM_V6_CHUNK_{index // 512:03d}=" + encoded[index:index + 512])
+          subprocess.run(["git", "ls-files", "--error-unmatch", str(schema)], check=True)
+          subprocess.run(["git", "diff", "--exit-code", "HEAD", "--", str(schema)], check=True)
+          print(f"Verified compiler-exported Room schema v{version} against the tracked baseline.")
           PY
 
       - name: Upload compiler-exported Room schemas
