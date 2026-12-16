@@ -203,4 +203,6 @@ jobs:
           cat "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
           grep -F 'SHELFPULSE_PUBLIC_PHOTO fixture=public-empty-shelf.png expected=0 observed=' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
           grep -F 'SHELFPULSE_PUBLIC_PHOTO fixture=public-one-facing.png expected=1 observed=' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'SHELFPULSE_NATIVE_PARITY fixture=public-empty-shelf.png' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'SHELFPULSE_NATIVE_PARITY fixture=public-one-facing.png' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
           grep -F 'OK (2 tests)' "$RUNNER_TEMP/shelfpulse-public-photo.log"

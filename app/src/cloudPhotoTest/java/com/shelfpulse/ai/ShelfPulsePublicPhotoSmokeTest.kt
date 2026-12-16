@@ -11,6 +11,8 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import com.shelfpulse.ai.ui.MainActivity
+import com.shelfpulse.ai.ui.components.ImageImportHelper
+import com.shelfpulse.ai.ui.viewmodel.SnapVerifyUiState
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -72,7 +74,27 @@ class ShelfPulsePublicPhotoSmokeTest {
             val count = countLabel.parent?.findObject(By.text(number))?.text?.toIntOrNull()
             val observed = checkNotNull(count) { "Result count was not visible next to the completed result" }
             Log.i("ShelfPulsePhotoQA", "SHELFPULSE_PUBLIC_PHOTO fixture=$fixture expected=$expected observed=$observed")
-            assertEquals("Visible facing count for $fixture", expected, observed)
+            // Repeat only the existing default CPU inference on the exact picker bytes.
+            val bitmap = checkNotNull(ImageImportHelper.loadCappedBitmap(app, uri, maxDimension = 2048))
+            try {
+                val engine = (app.applicationContext as ShelfPulseApplication).nativeEngine
+                val defaults = SnapVerifyUiState()
+                val (detections, telemetry) = checkNotNull(engine.detectBitmapOrNull(
+                    bitmap, confThresh = 0.25f, nmsThresh = defaults.nmsThresh
+                )) { "Direct diagnostic did not complete for $fixture" }
+                check(!telemetry.isVulkanActive) { "CPU diagnostic unexpectedly used Vulkan" }
+                val visible = detections.count {
+                    !it.isExcluded && (it.isManualMarker || it.score >= defaults.liveConfFilter)
+                }
+                Log.i("ShelfPulsePhotoQA", "SHELFPULSE_NATIVE_PARITY fixture=$fixture " +
+                    "size=${bitmap.width}x${bitmap.height} backend=CPU " +
+                    "reported_raw=${telemetry.rawBoxCount} native_output=${detections.size} " +
+                    "default_visible=$visible ui_observed=$observed")
+                assertEquals("UI count differs from the default CPU path for $fixture", visible, observed)
+                assertEquals("Visible facing count for $fixture", expected, observed)
+            } finally {
+                bitmap.recycle()
+            }
         } finally {
             resolver.delete(uri, null, null)
         }
