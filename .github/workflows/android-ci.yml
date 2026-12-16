@@ -101,6 +101,31 @@ jobs:
       - name: Build Release APK (arm64-v8a)
         run: ./gradlew assembleRelease --stacktrace
 
+      - name: Verify compiler-exported Room schema
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          source = Path("app/src/main/java/com/shelfpulse/ai/data/db/ShelfPulseDatabase.kt")
+          version = re.search(r"\bversion\s*=\s*(\d+)", source.read_text(encoding="utf-8"))[1]
+          schema = Path("app/schemas/com.shelfpulse.ai.data.db.ShelfPulseDatabase", f"{version}.json")
+          database = json.loads(schema.read_text(encoding="utf-8"))["database"]
+          if database["version"] != int(version) or not database.get("identityHash") or not database["entities"]:
+              raise SystemExit("The exported Room schema is incomplete or has the wrong version.")
+          print(f"Verified compiler-exported Room schema v{version}.")
+          PY
+
+      - name: Upload compiler-exported Room schemas
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shelfpulse-room-schemas
+          path: app/schemas/com.shelfpulse.ai.data.db.ShelfPulseDatabase/*.json
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload Built APK Artifact
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
