@@ -104,17 +104,6 @@ KalmanFilter::update(const Eigen::Matrix<float, 1, 8, Eigen::RowMajor>& mean,
 
 // --- STrack Implementation ---
 
-int STrack::s_count = 0;
-
-int STrack::next_id() {
-    s_count++;
-    return s_count;
-}
-
-void STrack::reset_id_counter() {
-    s_count = 0;
-}
-
 STrack::STrack(const std::vector<float>& tlwh, float score, int class_id)
     : is_activated(false), track_id(0), state(TrackState::New),
       _tlwh(tlwh), score(score), class_id(class_id), frame_id(0),
@@ -141,8 +130,8 @@ std::vector<float> STrack::tlbr() const {
     return {x1, y1, x2, y2};
 }
 
-void STrack::activate(byte_kalman::KalmanFilter& kalman_filter, int frame_id) {
-    this->track_id = STrack::next_id();
+void STrack::activate(byte_kalman::KalmanFilter& kalman_filter, int frame_id, int assigned_id) {
+    this->track_id = assigned_id;
     float w = std::max(_tlwh[2], 1e-4f);
     float h = std::max(_tlwh[3], 1e-4f);
     byte_kalman::DETECTBOX box;
@@ -158,7 +147,7 @@ void STrack::activate(byte_kalman::KalmanFilter& kalman_filter, int frame_id) {
     this->start_frame = frame_id;
 }
 
-void STrack::re_activate(STrack& new_track, int frame_id, bool new_id) {
+void STrack::re_activate(STrack& new_track, int frame_id) {
     auto new_box = new_track.tlwh();
     this->_tlwh = new_box;
     float w = std::max(new_box[2], 1e-4f);
@@ -176,9 +165,6 @@ void STrack::re_activate(STrack& new_track, int frame_id, bool new_id) {
     this->frame_id = frame_id;
     this->score = new_track.score;
     this->class_id = new_track.class_id;
-    if (new_id) {
-        this->track_id = STrack::next_id();
-    }
 }
 
 void STrack::update(STrack& new_track, int frame_id) {
@@ -304,7 +290,7 @@ void BYTETracker::reset() {
     lost_stracks_.clear();
     removed_stracks_.clear();
     frame_id_ = 0;
-    STrack::reset_id_counter();
+    next_track_id_ = 0;
 }
 
 std::vector<STrack> BYTETracker::update(const std::vector<STrack>& detections) {
@@ -419,14 +405,14 @@ std::vector<STrack> BYTETracker::update(const std::vector<STrack>& detections) {
         const int lost_idx = lost_candidate[d];
         if (lost_idx >= 0 && candidates_per_detection[d] == 1 && candidates_per_lost[lost_idx] == 1) {
             auto& lost = lost_stracks_[lost_idx];
-            lost.re_activate(detections_high[idx], frame_id_, false);
+            lost.re_activate(detections_high[idx], frame_id_);
             activated_stracks.push_back(lost);
             continue;
         }
 
         STrack track = detections_high[idx];
         if (track.score >= high_thresh_ || frame_id_ == 1) {
-            track.activate(kalman_filter_, frame_id_);
+            track.activate(kalman_filter_, frame_id_, ++next_track_id_);
             activated_stracks.push_back(track);
         }
     }

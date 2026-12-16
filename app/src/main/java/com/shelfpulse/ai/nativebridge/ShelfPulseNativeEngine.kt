@@ -67,6 +67,7 @@ class ShelfPulseNativeEngine {
     ): FloatArray
 
     private external fun nativeResetTracker()
+    private external fun nativeResetVideoTracker(): Boolean
     private external fun nativeRelease()
 
     fun initialize(paramPath: String, binPath: String, useGpu: Boolean): Boolean {
@@ -154,6 +155,8 @@ class ShelfPulseNativeEngine {
         )
         return parseRawOutput(rawArray)
     }
+
+    internal fun resetVideoTracker(): Boolean = nativeResetVideoTracker()
 
     fun resetTracker() {
         try {

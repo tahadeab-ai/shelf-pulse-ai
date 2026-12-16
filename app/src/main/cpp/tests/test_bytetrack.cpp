@@ -1,4 +1,5 @@
 #include "bytetrack_wrapper.h"
+#include "workflow_trackers.h"
 #include <iostream>
 #include <cassert>
 #include <vector>
@@ -151,8 +152,38 @@ static void test_short_occlusion_reassociation() {
     std::cout << "PASS: short occlusion, class and distance gates, gap, ambiguity and confidence." << std::endl;
 }
 
+static void test_workflow_tracker_isolation() {
+    WorkflowTrackers trackers;
+    const Detection video_item(0.20f, 0.20f, 0.34f, 0.40f, 0.90f, 0);
+    const Detection live_item(0.75f, 0.20f, 0.89f, 0.40f, 0.90f, 0);
+    const auto video_start = trackers.video().update({video_item});
+    requireTrack(video_start.size() == 1, "video track starts");
+    const int video_id = video_start.front().track_id;
+    requireTrack(trackers.video().update({}).empty(), "video track becomes lost");
+
+    // Matching live frames and arbitrary live resets must not reactivate, age or reset the video tracker.
+    const auto live_start = trackers.live().update({live_item, video_item});
+    requireTrack(live_start.size() == 2, "live tracker starts independently");
+    for (int i = 0; i < 12; ++i) trackers.live().update({video_item});
+    trackers.live().reset();
+    const auto video_return = trackers.video().update({video_item, live_item});
+    requireTrack(video_return.size() == 2 && video_return[0].track_id != video_return[1].track_id,
+                 "live frames must not collapse two video detections");
+    requireTrack(video_return[0].track_id == video_id || video_return[1].track_id == video_id,
+                 "live frame clock and reset must not change video ID reuse");
+
+    const auto new_live = trackers.live().update({live_item});
+    requireTrack(new_live.size() == 1, "a live track exists after live reset");
+    const int live_id = new_live.front().track_id;
+    trackers.video().reset();
+    const auto unchanged_live = trackers.live().update({live_item});
+    requireTrack(unchanged_live.size() == 1 && unchanged_live.front().track_id == live_id,
+                 "video reset leaves live tracker unaffected");
+}
+
 int main() {
     test_bytetrack_tracking();
     test_short_occlusion_reassociation();
+    test_workflow_tracker_isolation();
     return 0;
 }

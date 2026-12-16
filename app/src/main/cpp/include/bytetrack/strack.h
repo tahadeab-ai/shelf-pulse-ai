@@ -19,8 +19,8 @@ public:
     ~STrack() = default;
 
     void static_init();
-    void activate(byte_kalman::KalmanFilter& kalman_filter, int frame_id);
-    void re_activate(STrack& new_track, int frame_id, bool new_id = false);
+    void activate(byte_kalman::KalmanFilter& kalman_filter, int frame_id, int assigned_id);
+    void re_activate(STrack& new_track, int frame_id);
     void update(STrack& new_track, int frame_id);
 
     std::vector<float> tlwh() const;
@@ -42,11 +42,6 @@ public:
     Eigen::Matrix<float, 1, 8, Eigen::RowMajor> mean;
     Eigen::Matrix<float, 8, 8, Eigen::RowMajor> covariance;
 
-    static int next_id();
-    static void reset_id_counter();
-
-private:
-    static int s_count;
 };
 
 } // namespace shelfpulse

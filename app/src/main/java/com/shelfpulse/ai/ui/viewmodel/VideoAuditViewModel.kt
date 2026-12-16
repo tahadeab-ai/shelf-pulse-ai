@@ -97,7 +97,7 @@ class VideoAuditViewModel(
     private var auditJob: Job? = null
     private var metadataJob: Job? = null
     // A cancelled native inference can finish later. Serialize video runs so an old
-    // frame cannot enter the shared native tracker after the new run resets it.
+    // frame cannot enter the video tracker after the new run resets it.
     private val auditMutex = Mutex()
 
     private inline fun updateRun(generation: Long, transform: (VideoAuditUiState) -> VideoAuditUiState) {
@@ -156,7 +156,7 @@ class VideoAuditViewModel(
             val records = linkedMapOf<Int, ShelfScanRecord>()
             try {
                 auditMutex.withLock {
-                    nativeEngine.resetTracker()
+                    check(nativeEngine.resetVideoTracker()) { "Video tracker unavailable" }
                     withVideo(context, uri) { retriever ->
                         for (index in 0 until previous.totalFrames) {
                             ensureActive()
