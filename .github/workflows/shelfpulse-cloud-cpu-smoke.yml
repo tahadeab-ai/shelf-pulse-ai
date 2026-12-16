@@ -133,6 +133,60 @@ jobs:
           Image.frombytes("RGB", crop.size, pixels).save(sys.argv[2])
           PY
           sha256sum "$fixture"
+      - name: Prepare locked public brie crop
+        shell: bash
+        run: |
+          source_image="$RUNNER_TEMP/shelfpulse-brie-source.jpg"
+          curl --proto '=https' --fail --silent --show-error --location --retry 2 \
+            --max-time 60 --user-agent 'ShelfPulseAI-QA/1.0 (https://github.com/tahadeab-ai/shelf-pulse-ai)' \
+            'https://thumb.wikimedia.org/wikipedia/commons/thumb/9/92/Brie_on_a_Shelf.jpg/960px-Brie_on_a_Shelf.jpg' --output "$source_image"
+          echo "9ff88b6ae808b07d8738f4048c3b8e1e5a9b2bd1021b0b87bb5fbfe0da739467  $source_image" | sha256sum --check
+          fixture=app/src/androidTest/assets/public-brie-facings.png
+          "$RUNNER_TEMP/shelfpulse-fixture-tools/bin/python" - "$source_image" "$fixture" <<'PY'
+          import hashlib
+          import sys
+          from PIL import Image, ImageOps
+
+          # Iop90cwl, CC0: https://commons.wikimedia.org/wiki/File:Brie_on_a_Shelf.jpg
+          # Reviewed ROI, with 3 identifiable sellable facings.
+          with Image.open(sys.argv[1]) as image:
+              normalized = ImageOps.exif_transpose(image).convert("RGB")
+              if normalized.size != (960, 960):
+                  raise ValueError("Public fixture dimensions changed")
+              crop = normalized.crop((92, 60, 850, 690))
+              pixels = crop.tobytes()
+          if hashlib.sha256(pixels).hexdigest() != "d03fef5c71b72c04a24e7fc8d758ee91c5e3bc1426016c877c8ea44c435469fc":
+              raise ValueError("Decoded RGB fixture differs from the reviewed crop")
+          Image.frombytes("RGB", crop.size, pixels).save(sys.argv[2])
+          PY
+          sha256sum "$fixture"
+      - name: Prepare locked public office crop
+        shell: bash
+        run: |
+          source_image="$RUNNER_TEMP/shelfpulse-office-source.jpg"
+          curl --proto '=https' --fail --silent --show-error --location --retry 2 \
+            --max-time 60 --user-agent 'ShelfPulseAI-QA/1.0 (https://github.com/tahadeab-ai/shelf-pulse-ai)' \
+            'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/aa/Empty_Chairs.jpg/500px-Empty_Chairs.jpg' --output "$source_image"
+          echo "b49eb0beec9ec35be5bb18bd49d296be7edd63f397aa9dbe3584531d342a34e3  $source_image" | sha256sum --check
+          fixture=app/src/androidTest/assets/public-office-negative.png
+          "$RUNNER_TEMP/shelfpulse-fixture-tools/bin/python" - "$source_image" "$fixture" <<'PY'
+          import hashlib
+          import sys
+          from PIL import Image, ImageOps
+
+          # Kullatan Kin, CC0: https://commons.wikimedia.org/wiki/File:Empty_Chairs.jpg
+          # Reviewed ROI, with 0 identifiable sellable facings.
+          with Image.open(sys.argv[1]) as image:
+              normalized = ImageOps.exif_transpose(image).convert("RGB")
+              if normalized.size != (500, 619):
+                  raise ValueError("Public fixture dimensions changed")
+              crop = normalized.crop((0, 290, 330, 619))
+              pixels = crop.tobytes()
+          if hashlib.sha256(pixels).hexdigest() != "d76e18b8e0d44621dbbe268ba7e7d5d48340dec81478e8e6f4c2e0e5abe51343":
+              raise ValueError("Decoded RGB fixture differs from the reviewed crop")
+          Image.frombytes("RGB", crop.size, pixels).save(sys.argv[2])
+          PY
+          sha256sum "$fixture"
       - name: Assemble isolated debug APK and instrumentation APK
         shell: bash
         run: |
@@ -206,4 +260,8 @@ jobs:
           grep -F 'SHELFPULSE_PUBLIC_PHOTO fixture=public-one-facing.png expected=1 observed=' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
           grep -F 'SHELFPULSE_NATIVE_PARITY fixture=public-empty-shelf.png' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
           grep -F 'SHELFPULSE_NATIVE_PARITY fixture=public-one-facing.png' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
-          grep -F 'OK (2 tests)' "$RUNNER_TEMP/shelfpulse-public-photo.log"
+          grep -F 'SHELFPULSE_PUBLIC_PHOTO fixture=public-brie-facings.png expected=3 observed=' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'SHELFPULSE_NATIVE_PARITY fixture=public-brie-facings.png' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'SHELFPULSE_PUBLIC_PHOTO fixture=public-office-negative.png expected=0 observed=' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'SHELFPULSE_NATIVE_PARITY fixture=public-office-negative.png' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'OK (4 tests)' "$RUNNER_TEMP/shelfpulse-public-photo.log"
