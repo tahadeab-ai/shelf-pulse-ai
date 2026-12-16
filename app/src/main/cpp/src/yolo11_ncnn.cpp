@@ -507,6 +507,20 @@ std::vector<Detection> Yolo11Ncnn::detect(const ImageFrame& frame, float conf_th
 
     std::vector<int> picked;
     nms_sorted_bboxes(candidates, picked, nms_thresh);
+#ifdef SHELFPULSE_CLOUD_PHOTO_DIAGNOSTICS
+    // Only the locked public Brie crop in the x86_64 cloud smoke build.
+    if (frame.width == 758 && frame.height == 630 && active_target_size == 640) {
+        constexpr size_t max_logged_boxes = 64;
+        LOGI("SHELFPULSE_BRIE_NMS candidates=%zu kept=%zu threshold=%.3f logged=%zu",
+             candidates.size(), picked.size(), nms_thresh, std::min(candidates.size(), max_logged_boxes));
+        for (size_t i = 0; i < std::min(candidates.size(), max_logged_boxes); ++i) {
+            const auto& d = candidates[i];
+            const bool retained = std::find(picked.begin(), picked.end(), static_cast<int>(i)) != picked.end();
+            LOGI("SHELFPULSE_BRIE_BOX index=%zu kept=%d score=%.6f xyxy=%.6f,%.6f,%.6f,%.6f",
+                 i, static_cast<int>(retained), d.score, d.x1, d.y1, d.x2, d.y2);
+        }
+    }
+#endif
 
     std::vector<Detection> results;
     results.reserve(picked.size());
