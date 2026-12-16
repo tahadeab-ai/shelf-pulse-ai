@@ -5,6 +5,11 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// CI-only ABI and package name. Release and ordinary debug APKs stay arm64-v8a.
+val shelfPulseEmulatorSmoke = providers.gradleProperty("shelfpulseEmulatorSmoke")
+    .map { it == "true" }
+    .orElse(false)
+
 android {
     namespace = "com.shelfpulse.ai"
     compileSdk = 35
@@ -18,10 +23,6 @@ android {
         versionName = "2.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        ndk {
-            abiFilters.add("arm64-v8a")
-        }
 
         externalNativeBuild {
             cmake {
@@ -37,6 +38,7 @@ android {
 
     buildTypes {
         release {
+            ndk.abiFilters.add("arm64-v8a")
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("debug")
@@ -46,6 +48,9 @@ android {
             )
         }
         debug {
+            val emulatorSmoke = shelfPulseEmulatorSmoke.get()
+            ndk.abiFilters.add(if (emulatorSmoke) "x86_64" else "arm64-v8a")
+            if (emulatorSmoke) applicationIdSuffix = ".emulator"
             isDebuggable = true
         }
     }
@@ -130,4 +135,7 @@ dependencies {
     testImplementation(libs.turbine)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation("org.json:json:20240303")
+
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.runner:1.6.2")
 }
