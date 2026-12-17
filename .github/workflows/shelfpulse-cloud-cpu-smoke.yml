@@ -187,6 +187,33 @@ jobs:
           Image.frombytes("RGB", crop.size, pixels).save(sys.argv[2])
           PY
           sha256sum "$fixture"
+      - name: Prepare locked public oblique water shelf crop
+        shell: bash
+        run: |
+          source_image="$RUNNER_TEMP/shelfpulse-water-original.jpg"
+          curl --proto '=https' --fail --silent --show-error --location --retry 2 \
+            --max-time 60 --user-agent 'ShelfPulseAI-QA/1.0 (https://github.com/tahadeab-ai/shelf-pulse-ai)' \
+            'https://upload.wikimedia.org/wikipedia/commons/4/42/%D0%9F%D0%BE%D0%BB%D0%BA%D0%B0_%D1%81_%D0%BF%D0%B8%D1%82%D1%8C%D0%B5%D0%B2%D0%BE%D0%B9_%D0%B2%D0%BE%D0%B4%D0%BE%D0%B9_%D0%B2_%D0%BC%D0%B0%D0%B3%D0%B0%D0%B7%D0%B8%D0%BD%D0%B5.jpg' --output "$source_image"
+          echo "53408564c2e478648b43abbc56281f5cfc903c33c748f25b98ef90dd34d50954  $source_image" | sha256sum --check
+          fixture=app/src/androidTest/assets/public-water-oblique.png
+          "$RUNNER_TEMP/shelfpulse-fixture-tools/bin/python" - "$source_image" "$fixture" <<'PY'
+          import hashlib
+          import sys
+          from PIL import Image, ImageOps
+
+          # JustKronos, CC0. Six identifiable foreground jugs in the reviewed crop.
+          with Image.open(sys.argv[1]) as image:
+              normalized = ImageOps.exif_transpose(image).convert("RGB")
+              if normalized.size != (2362, 1689):
+                  raise ValueError("Public fixture dimensions changed")
+              crop = normalized.crop((414, 1034, 1374, 1689))
+              pixels = crop.tobytes()
+          if hashlib.sha256(pixels).hexdigest() != "4d1d39b0738f89a2449339325008a0a7ebb5fd2e51c7b3554bc04396333a7fab":
+              raise ValueError("Decoded RGB fixture differs from the reviewed crop")
+          # Rebuild from pixels; no source EXIF metadata enters the test APK.
+          Image.frombytes("RGB", crop.size, pixels).save(sys.argv[2])
+          PY
+          sha256sum "$fixture"
       - name: Assemble isolated debug APK and instrumentation APK
         shell: bash
         run: |
@@ -264,4 +291,6 @@ jobs:
           grep -F 'SHELFPULSE_NATIVE_PARITY fixture=public-brie-facings.png' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
           grep -F 'SHELFPULSE_PUBLIC_PHOTO fixture=public-office-negative.png expected=0 observed=' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
           grep -F 'SHELFPULSE_NATIVE_PARITY fixture=public-office-negative.png' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
-          grep -F 'OK (4 tests)' "$RUNNER_TEMP/shelfpulse-public-photo.log"
+          grep -F 'SHELFPULSE_PUBLIC_PHOTO fixture=public-water-oblique.png expected=6 observed=' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'SHELFPULSE_NATIVE_PARITY fixture=public-water-oblique.png' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'OK (5 tests)' "$RUNNER_TEMP/shelfpulse-public-photo.log"

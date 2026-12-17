@@ -40,6 +40,11 @@ class ShelfPulsePublicPhotoSmokeTest {
         verifyPhotoCount("public-office-negative.png", expected = 0)
     }
 
+    @Test
+    fun importsObliqueWaterShelfAndShowsSixFacings() {
+        verifyPhotoCount("public-water-oblique.png", expected = 6)
+    }
+
     private fun verifyPhotoCount(fixture: String, expected: Int) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val app = instrumentation.targetContext
