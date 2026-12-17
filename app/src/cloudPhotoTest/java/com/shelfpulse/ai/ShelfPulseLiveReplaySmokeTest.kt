@@ -30,13 +30,20 @@ class ShelfPulseLiveReplaySmokeTest {
             "No valid Live Scan frame reached the UI"
         }
         SystemClock.sleep(8_000)
-        checkNotNull(device.wait(Until.findObject(text(R.string.btn_pause)), 15_000)) {
+        val pause = checkNotNull(device.wait(Until.findObject(text(R.string.btn_pause)), 15_000)) {
             "Pause control absent after a valid replay frame"
-        }.click()
-        checkNotNull(device.wait(Until.findObject(text(R.string.btn_resume)), 15_000)) {
+        }
+        // This is a single fixed button; its label and icon change while paused.
+        val toggle = pause.visibleCenter
+        pause.click()
+        check(device.wait(Until.hasObject(text(R.string.btn_resume)), 15_000)) {
             "Resume control absent after tapping Pause"
-        }.click()
-        check(device.wait(Until.hasObject(text(R.string.btn_pause)), 15_000))
+        }
+        SystemClock.sleep(500)
+        check(device.click(toggle.x, toggle.y)) { "Resume tap could not be dispatched" }
+        check(device.wait(Until.hasObject(text(R.string.btn_pause)), 15_000)) {
+            "Pause did not return after tapping the same toggle to resume"
+        }
         Log.i("ShelfPulseReplayQA", "SHELFPULSE_LIVE_UI ready=true paused=true resumed=true saved=false")
     }
 }
