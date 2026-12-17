@@ -78,6 +78,11 @@ jobs:
             --package "$system_image" --path "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.avd" <<< no
           test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
           "$sdk/emulator/emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
+      - name: Prepare shared photo fixture tools
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/shelfpulse-fixture-tools"
+          "$RUNNER_TEMP/shelfpulse-fixture-tools/bin/python" -m pip install 'Pillow==12.1.1'
       - name: Prepare the locked public empty-shelf photo crop
         if: github.ref_name != 'test/cloud-snap-hint'
         shell: bash
@@ -87,8 +92,6 @@ jobs:
             --max-time 60 --user-agent 'ShelfPulseAI-QA/1.0 (https://github.com/tahadeab-ai/shelf-pulse-ai)' \
             'https://upload.wikimedia.org/wikipedia/commons/3/3f/Empty-Shelves-P1630832.jpg' --output "$original"
           echo "6129b4e0ed0f05e44427cab1619cd53602a8b1b328d01ba4d95f44b33c25e01a  $original" | sha256sum --check
-          python3 -m venv "$RUNNER_TEMP/shelfpulse-fixture-tools"
-          "$RUNNER_TEMP/shelfpulse-fixture-tools/bin/python" -m pip install 'Pillow==12.1.1'
           fixture=app/src/androidTest/assets/public-empty-shelf.png
           mkdir -p "$(dirname "$fixture")"
           "$RUNNER_TEMP/shelfpulse-fixture-tools/bin/python" - "$original" "$fixture" <<'PY'
@@ -200,6 +203,7 @@ jobs:
             'https://upload.wikimedia.org/wikipedia/commons/4/42/%D0%9F%D0%BE%D0%BB%D0%BA%D0%B0_%D1%81_%D0%BF%D0%B8%D1%82%D1%8C%D0%B5%D0%B2%D0%BE%D0%B9_%D0%B2%D0%BE%D0%B4%D0%BE%D0%B9_%D0%B2_%D0%BC%D0%B0%D0%B3%D0%B0%D0%B7%D0%B8%D0%BD%D0%B5.jpg' --output "$source_image"
           echo "53408564c2e478648b43abbc56281f5cfc903c33c748f25b98ef90dd34d50954  $source_image" | sha256sum --check
           fixture=app/src/androidTest/assets/public-water-oblique.png
+          mkdir -p "$(dirname "$fixture")"
           "$RUNNER_TEMP/shelfpulse-fixture-tools/bin/python" - "$source_image" "$fixture" <<'PY'
           import hashlib
           import sys
