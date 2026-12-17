@@ -16,6 +16,7 @@ class SnapVerifyLowConfidenceHintTest {
         for (score in listOf(0.25f, 0.303f, 0.319f)) {
             val state = ready.copy(detections = listOf(box(score)))
             assertTrue(state.showLowConfidenceReviewHint)
+            assertTrue(state.visibleDetections.isEmpty())
             assertEquals(0, state.frontFacings)
             assertEquals(0, state.totalCountWithDepth)
             assertTrue(state.canSaveResult)

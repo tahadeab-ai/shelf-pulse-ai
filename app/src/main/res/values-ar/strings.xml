@@ -169,5 +169,5 @@
     <string name="video_audit_partial">لم يكتمل جرد الفيديو. لا يمكن حفظ العدد الجزئي.</string>
     <string name="video_audit_cancelled">أُلغي جرد الفيديو. لم تُحفظ أي نتيجة.</string>
     <string name="video_audit_sample_progress">العينات التي عولجت: %1$d من %2$d</string>
-    <string name="photo_low_confidence_review">لم تُحتسب بعض المنتجات المحتملة. راجع الصورة أو حرّك شريط الثقة لفحصها.</string>
+    <string name="photo_low_confidence_review">لم تُحتسب بعض المنتجات المحتملة. راجع الصورة قبل حفظ النتيجة.</string>
 </resources>
