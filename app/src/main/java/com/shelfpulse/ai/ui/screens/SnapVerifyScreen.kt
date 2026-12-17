@@ -364,6 +364,15 @@ fun SnapVerifyScreen(
                             )
                         }
 
+                        if (uiState.showLowConfidenceReviewHint) {
+                            Text(
+                                text = stringResource(R.string.photo_low_confidence_review),
+                                color = Amber500,
+                                fontSize = 12.sp,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
                         // Row 2: [Labels] Compact Toggle & Confidence Threshold Live Slider
                         Row(
                             modifier = Modifier.fillMaxWidth(),
