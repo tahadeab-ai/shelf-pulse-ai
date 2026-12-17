@@ -1,8 +1,11 @@
 package com.shelfpulse.ai
 
+import android.app.LocaleManager
 import android.content.ContentValues
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Environment
+import android.os.LocaleList
 import android.provider.MediaStore
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -49,6 +52,15 @@ class ShelfPulsePublicPhotoSmokeTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val app = instrumentation.targetContext
         check(app.packageName == "com.shelfpulse.ai.emulator") { "Run on the isolated cloud APK only" }
+        val hintLocale = InstrumentationRegistry.getArguments().getString("reviewHintLocale")
+        val localeManager = checkNotNull(app.getSystemService(LocaleManager::class.java))
+        val previousLocales = localeManager.applicationLocales
+        val resources = if (hintLocale == null) app else {
+            require(hintLocale == "ar" || hintLocale == "en")
+            val locales = LocaleList.forLanguageTags(hintLocale)
+            instrumentation.runOnMainSync { localeManager.applicationLocales = locales }
+            app.createConfigurationContext(Configuration(app.resources.configuration).apply { setLocales(locales) })
+        }
         val device = UiDevice.getInstance(instrumentation)
         val resolver = app.contentResolver
         val values = ContentValues().apply {
@@ -69,7 +81,7 @@ class ShelfPulsePublicPhotoSmokeTest {
             app.startActivity(Intent(app, MainActivity::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
             ))
-            val importPhoto = By.desc(app.getString(R.string.btn_import_photo)).pkg(app.packageName)
+            val importPhoto = By.desc(resources.getString(R.string.btn_import_photo)).pkg(app.packageName)
             checkNotNull(device.wait(Until.findObject(importPhoto), 30_000)) {
                 "Snap & Verify did not show Import Photo"
             }.click()
@@ -81,7 +93,7 @@ class ShelfPulsePublicPhotoSmokeTest {
             assertEquals("The clean emulator must expose exactly one photo", 1, images.size)
             images.single().click()
 
-            val label = By.text(app.getString(R.string.txt_products_detected)).pkg(app.packageName)
+            val label = By.text(resources.getString(R.string.txt_products_detected)).pkg(app.packageName)
             val countLabel = checkNotNull(device.wait(Until.findObject(label), 90_000)) {
                 "No completed Snap & Verify result appeared after selecting the photo"
             }
@@ -89,6 +101,14 @@ class ShelfPulsePublicPhotoSmokeTest {
             val count = countLabel.parent?.findObject(By.text(number))?.text?.toIntOrNull()
             val observed = checkNotNull(count) { "Result count was not visible next to the completed result" }
             Log.i("ShelfPulsePhotoQA", "SHELFPULSE_PUBLIC_PHOTO fixture=$fixture expected=$expected observed=$observed")
+            if (hintLocale != null) {
+                check(fixture == "public-water-oblique.png")
+                assertEquals("The review cue must not count hidden candidates", 0, observed)
+                val hint = By.text(resources.getString(R.string.photo_low_confidence_review)).pkg(app.packageName)
+                check(device.wait(Until.hasObject(hint), 15_000)) { "The localized review cue was not visible: $hintLocale" }
+                Log.i("ShelfPulsePhotoQA", "SHELFPULSE_REVIEW_HINT locale=$hintLocale observed=0 saved=false")
+                return
+            }
             // Repeat only the existing default CPU inference on the exact picker bytes.
             val bitmap = checkNotNull(ImageImportHelper.loadCappedBitmap(app, uri, maxDimension = 2048))
             try {
@@ -116,6 +136,7 @@ class ShelfPulsePublicPhotoSmokeTest {
             }
         } finally {
             resolver.delete(uri, null, null)
+            if (hintLocale != null) instrumentation.runOnMainSync { localeManager.applicationLocales = previousLocales }
         }
     }
 }

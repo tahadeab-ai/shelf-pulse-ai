@@ -2,7 +2,7 @@ name: ShelfPulse Cloud CPU Smoke
 
 on:
   push:
-    branches: [test/cloud-snap-smoke, test/cloud-photo-parity]
+    branches: [test/cloud-snap-smoke, test/cloud-photo-parity, test/cloud-snap-hint]
 
 permissions:
   contents: read
@@ -79,6 +79,7 @@ jobs:
           test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
           "$sdk/emulator/emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
       - name: Prepare the locked public empty-shelf photo crop
+        if: github.ref_name != 'test/cloud-snap-hint'
         shell: bash
         run: |
           original="$RUNNER_TEMP/shelfpulse-empty-original.jpg"
@@ -108,6 +109,7 @@ jobs:
           PY
           sha256sum "$fixture"
       - name: Prepare the locked public single-facing crop
+        if: github.ref_name != 'test/cloud-snap-hint'
         shell: bash
         run: |
           source_image="$RUNNER_TEMP/shelfpulse-one-facing-960.jpg"
@@ -134,6 +136,7 @@ jobs:
           PY
           sha256sum "$fixture"
       - name: Prepare locked public brie crop
+        if: github.ref_name != 'test/cloud-snap-hint'
         shell: bash
         run: |
           source_image="$RUNNER_TEMP/shelfpulse-brie-source.jpg"
@@ -161,6 +164,7 @@ jobs:
           PY
           sha256sum "$fixture"
       - name: Prepare locked public office crop
+        if: github.ref_name != 'test/cloud-snap-hint'
         shell: bash
         run: |
           source_image="$RUNNER_TEMP/shelfpulse-office-source.jpg"
@@ -279,6 +283,17 @@ jobs:
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-instrumentation.log"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-instrumentation.log"
           adb logcat -c
+          if [[ "$GITHUB_REF_NAME" == test/cloud-snap-hint ]]; then
+            for locale in en ar; do
+              adb logcat -c
+              adb shell am instrument -w -r -e reviewHintLocale "$locale" -e class \
+                'com.shelfpulse.ai.ShelfPulsePublicPhotoSmokeTest#importsObliqueWaterShelfAndShowsSixFacings' \
+                "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-hint-$locale.log"
+              grep -F 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-hint-$locale.log"
+              adb logcat -d -s ShelfPulsePhotoQA:I | grep -F "SHELFPULSE_REVIEW_HINT locale=$locale observed=0 saved=false"
+            done
+            exit 0
+          fi
           parity_args=()
           if [[ "$GITHUB_REF_NAME" == test/cloud-photo-parity ]]; then
             parity_args=(-e stageParityOnly true)
