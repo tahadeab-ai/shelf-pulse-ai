@@ -2,13 +2,13 @@ name: ShelfPulse Cloud CPU Smoke
 
 on:
   push:
-    branches: [test/cloud-snap-smoke]
+    branches: [test/cloud-snap-smoke, test/cloud-photo-parity]
 
 permissions:
   contents: read
 
 concurrency:
-  group: shelfpulse-cloud-snap-smoke
+  group: shelfpulse-cloud-photo-${{ github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -278,7 +278,12 @@ jobs:
           adb shell am instrument -w -r -e class com.shelfpulse.ai.ShelfPulseCpuRuntimeSmokeTest \
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-instrumentation.log"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-instrumentation.log"
-          adb shell am instrument -w -r -e class com.shelfpulse.ai.ShelfPulsePublicPhotoSmokeTest \
+          adb logcat -c
+          parity_args=()
+          if [[ "$GITHUB_REF_NAME" == test/cloud-photo-parity ]]; then
+            parity_args=(-e stageParityOnly true)
+          fi
+          adb shell am instrument -w -r "${parity_args[@]}" -e class com.shelfpulse.ai.ShelfPulsePublicPhotoSmokeTest \
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-public-photo.log"
           adb logcat -d -s ShelfPulsePhotoQA:I ShelfPulseNative:I > "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
           grep -E 'SHELFPULSE_PUBLIC_PHOTO|SHELFPULSE_NATIVE_PARITY|SHELFPULSE_DECODE|SHELFPULSE_BRIE_(NMS|BOX)' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
@@ -293,4 +298,7 @@ jobs:
           grep -F 'SHELFPULSE_NATIVE_PARITY fixture=public-office-negative.png' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
           grep -F 'SHELFPULSE_PUBLIC_PHOTO fixture=public-water-oblique.png expected=6 observed=' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
           grep -F 'SHELFPULSE_NATIVE_PARITY fixture=public-water-oblique.png' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          if [[ "$GITHUB_REF_NAME" == test/cloud-photo-parity ]]; then
+            python3 scripts/check_photo_stage_parity.py "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          fi
           grep -F 'OK (5 tests)' "$RUNNER_TEMP/shelfpulse-public-photo.log"

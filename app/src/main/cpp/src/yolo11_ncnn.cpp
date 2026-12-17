@@ -459,6 +459,17 @@ std::vector<Detection> Yolo11Ncnn::detect(const ImageFrame& frame, float conf_th
     // Normalize: scale [0, 255] to [0.0, 1.0]
     const float norm_vals[3] = {1 / 255.0f, 1 / 255.0f, 1 / 255.0f};
     in_letterboxed.substract_mean_normalize(nullptr, norm_vals);
+#ifdef SHELFPULSE_CLOUD_PHOTO_DIAGNOSTICS
+    const int resized_w = static_cast<int>(std::round(frame.width * info.scale));
+    const int resized_h = static_cast<int>(std::round(frame.height * info.scale));
+    const int left = static_cast<int>(info.pad_w);
+    const int top = static_cast<int>(info.pad_h);
+    LOGI("SHELFPULSE_PREPROCESS frame=%dx%d input=%s stride=%d resized=%dx%d "
+         "pad=%d,%d,%d,%d target=%dx%d normalize=unit_rgb",
+         frame.width, frame.height, frame.channels == 4 ? "RGBA" : "RGB", step_bytes,
+         resized_w, resized_h, left, top, in_letterboxed.w - resized_w - left,
+         in_letterboxed.h - resized_h - top, in_letterboxed.w, in_letterboxed.h);
+#endif
 
     auto prep_end = std::chrono::high_resolution_clock::now();
     if (timings) {
@@ -495,6 +506,10 @@ std::vector<Detection> Yolo11Ncnn::detect(const ImageFrame& frame, float conf_th
     }
 
     if (candidates.empty()) {
+#ifdef SHELFPULSE_CLOUD_PHOTO_DIAGNOSTICS
+        LOGI("SHELFPULSE_POST_NMS frame=%dx%d candidates=0 kept=0 threshold=%.3f",
+             frame.width, frame.height, nms_thresh);
+#endif
         if (timings) timings->merged_box_count = 0;
         return {};
     }
@@ -508,6 +523,8 @@ std::vector<Detection> Yolo11Ncnn::detect(const ImageFrame& frame, float conf_th
     std::vector<int> picked;
     nms_sorted_bboxes(candidates, picked, nms_thresh);
 #ifdef SHELFPULSE_CLOUD_PHOTO_DIAGNOSTICS
+    LOGI("SHELFPULSE_POST_NMS frame=%dx%d candidates=%zu kept=%zu threshold=%.3f",
+         frame.width, frame.height, candidates.size(), picked.size(), nms_thresh);
     // Only the locked public Brie crop in the x86_64 cloud smoke build.
     if (frame.width == 758 && frame.height == 630 && active_target_size == 640) {
         constexpr size_t max_logged_boxes = 64;
