@@ -30,8 +30,12 @@ class ShelfPulseLiveReplaySmokeTest {
             "No valid Live Scan frame reached the UI"
         }
         SystemClock.sleep(8_000)
-        checkNotNull(device.wait(Until.findObject(text(R.string.btn_pause)), 15_000)).click()
-        checkNotNull(device.wait(Until.findObject(text(R.string.btn_resume)), 15_000)).click()
+        checkNotNull(device.wait(Until.findObject(text(R.string.btn_pause)), 15_000)) {
+            "Pause control absent after a valid replay frame"
+        }.click()
+        checkNotNull(device.wait(Until.findObject(text(R.string.btn_resume)), 15_000)) {
+            "Resume control absent after tapping Pause"
+        }.click()
         check(device.wait(Until.hasObject(text(R.string.btn_pause)), 15_000))
         Log.i("ShelfPulseReplayQA", "SHELFPULSE_LIVE_UI ready=true paused=true resumed=true saved=false")
     }

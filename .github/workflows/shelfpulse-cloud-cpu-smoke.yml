@@ -284,6 +284,11 @@ jobs:
             sleep 2
           done
           test "${offline:-0}" = 1
+          if [[ "$GITHUB_REF_NAME" == test/cloud-live-replay ]]; then
+            # Keep all three labeled HUD buttons visible in this functional replay.
+            adb shell wm size 480x800
+            adb shell wm density 160
+          fi
           app=com.shelfpulse.ai.emulator
           adb install --no-streaming app/build/outputs/apk/debug/app-debug.apk
           adb shell pm grant "$app" android.permission.CAMERA
@@ -300,8 +305,9 @@ jobs:
             adb logcat -c
             adb shell am instrument -w -r -e class com.shelfpulse.ai.ShelfPulseLiveReplaySmokeTest \
               "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-live-replay.log"
-            grep -F 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-live-replay.log"
             adb logcat -d -s ShelfPulseNative:I ShelfPulseReplayQA:I > "$RUNNER_TEMP/shelfpulse-live-proof.log"
+            grep -E 'SHELFPULSE_LIVE_(REPLAY|UI)' "$RUNNER_TEMP/shelfpulse-live-proof.log" | sort -u || true
+            grep -F 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-live-replay.log"
             for signature in cool warm; do
               grep -F -m 1 "SHELFPULSE_LIVE_REPLAY signature=$signature backend=CPU" "$RUNNER_TEMP/shelfpulse-live-proof.log"
             done
