@@ -2,7 +2,7 @@ name: ShelfPulse Cloud CPU Smoke
 
 on:
   push:
-    branches: [test/cloud-snap-smoke, test/cloud-video-replay]
+    branches: [test/cloud-snap-smoke, test/cloud-video-replay, test/cloud-live-replay]
 
 permissions:
   contents: read
@@ -220,7 +220,7 @@ jobs:
           PY
           sha256sum "$fixture"
       - name: Prepare the synthetic video replay fixture
-        if: github.ref_name == 'test/cloud-video-replay'
+        if: github.ref_name == 'test/cloud-video-replay' || github.ref_name == 'test/cloud-live-replay'
         shell: bash
         run: |
           fixture=scripts/fixtures/shelfpulse-replay.mp4
@@ -257,8 +257,14 @@ jobs:
           adb() { "$adb_bin" -s "$serial" "$@"; }
           "$adb_bin" start-server
           "$emulator" -accel-check
+          camera_args=()
+          if [[ "$GITHUB_REF_NAME" == test/cloud-live-replay ]]; then
+            "$emulator" -version
+            "$emulator" -help-camera-back || true
+            camera_args=(-camera-back "videofile:$PWD/scripts/fixtures/shelfpulse-replay.mp4" -camera-front none)
+          fi
           "$emulator" -avd shelfpulse_cpu_smoke -port 5554 -no-window -no-audio \
-            -no-boot-anim -no-snapshot -gpu swiftshader -accel on > "$emulator_log" 2>&1 &
+            -no-boot-anim -no-snapshot -gpu swiftshader -accel on "${camera_args[@]}" > "$emulator_log" 2>&1 &
           pid=$!
           trap 'status=$?; if (( status != 0 )); then tail -n 45 "$emulator_log"; fi; kill "$pid" 2>/dev/null || true' EXIT
           for attempt in $(seq 1 75); do
@@ -290,6 +296,18 @@ jobs:
           adb shell am instrument -w -r -e class com.shelfpulse.ai.ShelfPulseCpuRuntimeSmokeTest \
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-instrumentation.log"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-instrumentation.log"
+          if [[ "$GITHUB_REF_NAME" == test/cloud-live-replay ]]; then
+            adb logcat -c
+            adb shell am instrument -w -r -e class com.shelfpulse.ai.ShelfPulseLiveReplaySmokeTest \
+              "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-live-replay.log"
+            grep -F 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-live-replay.log"
+            adb logcat -d -s ShelfPulseNative:I ShelfPulseReplayQA:I > "$RUNNER_TEMP/shelfpulse-live-proof.log"
+            for signature in cool warm; do
+              grep -F -m 1 "SHELFPULSE_LIVE_REPLAY signature=$signature backend=CPU" "$RUNNER_TEMP/shelfpulse-live-proof.log"
+            done
+            grep -F 'SHELFPULSE_LIVE_UI ready=true paused=true resumed=true saved=false' "$RUNNER_TEMP/shelfpulse-live-proof.log"
+            exit 0
+          fi
           if [[ "$GITHUB_REF_NAME" == test/cloud-video-replay ]]; then
             adb shell am instrument -w -r -e class com.shelfpulse.ai.ShelfPulseVideoReplaySmokeTest \
               "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-video-replay.log"
