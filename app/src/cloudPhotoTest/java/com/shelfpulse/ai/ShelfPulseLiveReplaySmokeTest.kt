@@ -39,11 +39,15 @@ class ShelfPulseLiveReplaySmokeTest {
         check(device.wait(Until.hasObject(text(R.string.btn_resume)), 15_000)) {
             "Resume control absent after tapping Pause"
         }
-        SystemClock.sleep(500)
+        // Drain any analysis already in flight, then mark a bounded quiet window.
+        SystemClock.sleep(1_500)
+        Log.i("ShelfPulseReplayQA", "SHELFPULSE_LIVE_UI phase=quiet_start")
+        SystemClock.sleep(1_500)
+        Log.i("ShelfPulseReplayQA", "SHELFPULSE_LIVE_UI phase=quiet_end")
+        Log.i("ShelfPulseReplayQA", "SHELFPULSE_LIVE_UI phase=resume_tap")
         check(device.click(toggle.x, toggle.y)) { "Resume tap could not be dispatched" }
-        check(device.wait(Until.hasObject(text(R.string.btn_pause)), 15_000)) {
-            "Pause did not return after tapping the same toggle to resume"
-        }
-        Log.i("ShelfPulseReplayQA", "SHELFPULSE_LIVE_UI ready=true paused=true resumed=true saved=false")
+        SystemClock.sleep(6_000)
+        check(device.currentPackageName == app.packageName) { "Live Scan app left the foreground" }
+        Log.i("ShelfPulseReplayQA", "SHELFPULSE_LIVE_UI phase=finished saved=false")
     }
 }

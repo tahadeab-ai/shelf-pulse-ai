@@ -306,12 +306,12 @@ jobs:
             adb shell am instrument -w -r -e class com.shelfpulse.ai.ShelfPulseLiveReplaySmokeTest \
               "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-live-replay.log"
             adb logcat -d -s ShelfPulseNative:I ShelfPulseReplayQA:I > "$RUNNER_TEMP/shelfpulse-live-proof.log"
-            grep -E 'SHELFPULSE_LIVE_(REPLAY|UI)' "$RUNNER_TEMP/shelfpulse-live-proof.log" | sort -u || true
+            grep -E 'SHELFPULSE_LIVE_(REPLAY|UI)' "$RUNNER_TEMP/shelfpulse-live-proof.log" || true
             grep -F 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-live-replay.log"
             for signature in cool warm; do
               grep -F -m 1 "SHELFPULSE_LIVE_REPLAY signature=$signature backend=CPU" "$RUNNER_TEMP/shelfpulse-live-proof.log"
             done
-            grep -F 'SHELFPULSE_LIVE_UI ready=true paused=true resumed=true saved=false' "$RUNNER_TEMP/shelfpulse-live-proof.log"
+            python3 scripts/check_live_replay.py "$RUNNER_TEMP/shelfpulse-live-proof.log"
             exit 0
           fi
           if [[ "$GITHUB_REF_NAME" == test/cloud-video-replay ]]; then
