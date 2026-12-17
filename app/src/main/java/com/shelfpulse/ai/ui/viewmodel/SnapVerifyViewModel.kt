@@ -31,6 +31,9 @@ enum class ScanMode {
 
 enum class PhotoScanStatus { IDLE, RUNNING, READY, FAILED }
 
+private const val SINGLE_PHOTO_NATIVE_CONFIDENCE = 0.25f
+private const val DEFAULT_PHOTO_DISPLAY_CONFIDENCE = 0.32f
+
 data class SnapVerifyUiState(
     val capturedBitmap: Bitmap? = null,
     val detections: List<DetectionResult> = emptyList(),
@@ -41,7 +44,7 @@ data class SnapVerifyUiState(
     val nmsThresh: Float = 0.45f,
     val isSaved: Boolean = false,
     val lastSavedSessionId: Long? = null,
-    val liveConfFilter: Float = 0.32f,
+    val liveConfFilter: Float = DEFAULT_PHOTO_DISPLAY_CONFIDENCE,
     val showLabels: Boolean = false,
     val selectedBoxIndex: Int? = null,
     val flashMode: Int = 2, // ImageCapture.FLASH_MODE_OFF
@@ -64,6 +67,14 @@ data class SnapVerifyUiState(
 
     val visibleCount: Int
         get() = visibleDetections.count { !it.isExcluded }
+
+    // Review guidance only: never promote a candidate to the visible or saved count.
+    val showLowConfidenceReviewHint: Boolean
+        get() = scanStatus == PhotoScanStatus.READY && scanMode == ScanMode.SINGLE_640 &&
+            !isSaved && liveConfFilter == DEFAULT_PHOTO_DISPLAY_CONFIDENCE &&
+            visibleCount == 0 &&
+            detections.none { it.isExcluded || it.isManualMarker } &&
+            detections.any { it.score >= SINGLE_PHOTO_NATIVE_CONFIDENCE && it.score < liveConfFilter }
 
     val frontFacings: Int
         get() = visibleCount
@@ -184,7 +195,7 @@ class SnapVerifyViewModel(
             val result = try {
                 withContext(Dispatchers.Default) {
                     when (mode) {
-                        ScanMode.SINGLE_640 -> nativeEngine.detectBitmapOrNull(bitmap, 0.25f, nms)
+                        ScanMode.SINGLE_640 -> nativeEngine.detectBitmapOrNull(bitmap, SINGLE_PHOTO_NATIVE_CONFIDENCE, nms)
                         ScanMode.SAHI_2X2 -> nativeEngine.detectBitmapTiled(bitmap, confThresh = 0.25f, gridSize = 2)
                         ScanMode.SAHI_3X3 -> nativeEngine.detectBitmapTiled(bitmap, confThresh = 0.25f, gridSize = 3)
                     }
