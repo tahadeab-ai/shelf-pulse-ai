@@ -45,6 +45,16 @@ class ShelfPulsePublicPhotoSmokeTest {
         verifyPhotoCount("public-water-oblique.png", expected = 6)
     }
 
+    @Test
+    fun importsReviewedDenseBeansThroughSystemPicker() {
+        verifyPhotoCount("public-beans-dense.png", expected = 10)
+    }
+
+    @Test
+    fun importsReviewedNoFrillsEmptyCropThroughSystemPicker() {
+        verifyPhotoCount("public-nofrills-empty.png", expected = 0)
+    }
+
     private fun verifyPhotoCount(fixture: String, expected: Int) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val app = instrumentation.targetContext

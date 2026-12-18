@@ -214,6 +214,10 @@ jobs:
           Image.frombytes("RGB", crop.size, pixels).save(sys.argv[2])
           PY
           sha256sum "$fixture"
+      - name: Prepare two additional locked CC0 photo crops
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/shelfpulse-fixture-tools/bin/python" scripts/prepare_held_out_photo_fixtures.py app/src/androidTest/assets
       - name: Assemble isolated debug APK and instrumentation APK
         shell: bash
         run: |
@@ -301,4 +305,8 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == test/cloud-photo-parity ]]; then
             python3 scripts/check_photo_stage_parity.py "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
           fi
-          grep -F 'OK (5 tests)' "$RUNNER_TEMP/shelfpulse-public-photo.log"
+          grep -F 'SHELFPULSE_PUBLIC_PHOTO fixture=public-beans-dense.png expected=10 observed=' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'SHELFPULSE_PUBLIC_PHOTO fixture=public-nofrills-empty.png expected=0 observed=' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'SHELFPULSE_NATIVE_PARITY fixture=public-beans-dense.png' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'SHELFPULSE_NATIVE_PARITY fixture=public-nofrills-empty.png' "$RUNNER_TEMP/shelfpulse-public-photo-count.log"
+          grep -F 'OK (7 tests)' "$RUNNER_TEMP/shelfpulse-public-photo.log"

@@ -11,6 +11,8 @@ CASES = {
     "public-brie-facings.png",
     "public-office-negative.png",
     "public-water-oblique.png",
+    "public-beans-dense.png",
+    "public-nofrills-empty.png",
 }
 PATTERN = re.compile(r"\bSHELFPULSE_(PREPROCESS|DECODE|POST_NMS|PUBLIC_PHOTO|NATIVE_PARITY)\s+(.*)$")
 
