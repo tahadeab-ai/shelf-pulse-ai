@@ -5,7 +5,17 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val shelfPulseDevelopmentPhotoSmoke = providers.gradleProperty("shelfpulseDevelopmentPhotoSmoke")
+    .map { it == "true" }
+    .orElse(false)
+
 android {
+    if (shelfPulseDevelopmentPhotoSmoke.get()) {
+        sourceSets.getByName("androidTest").apply {
+            java.srcDir("src/cloudDevelopmentPhotoTest/java")
+            assets.srcDir(layout.buildDirectory.dir("generated/development-photo-assets").get().asFile)
+        }
+    }
     namespace = "com.shelfpulse.ai"
     compileSdk = 35
     ndkVersion = "30.0.16248370"
@@ -18,10 +28,6 @@ android {
         versionName = "2.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        ndk {
-            abiFilters.add("arm64-v8a")
-        }
 
         externalNativeBuild {
             cmake {
@@ -37,6 +43,7 @@ android {
 
     buildTypes {
         release {
+            ndk.abiFilters.add("arm64-v8a")
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("debug")
@@ -46,6 +53,9 @@ android {
             )
         }
         debug {
+            val isolatedTest = shelfPulseDevelopmentPhotoSmoke.get()
+            ndk.abiFilters.add(if (isolatedTest) "x86_64" else "arm64-v8a")
+            if (isolatedTest) applicationIdSuffix = ".emulator"
             isDebuggable = true
         }
     }
@@ -130,4 +140,8 @@ dependencies {
     testImplementation(libs.turbine)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation("org.json:json:20240303")
+    if (shelfPulseDevelopmentPhotoSmoke.get()) {
+        androidTestImplementation("androidx.test.ext:junit:1.2.1")
+        androidTestImplementation("androidx.test:runner:1.6.2")
+    }
 }
