@@ -25,7 +25,7 @@ jobs:
 
       - name: Cache Native Third-Party SDKs
         id: cache-native-deps
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: app/src/main/cpp/third_party
           key: native-deps-ncnn-20261020-opencv-4.10.0-eigen-3.4.0
