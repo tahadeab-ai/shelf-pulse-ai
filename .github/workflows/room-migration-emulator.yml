@@ -133,5 +133,6 @@ jobs:
           for version in 2 3 4 5; do
             grep -Fx "INSTRUMENTATION_STATUS: test=version${version}ChainedTo6" "$out"
           done
-          grep -Fx 'OK (9 tests)' "$out"
+          grep -Fx 'INSTRUMENTATION_STATUS: test=newerSchemaIsRejectedWithoutInventoryLoss' "$out"
+          grep -Fx 'OK (10 tests)' "$out"
           if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Short Msg:' "$out"; then exit 1; fi

@@ -1,5 +1,6 @@
 package com.shelfpulse.ai
 
+import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -25,6 +26,80 @@ class ShelfPulseRoomMigrationTest {
     @Test fun version3ChainedTo6() = verifyMigration(3, chained = true)
     @Test fun version4ChainedTo6() = verifyMigration(4, chained = true)
     @Test fun version5ChainedTo6() = verifyMigration(5, chained = true)
+
+    @Test
+    fun newerSchemaIsRejectedWithoutInventoryLoss() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val name = "newer-schema-fixture-${UUID.randomUUID()}.db"
+        val file = context.getDatabasePath(name)
+        assertFalse(file.exists())
+        try {
+            val parent = requireNotNull(file.parentFile)
+            check(parent.isDirectory || parent.mkdirs())
+            instrumentation.context.assets.open("room-migration/room-v5-chained.db").use { input ->
+                file.outputStream().use { output -> input.copyTo(output) }
+            }
+            val initialDatabase = openWithoutDestructiveFallback(context, name)
+            try {
+                assertEquals(6, initialDatabase.openHelper.writableDatabase.version)
+            } finally {
+                initialDatabase.close()
+            }
+            // An isolated copy stands in for a database written by a newer application.
+            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { newer ->
+                newer.version = 7
+            }
+            val candidate = openWithoutDestructiveFallback(context, name)
+            val failure = try {
+                runCatching { candidate.openHelper.writableDatabase }.exceptionOrNull()
+            } finally {
+                candidate.close()
+            }
+            assertTrue("Expected Room to reject a missing 7 to 6 migration",
+                failure is IllegalStateException && failure.message.orEmpty().contains("7 to 6"))
+            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { preserved ->
+                assertEquals(7, preserved.version)
+                preserved.rawQuery("SELECT id, totalCount, operatorNotes FROM inventory_sessions", null).use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals(7, it.getInt(0))
+                    assertEquals(11, it.getInt(1))
+                    assertEquals("Keep me", it.getString(2))
+                    assertFalse(it.moveToNext())
+                }
+                preserved.rawQuery("SELECT id, sessionId, embeddingBlob FROM shelf_scan_records", null).use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals(9, it.getInt(0))
+                    assertEquals(7, it.getInt(1))
+                    assertArrayEquals(byteArrayOf(1, 2), it.getBlob(2))
+                    assertFalse(it.moveToNext())
+                }
+                preserved.rawQuery("SELECT barcode, name FROM product_catalog", null).use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals("SKU-1", it.getString(0))
+                    assertEquals("Synthetic item", it.getString(1))
+                    assertFalse(it.moveToNext())
+                }
+                preserved.rawQuery("PRAGMA integrity_check", null).use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals("ok", it.getString(0))
+                    assertFalse(it.moveToNext())
+                }
+                preserved.rawQuery("PRAGMA foreign_key_check", null).use { assertFalse(it.moveToFirst()) }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    private fun openWithoutDestructiveFallback(context: Context, name: String): ShelfPulseDatabase =
+        Room.databaseBuilder(context, ShelfPulseDatabase::class.java, name)
+            .addMigrations(
+                ShelfPulseDatabase.MIGRATION_1_2, ShelfPulseDatabase.MIGRATION_2_3,
+                ShelfPulseDatabase.MIGRATION_3_4, ShelfPulseDatabase.MIGRATION_4_5,
+                ShelfPulseDatabase.MIGRATION_5_6,
+            )
+            .build()
 
     private fun verifyMigration(version: Int, chained: Boolean = false) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -61,13 +136,7 @@ class ShelfPulseRoomMigrationTest {
                     assertFalse(rows.moveToNext())
                 }
             }
-            val database = Room.databaseBuilder(context, ShelfPulseDatabase::class.java, name)
-                .addMigrations(
-                    ShelfPulseDatabase.MIGRATION_1_2, ShelfPulseDatabase.MIGRATION_2_3,
-                    ShelfPulseDatabase.MIGRATION_3_4, ShelfPulseDatabase.MIGRATION_4_5,
-                    ShelfPulseDatabase.MIGRATION_5_6,
-                )
-                .build()
+            val database = openWithoutDestructiveFallback(context, name)
             try {
                 val db = database.openHelper.writableDatabase
                 assertEquals(6, db.version)
