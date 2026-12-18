@@ -68,6 +68,49 @@ def shape(db, table):
     return columns, indices, foreign_keys
 
 
+def seed_historical(db, scan, version):
+    if version not in range(1, 6):
+        raise ValueError("Expected a historical schema version from 1 to 5")
+    cols = ", ".join(c for group in SESSION_COLUMNS[:version] for c in group)
+    db.execute(f"CREATE TABLE inventory_sessions ({cols})")
+    compiler_ddl(db, scan)
+    values = dict(id=7, timestamp=1234, shelfLocation="Synthetic", totalCount=11,
+                  operatorNotes="Keep me", mode="PHOTO")
+    if version >= 2:
+        values.update(rawBoxCount=14, mergedBoxCount=11, tileCount=4, durationMs=120)
+    if version >= 3:
+        db.execute(CATALOG)
+        db.execute("INSERT INTO product_catalog VALUES (?, ?, ?, ?, ?, ?)",
+                   ("SKU-1", "Synthetic item", "Test", 12, 3.5, 1234))
+        values.update(barcode="SKU-1", productName="Synthetic item",
+                      expectedStock=12, unitPrice=3.5)
+    if version >= 4:
+        values.update(syncStatus="SYNCED", lastSyncedAt=4567)
+    if version >= 5:
+        values.update(photoPath="synthetic/photo.jpg")
+    placeholders = ", ".join("?" for _ in values)
+    db.execute(f"INSERT INTO inventory_sessions ({', '.join(values)}) VALUES ({placeholders})",
+               tuple(values.values()))
+    db.execute("INSERT INTO shelf_scan_records VALUES (9,7,0.1,0.2,0.3,0.4,0.9,0,21,1,'SKU-1',X'0102')")
+    db.execute(f"PRAGMA user_version={version}")
+    return values
+
+
+def emit_android_fixtures(output_dir):
+    """Write only synthetic historical databases. Do not apply migrations here."""
+    from contextlib import closing
+    output_dir.mkdir(parents=True, exist_ok=False)
+    entities = json.loads(SCHEMA.read_text(encoding="utf-8"))["database"]["entities"]
+    scan = [entity for entity in entities if entity["tableName"] == "shelf_scan_records"]
+    if len(scan) != 1:
+        raise RuntimeError("Expected exactly one scan table")
+    for version in range(1, 6):
+        with closing(sqlite3.connect(output_dir / f"room-v{version}.db")) as db:
+            db.execute("PRAGMA foreign_keys=ON")
+            with db:
+                seed_historical(db, scan, version)
+
+
 class MigrationSqlSmoke(unittest.TestCase):
     def test_five_historical_starts_preserve_rows_to_v6(self):
         from contextlib import closing
@@ -80,27 +123,7 @@ class MigrationSqlSmoke(unittest.TestCase):
         self.assertEqual(len(scan), 1)
         for version in range(1, 6):
             with self.subTest(version=version), closing(open_memory()) as db:
-                cols = ", ".join(c for group in SESSION_COLUMNS[:version] for c in group)
-                db.execute(f"CREATE TABLE inventory_sessions ({cols})")
-                compiler_ddl(db, scan)
-                values = dict(id=7, timestamp=1234, shelfLocation="Synthetic", totalCount=11,
-                              operatorNotes="Keep me", mode="PHOTO")
-                if version >= 2:
-                    values.update(rawBoxCount=14, mergedBoxCount=11, tileCount=4, durationMs=120)
-                if version >= 3:
-                    db.execute(CATALOG)
-                    db.execute("INSERT INTO product_catalog VALUES (?, ?, ?, ?, ?, ?)",
-                               ("SKU-1", "Synthetic item", "Test", 12, 3.5, 1234))
-                    values.update(barcode="SKU-1", productName="Synthetic item",
-                                  expectedStock=12, unitPrice=3.5)
-                if version >= 4:
-                    values.update(syncStatus="SYNCED", lastSyncedAt=4567)
-                if version >= 5:
-                    values.update(photoPath="synthetic/photo.jpg")
-                placeholders = ", ".join("?" for _ in values)
-                db.execute(f"INSERT INTO inventory_sessions ({', '.join(values)}) VALUES ({placeholders})",
-                           tuple(values.values()))
-                db.execute("INSERT INTO shelf_scan_records VALUES (9,7,0.1,0.2,0.3,0.4,0.9,0,21,1,'SKU-1',X'0102')")
+                values = seed_historical(db, scan, version)
                 for step in range(version, 6):
                     for statement in migrations[step]:
                         db.execute(statement)
@@ -125,4 +148,8 @@ class MigrationSqlSmoke(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    import sys
+    if len(sys.argv) == 3 and sys.argv[1] == '--emit-android-fixtures':
+        emit_android_fixtures(Path(sys.argv[2]))
+    else:
+        unittest.main()

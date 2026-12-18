@@ -10,6 +10,11 @@ room {
     schemaDirectory("$projectDir/schemas")
 }
 
+// Use the emulator ABI only for the guarded Android CI test build.
+val shelfPulseEmulatorSmoke = providers.gradleProperty("shelfpulseEmulatorSmoke")
+    .map { it == "true" }
+    .orElse(false)
+
 android {
     namespace = "com.shelfpulse.ai"
     compileSdk = 35
@@ -23,10 +28,6 @@ android {
         versionName = "2.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        ndk {
-            abiFilters.add("arm64-v8a")
-        }
 
         externalNativeBuild {
             cmake {
@@ -42,6 +43,7 @@ android {
 
     buildTypes {
         release {
+            ndk.abiFilters.add("arm64-v8a")
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("debug")
@@ -51,6 +53,9 @@ android {
             )
         }
         debug {
+            val emulatorSmoke = shelfPulseEmulatorSmoke.get()
+            ndk.abiFilters.add(if (emulatorSmoke) "x86_64" else "arm64-v8a")
+            if (emulatorSmoke) applicationIdSuffix = ".emulator"
             isDebuggable = true
         }
     }
@@ -89,6 +94,9 @@ android {
 }
 
 dependencies {
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+
     // Core & Lifecycle
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)

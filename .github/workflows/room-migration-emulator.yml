@@ -1,0 +1,131 @@
+name: ShelfPulse Room Migration Emulator
+
+on:
+  push:
+    branches: [test/room-migration-sql-smoke]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shelfpulse-room-migration-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  room-migration:
+    if: github.repository == 'tahadeab-ai/shelf-pulse-ai'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - name: Prepare the pinned emulator native SDKs
+        shell: bash
+        run: |
+          bash scripts/fetch_native_deps.sh
+          test -f app/src/main/cpp/third_party/ncnn-android-vulkan/x86_64/lib/cmake/ncnn/ncnnConfig.cmake
+          test -d app/src/main/cpp/third_party/opencv-mobile-android/sdk/native/staticlibs/x86_64
+      - name: Prepare headless Android emulator
+        shell: bash
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          if ! ldconfig -p | grep 'libpulse.so.0' >/dev/null; then
+            sources=/etc/apt/sources.list.d/ubuntu.sources
+            apt_ubuntu=(-o "Dir::Etc::sourcelist=$sources" -o 'Dir::Etc::sourceparts=-')
+            sudo apt-get "${apt_ubuntu[@]}" -q update
+            sudo apt-get "${apt_ubuntu[@]}" -qy --no-install-recommends install libpulse0
+          fi
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          : "${sdk:?Android SDK unavailable}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print | sort -V | tail -n 1)"
+          fi
+          test -x "$manager"
+          system_image='system-images;android-35;google_apis;x86_64'
+          if [[ ! -x "$sdk/emulator/emulator" ]] || ! "$sdk/emulator/emulator" -version; then
+            "$manager" --sdk_root="$sdk" --install emulator
+          fi
+          "$manager" --sdk_root="$sdk" --install "$system_image"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-room-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "${manager%/*}/avdmanager" create avd --force --name shelfpulse_room_migration \
+            --package "$system_image" --path "$ANDROID_AVD_HOME/shelfpulse_room_migration.avd" <<< no
+          test -s "$ANDROID_AVD_HOME/shelfpulse_room_migration.ini"
+          "$sdk/emulator/emulator" -list-avds | grep -Fxq shelfpulse_room_migration
+      - name: Build the emulator test APKs with synthetic legacy databases
+        shell: bash
+        run: |
+          python3 -B scripts/tests/test_room_migration_sql_smoke.py --emit-android-fixtures app/src/androidTest/assets/room-migration
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -PshelfpulseEmulatorSmoke=true
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          tests=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          sha256sum "$apk" "$tests"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/room-app-entries.txt"
+          grep -Fx 'lib/x86_64/lib_shelfpulse_native.so' "$RUNNER_TEMP/room-app-entries.txt"
+          unzip -Z1 "$tests" > "$RUNNER_TEMP/room-test-entries.txt"
+          for version in 1 2 3 4 5; do
+            grep -Fx "assets/room-migration/room-v$version.db" "$RUNNER_TEMP/room-test-entries.txt"
+          done
+      - name: Verify Room upgrade on the offline emulator
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          emulator="$sdk/emulator/emulator"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-room-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          test -s "$ANDROID_AVD_HOME/shelfpulse_room_migration.ini"
+          "$emulator" -list-avds | grep -Fxq shelfpulse_room_migration
+          adb_bin="$sdk/platform-tools/adb"
+          emulator_log="$RUNNER_TEMP/shelfpulse-emulator.log"
+          serial=emulator-5554
+          adb() { "$adb_bin" -s "$serial" "$@"; }
+          "$adb_bin" start-server
+          "$emulator" -accel-check
+          "$emulator" -avd shelfpulse_room_migration -port 5554 -no-window -no-audio \
+            -no-boot-anim -no-snapshot -gpu swiftshader -accel on > "$emulator_log" 2>&1 &
+          pid=$!
+          trap 'status=$?; if (( status != 0 )); then tail -n 45 "$emulator_log"; fi; kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 75); do
+            kill -0 "$pid"
+            if [[ "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          for attempt in $(seq 1 12); do
+            if timeout 5 "$adb_bin" -s "$serial" shell svc wifi disable &&
+               timeout 5 "$adb_bin" -s "$serial" shell svc data disable; then
+              offline=1
+              break
+            fi
+            sleep 2
+          done
+          test "${offline:-0}" = 1
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          tests=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb install --no-streaming "$apk"
+          adb install --no-streaming "$tests"
+          out="$RUNNER_TEMP/room-instrumentation.log"
+          timeout 120 "$adb_bin" -s "$serial" shell am instrument -w -r \
+            -e class com.shelfpulse.ai.ShelfPulseRoomMigrationTest \
+            com.shelfpulse.ai.emulator.test/androidx.test.runner.AndroidJUnitRunner \
+            | tr -d '\r' | tee "$out"
+          for version in 1 2 3 4 5; do
+            grep -Fx "INSTRUMENTATION_STATUS: test=version${version}To6" "$out"
+          done
+          grep -Fx 'OK (5 tests)' "$out"
+          if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Short Msg:' "$out"; then exit 1; fi
