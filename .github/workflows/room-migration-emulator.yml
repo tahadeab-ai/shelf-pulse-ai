@@ -79,6 +79,9 @@ jobs:
           for version in 1 2 3 4 5; do
             grep -Fx "assets/room-migration/room-v$version.db" "$RUNNER_TEMP/room-test-entries.txt"
           done
+          for version in 2 3 4 5; do
+            grep -Fx "assets/room-migration/room-v$version-chained.db" "$RUNNER_TEMP/room-test-entries.txt"
+          done
       - name: Verify Room upgrade on the offline emulator
         shell: bash
         run: |
@@ -127,5 +130,8 @@ jobs:
           for version in 1 2 3 4 5; do
             grep -Fx "INSTRUMENTATION_STATUS: test=version${version}To6" "$out"
           done
-          grep -Fx 'OK (5 tests)' "$out"
+          for version in 2 3 4 5; do
+            grep -Fx "INSTRUMENTATION_STATUS: test=version${version}ChainedTo6" "$out"
+          done
+          grep -Fx 'OK (9 tests)' "$out"
           if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Short Msg:' "$out"; then exit 1; fi

@@ -21,20 +21,40 @@ class ShelfPulseRoomMigrationTest {
     @Test fun version4To6() = verifyMigration(4)
     @Test fun version5To6() = verifyMigration(5)
 
-    private fun verifyMigration(version: Int) {
+    @Test fun version2ChainedTo6() = verifyMigration(2, chained = true)
+    @Test fun version3ChainedTo6() = verifyMigration(3, chained = true)
+    @Test fun version4ChainedTo6() = verifyMigration(4, chained = true)
+    @Test fun version5ChainedTo6() = verifyMigration(5, chained = true)
+
+    private fun verifyMigration(version: Int, chained: Boolean = false) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val name = "migration-fixture-v$version-${UUID.randomUUID()}.db"
+        val suffix = if (chained) "-chained" else ""
+        val name = "migration-fixture-v$version$suffix-${UUID.randomUUID()}.db"
         val file = context.getDatabasePath(name)
         assertFalse(file.exists())
         try {
             val parent = requireNotNull(file.parentFile)
             check(parent.isDirectory || parent.mkdirs())
-            instrumentation.context.assets.open("room-migration/room-v$version.db").use { input ->
+            instrumentation.context.assets.open("room-migration/room-v$version$suffix.db").use { input ->
                 file.outputStream().use { output -> input.copyTo(output) }
             }
             SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { legacy ->
                 assertEquals(version, legacy.version)
+                if (version >= 2) {
+                    legacy.rawQuery("PRAGMA table_info(inventory_sessions)", null).use { rows ->
+                        val nameColumn = rows.getColumnIndexOrThrow("name")
+                        val defaultColumn = rows.getColumnIndexOrThrow("dflt_value")
+                        var found = false
+                        while (rows.moveToNext()) {
+                            if (rows.getString(nameColumn) == "rawBoxCount") {
+                                assertEquals(if (chained) "0" else null, rows.getString(defaultColumn))
+                                found = true
+                            }
+                        }
+                        assertTrue(found)
+                    }
+                }
                 legacy.rawQuery("SELECT totalCount FROM inventory_sessions WHERE id=7", null).use { rows ->
                     assertTrue(rows.moveToFirst())
                     assertEquals(11, rows.getInt(0))

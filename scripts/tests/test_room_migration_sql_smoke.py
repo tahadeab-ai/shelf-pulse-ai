@@ -74,26 +74,61 @@ def seed_historical(db, scan, version):
     cols = ", ".join(c for group in SESSION_COLUMNS[:version] for c in group)
     db.execute(f"CREATE TABLE inventory_sessions ({cols})")
     compiler_ddl(db, scan)
-    values = dict(id=7, timestamp=1234, shelfLocation="Synthetic", totalCount=11,
-                  operatorNotes="Keep me", mode="PHOTO")
-    if version >= 2:
-        values.update(rawBoxCount=14, mergedBoxCount=11, tileCount=4, durationMs=120)
     if version >= 3:
         db.execute(CATALOG)
-        db.execute("INSERT INTO product_catalog VALUES (?, ?, ?, ?, ?, ?)",
-                   ("SKU-1", "Synthetic item", "Test", 12, 3.5, 1234))
-        values.update(barcode="SKU-1", productName="Synthetic item",
-                      expectedStock=12, unitPrice=3.5)
-    if version >= 4:
-        values.update(syncStatus="SYNCED", lastSyncedAt=4567)
-    if version >= 5:
-        values.update(photoPath="synthetic/photo.jpg")
+        seed_catalog(db)
+    values = session_values(version)
     placeholders = ", ".join("?" for _ in values)
     db.execute(f"INSERT INTO inventory_sessions ({', '.join(values)}) VALUES ({placeholders})",
                tuple(values.values()))
     db.execute("INSERT INTO shelf_scan_records VALUES (9,7,0.1,0.2,0.3,0.4,0.9,0,21,1,'SKU-1',X'0102')")
     db.execute(f"PRAGMA user_version={version}")
     return values
+
+
+def session_values(version):
+    values = dict(id=7, timestamp=1234, shelfLocation="Synthetic", totalCount=11,
+                  operatorNotes="Keep me", mode="PHOTO")
+    if version >= 2:
+        values.update(rawBoxCount=14, mergedBoxCount=11, tileCount=4, durationMs=120)
+    if version >= 3:
+        values.update(barcode="SKU-1", productName="Synthetic item",
+                      expectedStock=12, unitPrice=3.5)
+    if version >= 4:
+        values.update(syncStatus="SYNCED", lastSyncedAt=4567)
+    if version >= 5:
+        values.update(photoPath="synthetic/photo.jpg")
+    return values
+
+
+def seed_catalog(db):
+    db.execute("INSERT INTO product_catalog VALUES (?, ?, ?, ?, ?, ?)",
+               ("SKU-1", "Synthetic item", "Test", 12, 3.5, 1234))
+
+
+def seed_chained(db, scan, version, migrations):
+    if version not in range(2, 6):
+        raise ValueError("Expected a historical upgrade target from 2 to 5")
+    seed_historical(db, scan, 1)
+    for step in range(1, version):
+        for statement in migrations[step]:
+            db.execute(statement)
+        db.execute(f"PRAGMA user_version={step + 1}")
+    values = session_values(version)
+    fields = {key: value for key, value in values.items() if key != "id"}
+    assignments = ", ".join(f"{key} = ?" for key in fields)
+    db.execute(f"UPDATE inventory_sessions SET {assignments} WHERE id = ?", (*fields.values(), values["id"]))
+    if version >= 3:
+        seed_catalog(db)
+    return values
+
+
+def column_default(db, name):
+    return next(row[4] for row in db.execute("PRAGMA table_info(inventory_sessions)") if row[1] == name)
+
+
+def fixture_cases():
+    return [(v, False) for v in range(1, 6)] + [(v, True) for v in range(2, 6)]
 
 
 def emit_android_fixtures(output_dir):
@@ -104,11 +139,18 @@ def emit_android_fixtures(output_dir):
     scan = [entity for entity in entities if entity["tableName"] == "shelf_scan_records"]
     if len(scan) != 1:
         raise RuntimeError("Expected exactly one scan table")
-    for version in range(1, 6):
-        with closing(sqlite3.connect(output_dir / f"room-v{version}.db")) as db:
+    migrations = migration_sql()
+    for version, chained in fixture_cases():
+        suffix = "-chained" if chained else ""
+        with closing(sqlite3.connect(output_dir / f"room-v{version}{suffix}.db")) as db:
             db.execute("PRAGMA foreign_keys=ON")
             with db:
-                seed_historical(db, scan, version)
+                if chained:
+                    seed_chained(db, scan, version, migrations)
+                else:
+                    seed_historical(db, scan, version)
+                assert db.execute("PRAGMA user_version").fetchone() == (version,)
+                assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
 
 
 class MigrationSqlSmoke(unittest.TestCase):
@@ -121,9 +163,17 @@ class MigrationSqlSmoke(unittest.TestCase):
             expected = {table: shape(fresh, table) for table in TABLES}
         scan = [entity for entity in entities if entity["tableName"] == "shelf_scan_records"]
         self.assertEqual(len(scan), 1)
-        for version in range(1, 6):
-            with self.subTest(version=version), closing(open_memory()) as db:
-                values = seed_historical(db, scan, version)
+        for version, chained in fixture_cases():
+            with self.subTest(version=version, chained=chained), closing(open_memory()) as db:
+                if chained:
+                    values = seed_chained(db, scan, version, migrations)
+                else:
+                    values = seed_historical(db, scan, version)
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (version,))
+                if version >= 2:
+                    self.assertEqual(column_default(db, "rawBoxCount"), "0" if chained else None)
+                if version >= 4:
+                    self.assertEqual(column_default(db, "syncStatus"), "'LOCAL_ONLY'" if chained else None)
                 for step in range(version, 6):
                     for statement in migrations[step]:
                         db.execute(statement)
