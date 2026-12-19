@@ -2,7 +2,7 @@ name: ShelfPulse development photo tiling
 
 on:
   push:
-    branches: [test/development-photo-tiling]
+    branches: [test/development-salt-geometry]
 
 permissions:
   contents: read
@@ -27,6 +27,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
           cache-read-only: true
+      - name: Test the numeric geometry analyzer
+        run: python3 -m unittest discover -s scripts -p 'test_check_development_salt_geometry.py'
       - name: Prepare pinned native SDKs and verify model digests without fallback
         shell: bash
         run: |
@@ -151,3 +153,4 @@ jobs:
               test "$(grep -Ec "fixture=$fixture .*mode=$mode backend=CPU" "$RUNNER_TEMP/shelfpulse-dev-results.log")" = 1
             done
           done
+          python3 scripts/check_development_salt_geometry.py "$RUNNER_TEMP/shelfpulse-dev-results.log"

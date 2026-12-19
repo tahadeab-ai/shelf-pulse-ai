@@ -70,6 +70,18 @@ class ShelfPulseDevelopmentPhotoTilingTest {
                 assertEquals(0.32f, result.liveConfFilter, 0f)
                 assertTrue(t.totalLatencyMs.isFinite() && t.totalLatencyMs > 0)
                 val observed = result.visibleCount
+                if (name == "dev-salt.png") {
+                    assertEquals(1277, bitmap.width)
+                    assertEquals(280, bitmap.height)
+                    val visible = result.visibleDetections.filterNot { it.isExcluded }
+                    assertEquals(observed, visible.size)
+                    assertTrue(visible.none { it.isManualMarker })
+                    val boxes = visible.joinToString(";") {
+                        "${it.x1},${it.y1},${it.x2},${it.y2}"
+                    }.ifEmpty { "-" }
+                    check(boxes.length <= 3500) { "Geometry exceeds test transport budget" }
+                    Log.i("ShelfPulseDevQA", "SHELFPULSE_DEV_GEOM mode=$mode count=$observed boxes=$boxes")
+                }
                 val size = "${bitmap.width}x${bitmap.height}"
                 Log.i("ShelfPulseDevQA", "SHELFPULSE_DEV_TILE fixture=$name size=$size mode=$mode " +
                     "backend=CPU expected=$expected observed=$observed error=${observed - expected} " +
