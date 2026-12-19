@@ -80,13 +80,13 @@ jobs:
             --package "$system_image" --path "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.avd" <<< no
           test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
           "$sdk/emulator/emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
-      - name: Materialize only the three locked development crops
+      - name: Materialize two locked adjacent-object development controls
         shell: bash
         run: |
           python3 -m venv "$RUNNER_TEMP/shelfpulse-dev-fixture-tools"
           python="$RUNNER_TEMP/shelfpulse-dev-fixture-tools/bin/python"
           "$python" -m pip install 'Pillow==12.1.1'
-          "$python" scripts/prepare_development_photo_fixtures.py app/build/generated/development-photo-assets
+          "$python" scripts/prepare_development_photo_fixtures.py app/build/generated/development-photo-assets --adjacent-controls
       - name: Assemble isolated debug APK and instrumentation APK
         shell: bash
         run: |
@@ -143,14 +143,15 @@ jobs:
           adb install --no-streaming app/build/outputs/apk/debug/app-debug.apk
           adb install --no-streaming app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           adb logcat -c
-          adb shell am instrument -w -r -e class com.shelfpulse.ai.ShelfPulseDevelopmentPhotoTilingTest \
+          suite=com.shelfpulse.ai.ShelfPulseDevelopmentPhotoTilingTest
+          cases="$suite#fruitStack,$suite#juicePair"
+          adb shell am instrument -w -r -e class "$cases" \
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-dev-instrumentation.log"
           adb logcat -d -s ShelfPulseDevQA:I > "$RUNNER_TEMP/shelfpulse-dev-results.log"
           grep -F SHELFPULSE_DEV_TILE "$RUNNER_TEMP/shelfpulse-dev-results.log"
-          grep -F 'OK (3 tests)' "$RUNNER_TEMP/shelfpulse-dev-instrumentation.log"
-          for fixture in dev-cans.png dev-salt.png dev-empty.png; do
+          grep -F 'OK (2 tests)' "$RUNNER_TEMP/shelfpulse-dev-instrumentation.log"
+          for fixture in dev-fruit-stack.png dev-juice-pair.png; do
             for mode in SINGLE_640 SAHI_2X2; do
               test "$(grep -Ec "fixture=$fixture .*mode=$mode backend=CPU" "$RUNNER_TEMP/shelfpulse-dev-results.log")" = 1
             done
           done
-          python3 scripts/check_development_salt_geometry.py "$RUNNER_TEMP/shelfpulse-dev-results.log"

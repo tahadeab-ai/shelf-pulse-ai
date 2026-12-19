@@ -27,6 +27,9 @@ class ShelfPulseDevelopmentPhotoTilingTest {
     @Test fun salt() = compare("dev-salt.png", expected = 13)
     @Test fun emptyCrop() = compare("dev-empty.png", expected = 0)
 
+    @Test fun fruitStack() = compare("dev-fruit-stack.png", expected = 2)
+    @Test fun juicePair() = compare("dev-juice-pair.png", expected = 2)
+
     private fun compare(name: String, expected: Int) {
         val test = InstrumentationRegistry.getInstrumentation()
         val app = test.targetContext

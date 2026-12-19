@@ -33,11 +33,28 @@ FIXTURES = (
     ),
 )
 
+ADJACENT_CONTROLS = (
+    (
+        "dev-fruit-stack.png", "2/28/Cut_fruit_in_packages_on_a_shelf.jpg",
+        "92cc0360edd6cf076ba149b501b8e1913e588e89f2bc978c41ea55a8d59cac39",
+        (3264, 2448), (1160, 595, 2180, 1790),
+        "00912842a7dd4676c86b9f7fb872e88f8431fdfdfd1c5046b1c1e79de0e6f322", 2,
+        "Cut fruit in packages on a shelf, Ser Amantio di Nicolao, CC0 1.0",
+    ),
+    (
+        "dev-juice-pair.png", "2/27/Bottles_and_cans_on_a_shelf.jpg",
+        "fa039eb68dd5b03a7d34e0b817e87267405cd52e56ac43e52d181545c42b00e6",
+        (1560, 2336), (193, 292, 596, 1210),
+        "0432eebd08a18f005773a532602f5da750437c81fbf9bc98ce53a6891fd8b207", 2,
+        "Bottles and cans on a shelf, www.Pixel.la Free Stock Photos, CC0 1.0",
+    ),
+)
 
-def prepare(out):
+
+def prepare(out, fixtures=FIXTURES):
     out.mkdir(parents=True, exist_ok=True)
     credits = []
-    for name, wiki_path, sha, dimensions, roi, rgb_sha, count, credit in FIXTURES:
+    for name, wiki_path, sha, dimensions, roi, rgb_sha, count, credit in fixtures:
         src = "https://upload.wikimedia.org/wikipedia/commons/" + wiki_path
         request = Request(src, headers={
             "User-Agent": "ShelfPulseAI-QA/1.0 (https://github.com/tahadeab-ai/shelf-pulse-ai)"
@@ -70,4 +87,6 @@ def prepare(out):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    prepare(parser.parse_args().out)
+    parser.add_argument("--adjacent-controls", action="store_true")
+    args = parser.parse_args()
+    prepare(args.out, ADJACENT_CONTROLS if args.adjacent_controls else FIXTURES)
