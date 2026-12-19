@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "usage": "development_only",
+  "box_convention": "xyxy pixels, right and bottom exclusive; visible extent clipped to crop, not amodal",
+  "positive": {
+    "id": "juice-pair",
+    "source": "https://commons.wikimedia.org/wiki/File:Bottles_and_cans_on_a_shelf.jpg",
+    "source_credit": "www.Pixel.la Free Stock Photos",
+    "license": "CC0-1.0",
+    "original_sha256": "fa039eb68dd5b03a7d34e0b817e87267405cd52e56ac43e52d181545c42b00e6",
+    "crop_source_xyxy": [
+      193,
+      292,
+      596,
+      1210
+    ],
+    "size": [
+      403,
+      918
+    ],
+    "rgb_sha256": "0432eebd08a18f005773a532602f5da750437c81fbf9bc98ce53a6891fd8b207",
+    "annotations": [
+      {
+        "id": "front-left",
+        "box": [
+          3,
+          13,
+          187,
+          916
+        ]
+      },
+      {
+        "id": "rear-right",
+        "box": [
+          153,
+          88,
+          403,
+          911
+        ]
+      }
+    ],
+    "annotation_method": "Manual visual bounds of the two visible bottles, drawn without inspecting predicted boxes; partial occlusion and crop-edge clipping. Approximate, single reviewer."
+  },
+  "overlap_protocol": {
+    "top_k": 16,
+    "iou_gate": 0.5,
+    "flag_iou_interval": [
+      0.48,
+      0.52
+    ],
+    "report": "Report an overlap in the flag interval as borderline rather than robust. Do not tune or change production thresholds."
+  }
+}
