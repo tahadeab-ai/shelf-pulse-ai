@@ -23,16 +23,39 @@ def scale(box):
     return (x0 * W, y0 * H, x1 * W, y1 * H)
 
 
-def iou(a, b):
+def intersection(a, b):
     width = max(0, min(a[2], b[2]) - max(a[0], b[0]))
     height = max(0, min(a[3], b[3]) - max(a[1], b[1]))
-    overlap = width * height
-    area = lambda p: (p[2] - p[0]) * (p[3] - p[1])
-    return overlap / (area(a) + area(b) - overlap)
+    return width * height
 
 
-def summarize(boxes, reference=REF):
-    overlaps = [[iou(scale(box), r) for r in reference] for box in boxes]
+def area(box):
+    return (box[2] - box[0]) * (box[3] - box[1])
+
+
+def iou(a, b):
+    shared = intersection(a, b)
+    return shared / (area(a) + area(b) - shared)
+
+
+def partial_shape(box, reference):
+    """Fixed exploratory buckets, not a detector/NMS threshold."""
+    areas = [intersection(box, target) for target in reference]
+    if sum(shared >= .20 * area(target) for shared, target in zip(areas, reference)) >= 2:
+        return "multi_facing"
+    index = max(range(len(reference)), key=lambda i: (iou(box, reference[i]), -i))
+    box_area, ref_area = area(box), area(reference[index])
+    shared = areas[index]
+    if shared >= .80 * box_area and box_area < .65 * ref_area:
+        return "small_inside"
+    if shared >= .80 * ref_area and box_area > 1.50 * ref_area:
+        return "covers_facing"
+    return "other_partial"
+
+
+def analyze(boxes, reference=REF):
+    predicted = [scale(box) for box in boxes]
+    overlaps = [[iou(box, r) for r in reference] for box in predicted]
     ranked = [sorted((j for j, v in enumerate(row) if v >= .50),
                      key=lambda j: (-row[j], j)) for row in overlaps]
     owners = [-1] * len(reference)
@@ -57,7 +80,17 @@ def summarize(boxes, reference=REF):
               sum(m == 0 for m in unmatched))
     if result[0] + sum(result[2:]) != len(boxes):
         raise ValueError("Geometry counts do not reconcile")
-    return result
+    buckets = dict.fromkeys(("multi_facing", "small_inside", "covers_facing", "other_partial"), 0)
+    for i, maximum in enumerate(maxima):
+        if i not in matches and 0 < maximum < .50:
+            buckets[partial_shape(predicted[i], reference)] += 1
+    if sum(buckets.values()) != result[3]:
+        raise ValueError("Partial geometry counts do not reconcile")
+    return result, buckets
+
+
+def summarize(boxes, reference=REF):
+    return analyze(boxes, reference)[0]
 
 
 def read_rows(path):
@@ -86,7 +119,10 @@ def read_rows(path):
 if __name__ == "__main__":
     rows = read_rows(sys.argv[1])
     for mode in MODES:
-        matched, missed, duplicate, partial, disjoint = summarize(rows[mode])
+        counts, buckets = analyze(rows[mode])
+        matched, missed, duplicate, partial, disjoint = counts
         print(f"SHELFPULSE_DEV_SALT_SUMMARY mode={mode} visible={len(rows[mode])} "
               f"matched={matched} missed={missed} duplicate_candidates={duplicate} "
               f"partial_overlap={partial} no_overlap={disjoint}")
+        shape = " ".join(f"{name}={count}" for name, count in buckets.items())
+        print(f"SHELFPULSE_DEV_SALT_SHAPE mode={mode} {shape}")

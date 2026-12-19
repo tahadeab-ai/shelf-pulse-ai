@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_development_salt_geometry import H, W, read_rows, scale, summarize
+from check_development_salt_geometry import H, W, analyze, partial_shape, read_rows, scale, summarize
 
 
 class TestGeometry(unittest.TestCase):
@@ -26,6 +26,23 @@ class TestGeometry(unittest.TestCase):
         for box in [(2,0,3,1), (0,0,float("nan"),1), (.7,0,.4,1)]:
             with self.assertRaises(ValueError):
                 scale(box)
+
+    def test_shape_buckets(self):
+        ref = [(10, 10, 20, 20), (25, 10, 35, 20)]
+        for box, expected in [
+            ((12, 12, 15, 15), "small_inside"),
+            ((5, 5, 23, 25), "covers_facing"),
+            ((10, 10, 32, 20), "multi_facing"),
+            ((16, 18, 23, 25), "other_partial"),
+        ]:
+            with self.subTest(expected=expected):
+                self.assertEqual(expected, partial_shape(box, ref))
+
+    def test_partial_buckets_partition_only_partial_detections(self):
+        ref = [(0, 0, W / 2, H)]
+        counts, geometry = analyze([(0,0,.5,1), (0,0,.5,1), (.1,.2,.2,.4), (0.8,0,1,1)], ref)
+        self.assertEqual((1,0,1,1,1), counts)
+        self.assertEqual({"multi_facing":0, "small_inside":1, "covers_facing":0, "other_partial":0}, geometry)
 
     def test_reject_incomplete_geometry(self):
         with tempfile.TemporaryDirectory() as folder:
