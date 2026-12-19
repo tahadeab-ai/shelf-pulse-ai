@@ -73,6 +73,25 @@ class ShelfPulseDevelopmentPhotoTilingTest {
                 assertEquals(0.32f, result.liveConfFilter, 0f)
                 assertTrue(t.totalLatencyMs.isFinite() && t.totalLatencyMs > 0)
                 val observed = result.visibleCount
+                if (name == "dev-fruit-stack.png" || name == "dev-juice-pair.png") {
+                    val entries = result.detections
+                    val cutoff = result.liveConfFilter
+                    val manual = entries.count { it.isManualMarker }
+                    val excluded = entries.count { it.isExcluded }
+                    val nonFinite = entries.count { !it.score.isFinite() }
+                    val below = entries.count { !it.isManualMarker && it.score < cutoff }
+                    val above = entries.count { !it.isManualMarker && it.score >= cutoff }
+                    val visibleExcluded = result.visibleDetections.count { it.isExcluded }
+                    assertEquals(0, manual)
+                    assertEquals(0, nonFinite)
+                    assertEquals(entries.size, below + above)
+                    assertEquals(above - visibleExcluded, observed)
+                    Log.i("ShelfPulseDevQA", "SHELFPULSE_DEV_DISPLAY fixture=$name mode=$mode " +
+                        "returned=${entries.size} cutoff=$cutoff below=$below above=$above " +
+                        "excluded=$excluded visible_excluded=$visibleExcluded manual=$manual visible=$observed " +
+                        "min_score=${entries.minOfOrNull { it.score } ?: "-"} " +
+                        "max_score=${entries.maxOfOrNull { it.score } ?: "-"}")
+                }
                 if (name == "dev-salt.png") {
                     assertEquals(1277, bitmap.width)
                     assertEquals(280, bitmap.height)

@@ -148,10 +148,11 @@ jobs:
           adb shell am instrument -w -r -e class "$cases" \
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-dev-instrumentation.log"
           adb logcat -d -s ShelfPulseDevQA:I > "$RUNNER_TEMP/shelfpulse-dev-results.log"
-          grep -F SHELFPULSE_DEV_TILE "$RUNNER_TEMP/shelfpulse-dev-results.log"
+          grep -E 'SHELFPULSE_DEV_TILE|SHELFPULSE_DEV_DISPLAY' "$RUNNER_TEMP/shelfpulse-dev-results.log"
           grep -F 'OK (2 tests)' "$RUNNER_TEMP/shelfpulse-dev-instrumentation.log"
           for fixture in dev-fruit-stack.png dev-juice-pair.png; do
             for mode in SINGLE_640 SAHI_2X2; do
-              test "$(grep -Ec "fixture=$fixture .*mode=$mode backend=CPU" "$RUNNER_TEMP/shelfpulse-dev-results.log")" = 1
+              test "$(grep -Ec "SHELFPULSE_DEV_TILE fixture=$fixture .*mode=$mode backend=CPU" "$RUNNER_TEMP/shelfpulse-dev-results.log")" = 1
+              test "$(grep -Fc "SHELFPULSE_DEV_DISPLAY fixture=$fixture mode=$mode " "$RUNNER_TEMP/shelfpulse-dev-results.log")" = 1
             done
           done
