@@ -110,3 +110,12 @@ if __name__ == "__main__":
         ADJACENT_CONTROLS if args.adjacent_controls else FIXTURES
     )
     prepare(args.out, fixtures)
+    if args.tagged_empty_only:
+        manifest = Path(__file__).with_name("development_empty_price_tag_reference.json")
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        x1, y1, x2, y2 = data["tag_roi_in_crop_xyxy"]
+        w, h = data["size"]
+        assert 0 <= x1 < x2 <= w and 0 <= y1 < y2 <= h
+        (args.out / "dev-empty-price-tag-reference.json").write_text(
+            manifest.read_text(encoding="utf-8"), encoding="utf-8"
+        )

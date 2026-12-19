@@ -24,6 +24,8 @@
   ],
   "rgb_sha256": "44b8465f5da54505851032b78c59d5b9864272f65973001b2bf4ce95b75f9700",
   "png_sha256": "0a52179312624efcac09624030994bd0058201546f276887553315dea383bb18",
+  "tag_roi_in_crop_xyxy": [805, 0, 970, 207],
+  "tag_roi_note": "Manually bounded hanging tag, clipped at crop top; evaluated for box overlap only, not as a product.",
   "manual_visible_facings": 0,
   "annotation_method": "Count only sellable individual product containers. The locked shelf region has no products; the hanging price tag is deliberately retained as a realistic confounder. Locks fixed before inference.",
   "limitations": "One development negative only; no population false-positive estimate. Do not add to held-out data."

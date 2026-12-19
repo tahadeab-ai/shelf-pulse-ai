@@ -14,6 +14,7 @@ import com.shelfpulse.ai.ui.viewmodel.SnapVerifyViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -97,6 +98,42 @@ class ShelfPulseDevelopmentPhotoTilingTest {
                         "min_score=${entries.minOfOrNull { it.score } ?: "-"} " +
                         "max_score=${entries.maxOfOrNull { it.score } ?: "-"}")
                 }
+                    if (name == "dev-empty-price-tag.png") {
+                        val reference = test.context.assets.open("dev-empty-price-tag-reference.json")
+                            .bufferedReader().use { JSONObject(it.readText()) }
+                        val rect = reference.getJSONArray("tag_roi_in_crop_xyxy")
+                        val left = rect.getDouble(0) / bitmap.width
+                        val top = rect.getDouble(1) / bitmap.height
+                        val right = rect.getDouble(2) / bitmap.width
+                        val bottom = rect.getDouble(3) / bitmap.height
+                        check(left >= 0 && top >= 0 && right <= 1 && bottom <= 1 && left < right && top < bottom)
+                        val tagArea = (right - left) * (bottom - top)
+                        val visible = result.visibleDetections.filterNot { it.isExcluded }
+                        assertEquals(observed, visible.size)
+                        var center = 0
+                        var mostly = 0
+                        var matched = 0
+                        var maxIou = 0.0
+                        for (box in visible) {
+                            val x1 = box.x1.toDouble()
+                            val x2 = box.x2.toDouble()
+                            val y1 = box.y1.toDouble()
+                            val y2 = box.y2.toDouble()
+                            check(x1 >= 0 && y1 >= 0 && x2 <= 1 && y2 <= 1 && x1 < x2 && y1 < y2)
+                            val area = (x2 - x1) * (y2 - y1)
+                            val overlap = (minOf(x2, right) - maxOf(x1, left)).coerceAtLeast(0.0) *
+                                (minOf(y2, bottom) - maxOf(y1, top)).coerceAtLeast(0.0)
+                            val iou = overlap / (tagArea + area - overlap)
+                            val cx = (x1 + x2) / 2
+                            val cy = (y1 + y2) / 2
+                            if (cx >= left && cx < right && cy >= top && cy < bottom) ++center
+                            if (overlap / area >= 0.8) ++mostly
+                            if (iou >= 0.5) ++matched
+                            maxIou = maxOf(maxIou, iou)
+                        }
+                        Log.i("ShelfPulseDevQA", "SHELFPULSE_DEV_TAG mode=$mode visible=${visible.size} " +
+                            "center_inside=$center mostly_inside=$mostly iou_ge_half=$matched max_iou=$maxIou")
+                    }
                 if (name == "dev-salt.png") {
                     assertEquals(1277, bitmap.width)
                     assertEquals(280, bitmap.height)
