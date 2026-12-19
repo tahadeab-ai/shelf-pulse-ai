@@ -2,6 +2,7 @@
 """Prepare pre-locked development crops; never use these as held-out evidence."""
 import argparse
 import hashlib
+import json
 from io import BytesIO
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -84,9 +85,28 @@ def prepare(out, fixtures=FIXTURES):
         target.write("\n".join(credits) + "\n")
 
 
+def tagged_empty_fixture():
+    manifest = Path(__file__).with_name("development_empty_price_tag_reference.json")
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    origin = "https://upload.wikimedia.org/wikipedia/commons/"
+    assert data["download"].startswith(origin)
+    assert data["usage"] == "development_only" and data["license"] == "CC0-1.0"
+    assert data["manual_visible_facings"] == 0
+    return ((
+        "dev-empty-price-tag.png", data["download"][len(origin):],
+        data["original_sha256"], tuple(data["oriented_size"]),
+        tuple(data["crop_oriented_xyxy"]), data["rgb_sha256"], 0,
+        f'Empty peanut butter shelves, {data["source_credit"]}, CC0 1.0',
+    ),)
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--adjacent-controls", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--adjacent-controls", action="store_true")
+    group.add_argument("--tagged-empty-only", action="store_true")
     args = parser.parse_args()
-    prepare(args.out, ADJACENT_CONTROLS if args.adjacent_controls else FIXTURES)
+    fixtures = tagged_empty_fixture() if args.tagged_empty_only else (
+        ADJACENT_CONTROLS if args.adjacent_controls else FIXTURES
+    )
+    prepare(args.out, fixtures)

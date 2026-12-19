@@ -26,6 +26,7 @@ class ShelfPulseDevelopmentPhotoTilingTest {
     @Test fun cans() = compare("dev-cans.png", expected = 6)
     @Test fun salt() = compare("dev-salt.png", expected = 13)
     @Test fun emptyCrop() = compare("dev-empty.png", expected = 0)
+    @Test fun taggedEmptyCrop() = compare("dev-empty-price-tag.png", expected = 0)
 
     @Test fun fruitStack() = compare("dev-fruit-stack.png", expected = 2)
     @Test fun juicePair() = compare("dev-juice-pair.png", expected = 2)
@@ -47,6 +48,10 @@ class ShelfPulseDevelopmentPhotoTilingTest {
             }
             val bitmap = checkNotNull(ImageImportHelper.loadCappedBitmap(app, Uri.fromFile(source)))
             decoded = bitmap
+            if (name == "dev-empty-price-tag.png") {
+                assertEquals(1248, bitmap.width)
+                assertEquals(552, bitmap.height)
+            }
             check(engine.initialize(requireNotNull(model.paramPath), requireNotNull(model.binPath), false)) {
                 "Pinned CPU initialization failed"
             }
@@ -73,7 +78,7 @@ class ShelfPulseDevelopmentPhotoTilingTest {
                 assertEquals(0.32f, result.liveConfFilter, 0f)
                 assertTrue(t.totalLatencyMs.isFinite() && t.totalLatencyMs > 0)
                 val observed = result.visibleCount
-                if (name == "dev-fruit-stack.png" || name == "dev-juice-pair.png") {
+                if (name in setOf("dev-fruit-stack.png", "dev-juice-pair.png", "dev-empty-price-tag.png")) {
                     val entries = result.detections
                     val cutoff = result.liveConfFilter
                     val manual = entries.count { it.isManualMarker }

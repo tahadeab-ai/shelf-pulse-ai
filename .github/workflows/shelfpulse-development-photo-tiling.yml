@@ -80,13 +80,13 @@ jobs:
             --package "$system_image" --path "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.avd" <<< no
           test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
           "$sdk/emulator/emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
-      - name: Materialize two locked adjacent-object development controls
+      - name: Materialize only the locked tagged-empty development fixture
         shell: bash
         run: |
           python3 -m venv "$RUNNER_TEMP/shelfpulse-dev-fixture-tools"
           python="$RUNNER_TEMP/shelfpulse-dev-fixture-tools/bin/python"
           "$python" -m pip install 'Pillow==12.1.1'
-          "$python" scripts/prepare_development_photo_fixtures.py app/build/generated/development-photo-assets --adjacent-controls
+          "$python" scripts/prepare_development_photo_fixtures.py app/build/generated/development-photo-assets --tagged-empty-only
       - name: Assemble isolated debug APK and instrumentation APK
         shell: bash
         run: |
@@ -155,13 +155,13 @@ jobs:
           adb install --no-streaming app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           adb logcat -c
           suite=com.shelfpulse.ai.ShelfPulseDevelopmentPhotoTilingTest
-          cases="$suite#juicePair"
+          cases="$suite#taggedEmptyCrop"
           adb shell am instrument -w -r -e class "$cases" \
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-dev-instrumentation.log"
           adb logcat -d -s ShelfPulseDevQA:I ShelfPulseNative:I > "$RUNNER_TEMP/shelfpulse-dev-results.log"
-          grep -E 'SHELFPULSE_DEV_TILE|SHELFPULSE_DEV_DISPLAY|SHELFPULSE_DEV_DECODE|SHELFPULSE_DEV_JUICE_SHADOW' "$RUNNER_TEMP/shelfpulse-dev-results.log"
+          grep -E 'SHELFPULSE_DEV_TILE|SHELFPULSE_DEV_DISPLAY|SHELFPULSE_DEV_DECODE' "$RUNNER_TEMP/shelfpulse-dev-results.log"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-dev-instrumentation.log"
-          for fixture in dev-juice-pair.png; do
+          for fixture in dev-empty-price-tag.png; do
             for mode in SINGLE_640 SAHI_2X2; do
               test "$(grep -Ec "SHELFPULSE_DEV_TILE fixture=$fixture .*mode=$mode backend=CPU" "$RUNNER_TEMP/shelfpulse-dev-results.log")" = 1
               test "$(grep -Fc "SHELFPULSE_DEV_DISPLAY fixture=$fixture mode=$mode " "$RUNNER_TEMP/shelfpulse-dev-results.log")" = 1
@@ -172,7 +172,7 @@ jobs:
           import sys
           from pathlib import Path
 
-          pattern = re.compile(r"frame=403x918 offset=(\d+),(\d+) target=640 tensor=[1-9]\d*x[1-9]\d*x\d+ dims=[23] layout=(?:dfl|decoded) threshold=([0-9.]+) finite=(\d+) max_confidence=([0-9.]+) accepted_score=(\d+) after_geometry=(\d+)$")
+          pattern = re.compile(r"frame=1248x552 offset=(\d+),(\d+) target=640 tensor=[1-9]\d*x[1-9]\d*x\d+ dims=[23] layout=(?:dfl|decoded) threshold=([0-9.]+) finite=(\d+) max_confidence=([0-9.]+) accepted_score=(\d+) after_geometry=(\d+)$")
           pending, finished = [], []
           for line in Path(sys.argv[1]).read_text().splitlines():
               if "SHELFPULSE_DEV_DECODE" in line:
@@ -183,10 +183,11 @@ jobs:
                   assert finite > 0 and 0 <= geometry <= accepted <= finite
                   assert 0 < float(cutoff) < 1 and 0 <= float(score) <= 1
                   pending.append(((int(x), int(y)), geometry))
-              elif "SHELFPULSE_DEV_TILE fixture=dev-juice-pair.png" in line:
+              elif "SHELFPULSE_DEV_TILE fixture=dev-empty-price-tag.png" in line:
                   found = re.search(r"mode=(SINGLE_640|SAHI_2X2).* passes=(\d+) raw=(\d+) merged=(\d+)", line)
                   assert found
                   mode, passes, raw, merged = found.groups()
+                  assert re.search(r"\bexpected=0\b", line), "Fixture must be a locked negative"
                   assert pending and len(pending) == int(passes) and pending[0][0] == (0, 0)
                   assert int(merged) <= int(raw) == sum(row[1] for row in pending)
                   if mode == "SAHI_2X2":
@@ -194,17 +195,4 @@ jobs:
                   finished.append((mode, len(pending)))
                   pending.clear()
           assert not pending and finished == [("SINGLE_640", 1), ("SAHI_2X2", 5)], finished
-          expected_shadow = re.compile(r"SHELFPULSE_DEV_JUICE_SHADOW top=(\d+) valid=(\d+) matched=(\d+) best_iou_a=([0-9.]+) best_iou_b=([0-9.]+) score_a=([0-9.]+) score_b=([0-9.]+)$")
-          rows = [line for line in Path(sys.argv[1]).read_text().splitlines() if "SHELFPULSE_DEV_JUICE_SHADOW" in line]
-          assert len(rows) == 2
-          observed = []
-          for line in rows:
-              match = expected_shadow.search(line.rstrip())
-              assert match
-              top, valid, matched, a, b, sa, sb = match.groups()
-              assert 0 <= int(matched) <= min(2, int(valid)) <= int(top) == 16
-              assert all(0 <= float(x) <= 1 for x in (a, b))
-              assert all(0 <= float(x) < .25 for x in (sa, sb))
-              observed.append(match.groups())
-          assert observed[0] == observed[1], "Full-frame shadow summaries differ"
           PY
