@@ -48,3 +48,9 @@ clip. Report missed clips separately, not as silently discarded observations.
 The script reports MAE in items, signed error, exact-match rate, and median of the
 provided per-clip latencies both overall and per represented scenario. It does not measure camera FPS, thermal stability,
 or infer statistical significance. The example row is synthetic.
+
+## Native tracking regression: temporary loss
+
+Android CI feeds synthetic detections directly into the production ByteTrack wrapper. A recent same-class track can retain its ID only when the overlap is high (IoU at least 0.70), the frame-index gap is at most eight and within the configured lost buffer, and the match is unique in both directions. Active tracks are matched first. The regression covers a short occlusion, stable next frame, and refusal to reuse the ID for distant, differently classified, ambiguous, low-confidence, and long-absent detections. See the [upstream ByteTrack reactivation implementation](https://github.com/FoundationVision/ByteTrack/blob/main/yolox/tracker/byte_tracker.py) for the underlying lost-track concept.
+
+A retained ID is not proof of product identity. This does not compensate for camera motion or deduplicate a shelf revisited after a long absence. The bounds are a conservative starting policy, not tuned on physical clips. Evaluate both overcount from duplicate IDs and undercount from incorrectly merged IDs on annotated clips before treating the count as inventory.

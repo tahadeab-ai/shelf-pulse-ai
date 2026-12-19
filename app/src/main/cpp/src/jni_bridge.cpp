@@ -9,7 +9,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include "yolo11_ncnn.h"
-#include "bytetrack_wrapper.h"
+#include "workflow_trackers.h"
 #include "rgba_preprocess.h"
 
 #define TAG "ShelfPulseNative"
@@ -17,7 +17,7 @@
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
 static std::unique_ptr<shelfpulse::Yolo11Ncnn> g_detector;
-static std::unique_ptr<shelfpulse::ByteTrackWrapper> g_tracker;
+static std::unique_ptr<shelfpulse::WorkflowTrackers> g_trackers;
 static std::mutex g_engine_mutex;
 
 // Reusable buffers to eliminate per-frame heap allocations
@@ -101,7 +101,7 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeInit(
     const char* c_bin = env->GetStringUTFChars(bin_path, nullptr);
 
     g_detector = std::make_unique<shelfpulse::Yolo11Ncnn>();
-    g_tracker = std::make_unique<shelfpulse::ByteTrackWrapper>(30, 60);
+    g_trackers = std::make_unique<shelfpulse::WorkflowTrackers>();
 
     bool loaded = g_detector->load_model(c_param, c_bin, use_gpu);
 
@@ -188,9 +188,9 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeDetectRgba(
     if (!timings.single_frame_valid) return nullptr;
     timings.preprocess_ms += native_prep_ms;
 
-    if (enable_tracking && g_tracker) {
+    if (enable_tracking && g_trackers) {
         auto trk_start = std::chrono::high_resolution_clock::now();
-        detections = g_tracker->update(detections);
+        detections = g_trackers->live().update(detections);
         auto trk_end = std::chrono::high_resolution_clock::now();
         timings.track_ms = std::chrono::duration<float, std::milli>(trk_end - trk_start).count();
     }
@@ -254,9 +254,9 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeDetectBitmap(
         frame, conf_thresh, nms_thresh, active_target, &timings
     );
 
-    if (timings.single_frame_valid && enable_tracking && g_tracker) {
+    if (timings.single_frame_valid && enable_tracking && g_trackers) {
         auto trk_start = std::chrono::high_resolution_clock::now();
-        detections = g_tracker->update(detections);
+        detections = g_trackers->video().update(detections);
         auto trk_end = std::chrono::high_resolution_clock::now();
         timings.track_ms = std::chrono::duration<float, std::milli>(trk_end - trk_start).count();
     }
@@ -418,9 +418,9 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeDetectYuv(
     );
     timings.preprocess_ms += native_prep_ms;
 
-    if (enable_tracking && g_tracker) {
+    if (enable_tracking && g_trackers) {
         auto trk_start = std::chrono::high_resolution_clock::now();
-        detections = g_tracker->update(detections);
+        detections = g_trackers->live().update(detections);
         auto trk_end = std::chrono::high_resolution_clock::now();
         timings.track_ms = std::chrono::duration<float, std::milli>(trk_end - trk_start).count();
     }
@@ -437,10 +437,18 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeResetTracker(
     jobject /* thiz */) {
 
     std::lock_guard<std::mutex> lock(g_engine_mutex);
-    if (g_tracker) {
-        g_tracker->reset();
-        LOGI("ByteTrack tracker reset.");
-    }
+    if (g_trackers) g_trackers->live().reset();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeResetVideoTracker(
+    JNIEnv* /* env */,
+    jobject /* thiz */) {
+
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    if (!g_trackers || !g_detector) return JNI_FALSE;
+    g_trackers->video().reset();
+    return JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL
@@ -450,7 +458,7 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeRelease(
 
     std::lock_guard<std::mutex> lock(g_engine_mutex);
     g_detector.reset();
-    g_tracker.reset();
+    g_trackers.reset();
     LOGI("Native vision engine released.");
 }
 

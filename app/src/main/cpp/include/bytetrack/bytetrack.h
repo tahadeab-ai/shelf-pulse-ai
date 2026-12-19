@@ -20,6 +20,7 @@ private:
     float match_thresh_;
     int frame_id_;
     int max_time_lost_;
+    int next_track_id_ = 0;
 
     byte_kalman::KalmanFilter kalman_filter_;
     std::vector<STrack> tracked_stracks_;
