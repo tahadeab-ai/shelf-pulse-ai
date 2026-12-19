@@ -1,4 +1,7 @@
 #include "yolo11_ncnn.h"
+#ifdef SHELFPULSE_DEV_SCORE_DIAGNOSTICS
+#include "dev_subthreshold_rows.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <android/log.h>
@@ -220,6 +223,9 @@ bool Yolo11Ncnn::decode_detections(
 
         candidates.reserve(candidates.size() + out0.h / 4);
 
+#ifdef SHELFPULSE_DEV_SCORE_DIAGNOSTICS
+        dev::SubthresholdRows<16> shadow_rows(conf_thresh);
+#endif
         int pred_row_offset = 0;
         for (int stride : strides) {
             int num_grid_x = active_target_size / stride;
@@ -250,6 +256,7 @@ bool Yolo11Ncnn::decode_detections(
                     float score = sigmoid(max_score);
 #ifdef SHELFPULSE_DEV_SCORE_DIAGNOSTICS
                     observe_score(score);
+                    shadow_rows.observe(pred_row_offset + y * num_grid_x + x, score);
 #endif
                     if (score < conf_thresh) continue;
 
@@ -297,6 +304,63 @@ bool Yolo11Ncnn::decode_detections(
             }
             pred_row_offset += num_grid;
         }
+#ifdef SHELFPULSE_DEV_SCORE_DIAGNOSTICS
+        // Run only for the locked full-frame development input, never feed shadow boxes into NMS.
+        if (max_w == 403 && max_h == 918 && offset_x == 0 && offset_y == 0 &&
+            std::abs(info.scale - 640.f / 918.f) < 0.00001f &&
+            active_target_size == 640 && out0.h == 8400 && num_class == 1) {
+            const Detection reference_a(3, 13, 187, 916, 1.f, 0, -1);
+            const Detection reference_b(153, 88, 403, 911, 1.f, 0, -1);
+            std::array<float, 2> best_iou{};
+            std::array<float, 2> best_score{};
+            unsigned match_masks = 1u;
+            int geometry_valid = 0;
+            for (size_t rank = 0; rank < shadow_rows.size(); ++rank) {
+                const auto item = shadow_rows.at(rank);
+                int row = item.row;
+                int stride = 8;
+                int grid = 80;
+                if (row >= 6400) { row -= 6400; stride = 16; grid = 40; }
+                if (stride == 16 && row >= 1600) { row -= 1600; stride = 32; grid = 20; }
+                const float* logits = out0.row(item.row);
+                float dist[4]{};
+                bool finite = true;
+                for (int side = 0; side < 4; ++side) {
+                    float bins[16];
+                    softmax16(logits + side * 16, bins);
+                    for (int bin = 0; bin < 16; ++bin) dist[side] += bins[bin] * bin;
+                    dist[side] *= stride;
+                    finite = finite && std::isfinite(dist[side]);
+                }
+                if (!finite) continue;
+                const float cx = (row % grid + .5f) * stride;
+                const float cy = (row / grid + .5f) * stride;
+                const auto x = [&](float v) { return std::clamp((v - info.pad_w) / info.scale, 0.f, float(max_w)); };
+                const auto y = [&](float v) { return std::clamp((v - info.pad_h) / info.scale, 0.f, float(max_h)); };
+                const Detection box(x(cx - dist[0]), y(cy - dist[1]),
+                                    x(cx + dist[2]), y(cy + dist[3]), item.score, 0, -1);
+                if (box.x2 - box.x1 < 2.f || box.y2 - box.y1 < 2.f) continue;
+                ++geometry_valid;
+                const std::array<float, 2> overlap{
+                    intersection_over_union(box, reference_a), intersection_over_union(box, reference_b)
+                };
+                const auto prior = match_masks; // Each candidate can add at most one new reference.
+                for (unsigned ref = 0; ref < overlap.size(); ++ref) {
+                    if (overlap[ref] > best_iou[ref]) {
+                        best_iou[ref] = overlap[ref];
+                        best_score[ref] = item.score;
+                    }
+                    const unsigned bit = 1u << ref;
+                    if (overlap[ref] < .5f) continue;
+                    for (unsigned mask = 0; mask < 4; ++mask)
+                        if (!(mask & bit) && (prior & (1u << mask))) match_masks |= 1u << (mask | bit);
+                }
+            }
+            const int matched = (match_masks & 8u) ? 2 : ((match_masks & 6u) ? 1 : 0);
+            LOGI("SHELFPULSE_DEV_JUICE_SHADOW top=%zu valid=%d matched=%d best_iou_a=%.4f best_iou_b=%.4f score_a=%.6f score_b=%.6f",
+                 shadow_rows.size(), geometry_valid, matched, best_iou[0], best_iou[1], best_score[0], best_score[1]);
+        }
+#endif
     } else {
         // Fallback for static/already-decoded models ([4 + C, N] or [N, 4 + C])
         int num_anchors = 0;

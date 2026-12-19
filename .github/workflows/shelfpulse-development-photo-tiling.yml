@@ -90,6 +90,17 @@ jobs:
       - name: Assemble isolated debug APK and instrumentation APK
         shell: bash
         run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic -Werror -Iapp/src/main/cpp/include app/src/main/cpp/tests/dev_subthreshold_rows_test.cpp -o "$RUNNER_TEMP/shelfpulse-shadow-unit"
+          "$RUNNER_TEMP/shelfpulse-shadow-unit"
+          python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+          reference = json.loads(Path("scripts/development_juice_reference.json").read_text())
+          code = Path("app/src/main/cpp/src/yolo11_ncnn.cpp").read_text()
+          rows = re.findall(r"const Detection reference_[ab]\((\d+), (\d+), (\d+), (\d+), 1.f, 0, -1\);", code)
+          assert [list(map(int, r)) for r in rows] == [x["box"] for x in reference["positive"]["annotations"]]
+          PY
           chmod +x gradlew
           ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -PshelfpulseDevelopmentPhotoSmoke=true
           apk=app/build/outputs/apk/debug/app-debug.apk
@@ -148,7 +159,7 @@ jobs:
           adb shell am instrument -w -r -e class "$cases" \
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-dev-instrumentation.log"
           adb logcat -d -s ShelfPulseDevQA:I ShelfPulseNative:I > "$RUNNER_TEMP/shelfpulse-dev-results.log"
-          grep -E 'SHELFPULSE_DEV_TILE|SHELFPULSE_DEV_DISPLAY|SHELFPULSE_DEV_DECODE' "$RUNNER_TEMP/shelfpulse-dev-results.log"
+          grep -E 'SHELFPULSE_DEV_TILE|SHELFPULSE_DEV_DISPLAY|SHELFPULSE_DEV_DECODE|SHELFPULSE_DEV_JUICE_SHADOW' "$RUNNER_TEMP/shelfpulse-dev-results.log"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-dev-instrumentation.log"
           for fixture in dev-juice-pair.png; do
             for mode in SINGLE_640 SAHI_2X2; do
@@ -183,4 +194,17 @@ jobs:
                   finished.append((mode, len(pending)))
                   pending.clear()
           assert not pending and finished == [("SINGLE_640", 1), ("SAHI_2X2", 5)], finished
+          expected_shadow = re.compile(r"SHELFPULSE_DEV_JUICE_SHADOW top=(\d+) valid=(\d+) matched=(\d+) best_iou_a=([0-9.]+) best_iou_b=([0-9.]+) score_a=([0-9.]+) score_b=([0-9.]+)$")
+          rows = [line for line in Path(sys.argv[1]).read_text().splitlines() if "SHELFPULSE_DEV_JUICE_SHADOW" in line]
+          assert len(rows) == 2
+          observed = []
+          for line in rows:
+              match = expected_shadow.search(line.rstrip())
+              assert match
+              top, valid, matched, a, b, sa, sb = match.groups()
+              assert 0 <= int(matched) <= min(2, int(valid)) <= int(top) == 16
+              assert all(0 <= float(x) <= 1 for x in (a, b))
+              assert all(0 <= float(x) < .25 for x in (sa, sb))
+              observed.append(match.groups())
+          assert observed[0] == observed[1], "Full-frame shadow summaries differ"
           PY
