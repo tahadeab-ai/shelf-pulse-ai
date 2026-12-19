@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "usage": "development_only",
+  "case_id": "negative-empty-peanut-price-tag",
+  "source": "https://commons.wikimedia.org/wiki/File:Empty_peanut_butter_shelves_(49666160667).jpg",
+  "download": "https://upload.wikimedia.org/wikipedia/commons/7/7d/Empty_peanut_butter_shelves_%2849666160667%29.jpg",
+  "source_credit": "Dan Keck",
+  "license": "CC0-1.0",
+  "original_sha256": "f398729603d2e7f512084bc743867a0a4508e5a36c2d95fd3fabe7e314d3dce9",
+  "source_exif_orientation": 6,
+  "oriented_size": [
+    2160,
+    3840
+  ],
+  "crop_oriented_xyxy": [
+    384,
+    1560,
+    1632,
+    2112
+  ],
+  "size": [
+    1248,
+    552
+  ],
+  "rgb_sha256": "44b8465f5da54505851032b78c59d5b9864272f65973001b2bf4ce95b75f9700",
+  "png_sha256": "0a52179312624efcac09624030994bd0058201546f276887553315dea383bb18",
+  "manual_visible_facings": 0,
+  "annotation_method": "Count only sellable individual product containers. The locked shelf region has no products; the hanging price tag is deliberately retained as a realistic confounder. Locks fixed before inference.",
+  "limitations": "One development negative only; no population false-positive estimate. Do not add to held-out data."
+}
