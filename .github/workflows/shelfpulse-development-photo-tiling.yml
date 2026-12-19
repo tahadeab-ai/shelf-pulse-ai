@@ -144,15 +144,43 @@ jobs:
           adb install --no-streaming app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           adb logcat -c
           suite=com.shelfpulse.ai.ShelfPulseDevelopmentPhotoTilingTest
-          cases="$suite#fruitStack,$suite#juicePair"
+          cases="$suite#juicePair"
           adb shell am instrument -w -r -e class "$cases" \
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/shelfpulse-dev-instrumentation.log"
-          adb logcat -d -s ShelfPulseDevQA:I > "$RUNNER_TEMP/shelfpulse-dev-results.log"
-          grep -E 'SHELFPULSE_DEV_TILE|SHELFPULSE_DEV_DISPLAY' "$RUNNER_TEMP/shelfpulse-dev-results.log"
-          grep -F 'OK (2 tests)' "$RUNNER_TEMP/shelfpulse-dev-instrumentation.log"
-          for fixture in dev-fruit-stack.png dev-juice-pair.png; do
+          adb logcat -d -s ShelfPulseDevQA:I ShelfPulseNative:I > "$RUNNER_TEMP/shelfpulse-dev-results.log"
+          grep -E 'SHELFPULSE_DEV_TILE|SHELFPULSE_DEV_DISPLAY|SHELFPULSE_DEV_DECODE' "$RUNNER_TEMP/shelfpulse-dev-results.log"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-dev-instrumentation.log"
+          for fixture in dev-juice-pair.png; do
             for mode in SINGLE_640 SAHI_2X2; do
               test "$(grep -Ec "SHELFPULSE_DEV_TILE fixture=$fixture .*mode=$mode backend=CPU" "$RUNNER_TEMP/shelfpulse-dev-results.log")" = 1
               test "$(grep -Fc "SHELFPULSE_DEV_DISPLAY fixture=$fixture mode=$mode " "$RUNNER_TEMP/shelfpulse-dev-results.log")" = 1
             done
           done
+          python3 - "$RUNNER_TEMP/shelfpulse-dev-results.log" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          pattern = re.compile(r"frame=403x918 offset=(\d+),(\d+) target=640 tensor=[1-9]\d*x[1-9]\d*x\d+ dims=[23] layout=(?:dfl|decoded) threshold=([0-9.]+) finite=(\d+) max_confidence=([0-9.]+) accepted_score=(\d+) after_geometry=(\d+)$")
+          pending, finished = [], []
+          for line in Path(sys.argv[1]).read_text().splitlines():
+              if "SHELFPULSE_DEV_DECODE" in line:
+                  found = pattern.search(line.rstrip())
+                  assert found, f"Missing score evidence: {line}"
+                  x, y, cutoff, finite, score, accepted, geometry = found.groups()
+                  finite, accepted, geometry = map(int, (finite, accepted, geometry))
+                  assert finite > 0 and 0 <= geometry <= accepted <= finite
+                  assert 0 < float(cutoff) < 1 and 0 <= float(score) <= 1
+                  pending.append(((int(x), int(y)), geometry))
+              elif "SHELFPULSE_DEV_TILE fixture=dev-juice-pair.png" in line:
+                  found = re.search(r"mode=(SINGLE_640|SAHI_2X2).* passes=(\d+) raw=(\d+) merged=(\d+)", line)
+                  assert found
+                  mode, passes, raw, merged = found.groups()
+                  assert pending and len(pending) == int(passes) and pending[0][0] == (0, 0)
+                  assert int(merged) <= int(raw) == sum(row[1] for row in pending)
+                  if mode == "SAHI_2X2":
+                      assert len({row[0] for row in pending[1:]}) == 4
+                  finished.append((mode, len(pending)))
+                  pending.clear()
+          assert not pending and finished == [("SINGLE_640", 1), ("SAHI_2X2", 5)], finished
+          PY

@@ -55,7 +55,12 @@ android {
         debug {
             val isolatedTest = shelfPulseDevelopmentPhotoSmoke.get()
             ndk.abiFilters.add(if (isolatedTest) "x86_64" else "arm64-v8a")
-            if (isolatedTest) applicationIdSuffix = ".emulator"
+            if (isolatedTest) {
+                applicationIdSuffix = ".emulator"
+                externalNativeBuild {
+                    cmake { arguments("-DSHELFPULSE_DEV_SCORE_DIAGNOSTICS=ON") }
+                }
+            }
             isDebuggable = true
         }
     }

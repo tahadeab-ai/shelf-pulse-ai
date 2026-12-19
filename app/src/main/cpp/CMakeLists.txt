@@ -45,6 +45,14 @@ set(SOURCE_FILES
 
 add_library(_shelfpulse_native SHARED ${SOURCE_FILES})
 
+option(SHELFPULSE_DEV_SCORE_DIAGNOSTICS "Enable isolated development score summaries" OFF)
+if(SHELFPULSE_DEV_SCORE_DIAGNOSTICS)
+    if(NOT ANDROID_ABI STREQUAL "x86_64")
+        message(FATAL_ERROR "Development score summaries require the x86_64 test build")
+    endif()
+    target_compile_definitions(_shelfpulse_native PRIVATE SHELFPULSE_DEV_SCORE_DIAGNOSTICS=1)
+endif()
+
 # Link libraries
 target_link_libraries(_shelfpulse_native
     ncnn
