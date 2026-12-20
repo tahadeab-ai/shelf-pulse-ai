@@ -79,8 +79,11 @@ def prepare(out, fixtures=FIXTURES):
         page = "https://commons.wikimedia.org/wiki/File:" + wiki_path.rsplit("/", 1)[1]
         license_url = ("https://creativecommons.org/licenses/by/4.0/" if "CC BY" in credit
                        else "https://creativecommons.org/publicdomain/zero/1.0/")
-        credits.append(f"{name}: {credit} ({license_url}), {page}; modified by cropping and converting to PNG.")
-        print(f"{name} {crop.width}x{crop.height} expected={count}")
+        change = ('converted to metadata-free RGB PNG' if count is None
+                  else 'cropped and converted to PNG')
+        credits.append(f"{name}: {credit} ({license_url}), {page}; {change}.")
+        scope = 'localization only; no full count' if count is None else f'expected={count}'
+        print(f"{name} {crop.width}x{crop.height} {scope}")
     with (out / "dev-photo-attribution.txt").open("x", encoding="utf-8") as target:
         target.write("\n".join(credits) + "\n")
 
@@ -99,13 +102,38 @@ def tagged_empty_fixture():
         f'Empty peanut butter shelves, {data["source_credit"]}, CC0 1.0',
     ),)
 
+def small_cartons_fixture():
+    manifest = Path(__file__).with_name("development_small_cartons_reference.json")
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    origin = "https://upload.wikimedia.org/wikipedia/commons/"
+    w, h = data["oriented_size"]
+    if (not data["download"].startswith(origin)
+            or data["usage"] != "development_positive_localization_only"
+            or data["license"] != "CC-BY-4.0"
+            or len(data["target_boxes_xyxy"]) != 2
+            or not all(0 <= x1 < x2 <= w and 0 <= y1 < y2 <= h
+                       for x1, y1, x2, y2 in data["target_boxes_xyxy"])):
+        raise ValueError("Invalid locked carton reference")
+    return manifest, ((
+        "dev-small-cartons.png", data["download"][len(origin):], data["original_sha256"],
+        (w, h), (0, 0, w, h), data["rgb_sha256"], None,
+        f'Store shelves, {data["author"]}, CC BY 4.0',
+    ),)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--adjacent-controls", action="store_true")
     group.add_argument("--tagged-empty-only", action="store_true")
+    group.add_argument("--small-cartons-only", action="store_true")
     args = parser.parse_args()
+    if args.small_cartons_only:
+        manifest, fixtures = small_cartons_fixture()
+        prepare(args.out, fixtures)
+        (args.out / manifest.name).write_bytes(manifest.read_bytes())
+        raise SystemExit(0)
     fixtures = tagged_empty_fixture() if args.tagged_empty_only else (
         ADJACENT_CONTROLS if args.adjacent_controls else FIXTURES
     )

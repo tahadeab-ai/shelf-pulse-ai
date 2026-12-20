@@ -1,0 +1,30 @@
+{
+  "usage": "development_positive_localization_only",
+  "source": "https://commons.wikimedia.org/wiki/File:Store_shelves.jpg",
+  "author": "Alexander Zbitnev",
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "download": "https://upload.wikimedia.org/wikipedia/commons/6/6c/Store_shelves.jpg",
+  "original_sha256": "e66abc5cd99be533382336ed156c2fc1457549044f1c606b9edf8f315ca824b6",
+  "oriented_size": [
+    4032,
+    3024
+  ],
+  "rgb_sha256": "c1f1a59eae1ce22b2e9925eba20146d585cbb93bf7ad78ec5295a8c27624903d",
+  "target_boxes_xyxy": [
+    [
+      2093,
+      2454,
+      2267,
+      2906
+    ],
+    [
+      2234,
+      2383,
+      2419,
+      2819
+    ]
+  ],
+  "changes": "Converted to metadata-free RGB PNG without cropping.",
+  "scope": "Two front-facing yellow cartons selected before inference; not an exhaustive count. Other detections are unlabelled. Training overlap unknown; not a held-out sample."
+}
