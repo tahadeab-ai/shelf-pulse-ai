@@ -197,7 +197,22 @@ jobs:
           done
           test "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
           timeout 10 "$adb_bin" -s "$serial" shell svc wifi disable
-          timeout 10 "$adb_bin" -s "$serial" shell svc data disable
+          # Android can set sys.boot_completed before Telephony publishes its binder.
+          # Require a successful offline transition before installing the fixture.
+          data_disabled=0
+          for attempt in $(seq 1 12); do
+            kill -0 "$pid"
+            if timeout 5 "$adb_bin" -s "$serial" shell svc data disable > "$RUNNER_TEMP/shelfpulse-data-disable.log" 2>&1; then
+              data_disabled=1
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$data_disabled" != 1 ]]; then
+            cat "$RUNNER_TEMP/shelfpulse-data-disable.log"
+            echo 'Emulator mobile data did not disable; refusing to run the offline fixture' >&2
+            exit 1
+          fi
           app=com.shelfpulse.ai.emulator
           adb install --no-streaming app/build/outputs/apk/debug/app-debug.apk
           adb install --no-streaming app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
