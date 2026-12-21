@@ -1,0 +1,50 @@
+{
+  "purpose": "Decoded RGB contract for public-source bottle diagnostics (no labels)",
+  "cases": [
+    {
+      "id": "shelfwise:8811",
+      "file": "shelfwise-8811.png",
+      "rgb_sha": "bf6bec4732a80f86c4c6dcf2c6c161c7c513699309d0f4d1b3d0cc4da7cc408d",
+      "dimensions": [
+        204,
+        283
+      ]
+    },
+    {
+      "id": "wenatchee:empty-shelf",
+      "file": "wenatchee-empty-shelf.png",
+      "rgb_sha": "8cbcc8d4677d904ce292efb737287f23f14307fe7604075134b754643fdaab58",
+      "dimensions": [
+        198,
+        342
+      ]
+    },
+    {
+      "id": "wenatchee:price-sign",
+      "file": "wenatchee-price-sign.png",
+      "rgb_sha": "89b30706fa463d5d5c1722a6284b4c6142f35f3e0873ee7bb6ebe9f7d1a189c7",
+      "dimensions": [
+        850,
+        435
+      ]
+    },
+    {
+      "id": "logan:empty-floral-shelf.png",
+      "file": "logan-empty-floral-shelf.png",
+      "rgb_sha": "e705ba76eb9cdbd55e5a3a219454667c826744a3bd3ef5ed514d35f55fcc9b03",
+      "dimensions": [
+        1790,
+        760
+      ]
+    },
+    {
+      "id": "logan:price-sign.png",
+      "file": "logan-price-sign.png",
+      "rgb_sha": "1bc849986071a3122d4763fdcbb3a0119aa494c59397b1b1e9b32dc4d6bd2664",
+      "dimensions": [
+        1034,
+        491
+      ]
+    }
+  ]
+}

@@ -2,7 +2,7 @@ name: ShelfPulse Live Scan Replay
 
 on:
   push:
-    branches: [test/cloud-live-replay-main, test/cloud-bottle-ncnn-diagnostic]
+    branches: [test/cloud-live-replay-main, test/cloud-bottle-ncnn-diagnostic, test/cloud-bottle-ncnn-runtime]
 
 permissions:
   contents: read
@@ -47,8 +47,16 @@ jobs:
           18e0f8d1fc7e4835796ad6c0c38da990adf109c6bd5f7b9f75a41012da9ad394  model.ncnn.bin
           SUMS
           )
+      - name: Stage public-source locked RGB crops
+        if: github.ref_name == 'test/cloud-bottle-ncnn-runtime'
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/shelf-rgb-venv"
+          "$RUNNER_TEMP/shelf-rgb-venv/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: 'Pillow==12.1.1'
+          "$RUNNER_TEMP/shelf-rgb-venv/bin/python" scripts/stage_bottle_diagnostic.py \
+            scripts/bottle-diagnostic-rgb-lock.json "$RUNNER_TEMP/bottle-fixtures"
       - name: Prepare headless Android emulator
-        if: github.ref_name == 'test/cloud-live-replay-main'
+        if: github.ref_name != 'test/cloud-bottle-ncnn-diagnostic'
         shell: bash
         run: |
           test -c /dev/kvm
@@ -163,3 +171,44 @@ jobs:
           adb logcat -d -v threadtime -s ShelfPulseNative:I ShelfPulseReplayQA:I > "$RUNNER_TEMP/shelfpulse-live-proof.log"
           grep -Fx 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-live-replay.log"
           python3 scripts/check_live_replay.py "$RUNNER_TEMP/shelfpulse-live-proof.log"
+      - name: Run the locked NCNN CPU comparison inputs
+        if: github.ref_name == 'test/cloud-bottle-ncnn-runtime'
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          emulator="$sdk/emulator/emulator"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          adb_bin="$sdk/platform-tools/adb"
+          serial=emulator-5554
+          adb() { "$adb_bin" -s "$serial" "$@"; }
+          "$adb_bin" start-server
+          "$emulator" -avd shelfpulse_cpu_smoke -port 5554 -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader -accel on -camera-back none -camera-front none \
+            > "$RUNNER_TEMP/shelfpulse-bottle-emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 75); do
+            kill -0 "$pid"
+            if [[ "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          timeout 10 "$adb_bin" -s "$serial" shell svc wifi disable
+          timeout 10 "$adb_bin" -s "$serial" shell svc data disable
+          app=com.shelfpulse.ai.emulator
+          adb install --no-streaming app/build/outputs/apk/debug/app-debug.apk
+          adb install --no-streaming app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb shell run-as "$app" mkdir -p files/bottle-fixtures
+          for filename in bottle-diagnostic-rgb-lock.json shelfwise-8811.png wenatchee-empty-shelf.png wenatchee-price-sign.png logan-empty-floral-shelf.png logan-price-sign.png; do
+            timeout 30 "$adb_bin" -s "$serial" shell -T \
+              "run-as $app sh -c 'cat > files/bottle-fixtures/$filename'" < "$RUNNER_TEMP/bottle-fixtures/$filename"
+          done
+          timeout 180 "$adb_bin" -s "$serial" shell am instrument -w -r \
+            -e class com.shelfpulse.ai.ShelfPulseBottleSmokeTest \
+            "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$RUNNER_TEMP/bottle-instrumentation.txt"
+          grep -Fx 'OK (1 test)' "$RUNNER_TEMP/bottle-instrumentation.txt"
+          adb exec-out run-as "$app" cat files/bottle-ncnn.json > "$RUNNER_TEMP/bottle-ncnn.json"
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["backend"] == "CPU" and len(r["cases"]) == 5; print("SHELFPULSE_NCNN_BOTTLE_REPORT=" + json.dumps(r, separators=(",", ":"), allow_nan=False))' "$RUNNER_TEMP/bottle-ncnn.json"
