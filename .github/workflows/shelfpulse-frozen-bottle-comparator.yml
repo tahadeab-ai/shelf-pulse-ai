@@ -1,0 +1,38 @@
+name: ShelfPulse frozen bottle comparator
+on:
+  push:
+    branches: ["test/cloud-bottle-rfdetr"]
+permissions:
+  contents: read
+jobs:
+  frozen-cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      MODEL_REV: 9f201577d9415f0378084748d27e68586e6b3600
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install frozen CPU runtime and check public RGB fixtures
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/shelf-comparator"
+          py="$RUNNER_TEMP/shelf-comparator/bin/python"
+          "$py" -m pip install --only-binary=:all: 'Pillow==12.1.1'
+          "$py" scripts/stage_bottle_diagnostic.py scripts/bottle-diagnostic-rgb-lock.json "$RUNNER_TEMP/bottle-fixtures"
+          "$py" scripts/run_frozen_bottle_comparator.py "$RUNNER_TEMP/bottle-fixtures"
+          "$py" -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu 'torch==2.10.0' 'torchvision==0.25.0'
+          "$py" -m pip install --only-binary=:all: 'transformers==5.9.0'
+      - name: Fetch and verify pinned public model; run locally without Hub access
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/rfdetr"
+          for filename in config.json preprocessor_config.json model.safetensors; do
+            curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --max-time 180 --max-filesize 200000000 --retry 1 \
+              "https://huggingface.co/Roboflow/rf-detr-nano/resolve/$MODEL_REV/$filename" -o "$RUNNER_TEMP/rfdetr/$filename"
+          done
+          HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 "$RUNNER_TEMP/shelf-comparator/bin/python" \
+            scripts/run_frozen_bottle_comparator.py "$RUNNER_TEMP/bottle-fixtures" "$RUNNER_TEMP/rfdetr"
