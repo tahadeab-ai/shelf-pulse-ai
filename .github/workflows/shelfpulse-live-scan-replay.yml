@@ -2,7 +2,7 @@ name: ShelfPulse Live Scan Replay
 
 on:
   push:
-    branches: [test/cloud-live-replay-main, test/cloud-bottle-ncnn-diagnostic, test/cloud-bottle-ncnn-runtime]
+    branches: ["test/cloud-bottle-independent"]
 
 permissions:
   contents: read
@@ -48,13 +48,13 @@ jobs:
           SUMS
           )
       - name: Stage public-source locked RGB crops
-        if: github.ref_name == 'test/cloud-bottle-ncnn-runtime'
+        if: github.ref_name == 'test/cloud-bottle-independent'
         shell: bash
         run: |
           python3 -m venv "$RUNNER_TEMP/shelf-rgb-venv"
           "$RUNNER_TEMP/shelf-rgb-venv/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: 'Pillow==12.1.1'
-          "$RUNNER_TEMP/shelf-rgb-venv/bin/python" scripts/stage_bottle_diagnostic.py \
-            scripts/bottle-diagnostic-rgb-lock.json "$RUNNER_TEMP/bottle-fixtures"
+          "$RUNNER_TEMP/shelf-rgb-venv/bin/python" scripts/stage_independent_bottle_diagnostic.py \
+            scripts/bottle-independent-rgb-lock.json "$RUNNER_TEMP/bottle-fixtures"
       - name: Prepare headless Android emulator
         if: github.ref_name != 'test/cloud-bottle-ncnn-diagnostic'
         shell: bash
@@ -172,7 +172,7 @@ jobs:
           grep -Fx 'OK (1 test)' "$RUNNER_TEMP/shelfpulse-live-replay.log"
           python3 scripts/check_live_replay.py "$RUNNER_TEMP/shelfpulse-live-proof.log"
       - name: Run the locked NCNN CPU comparison inputs
-        if: github.ref_name == 'test/cloud-bottle-ncnn-runtime'
+        if: github.ref_name == 'test/cloud-bottle-independent'
         shell: bash
         run: |
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -202,7 +202,7 @@ jobs:
           adb install --no-streaming app/build/outputs/apk/debug/app-debug.apk
           adb install --no-streaming app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           adb shell run-as "$app" mkdir -p files/bottle-fixtures
-          for filename in bottle-diagnostic-rgb-lock.json shelfwise-8811.png wenatchee-empty-shelf.png wenatchee-price-sign.png logan-empty-floral-shelf.png logan-price-sign.png; do
+          for filename in bottle-diagnostic-rgb-lock.json woolworths-2006-visible-bottles.png pellworm-2021-visible-bottles.png; do
             timeout 30 "$adb_bin" -s "$serial" shell -T \
               "run-as $app sh -c 'cat > files/bottle-fixtures/$filename'" < "$RUNNER_TEMP/bottle-fixtures/$filename"
           done
@@ -211,4 +211,4 @@ jobs:
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$RUNNER_TEMP/bottle-instrumentation.txt"
           grep -Fx 'OK (1 test)' "$RUNNER_TEMP/bottle-instrumentation.txt"
           adb exec-out run-as "$app" cat files/bottle-ncnn.json > "$RUNNER_TEMP/bottle-ncnn.json"
-          python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["backend"] == "CPU" and len(r["cases"]) == 5; print("SHELFPULSE_NCNN_BOTTLE_REPORT=" + json.dumps(r, separators=(",", ":"), allow_nan=False))' "$RUNNER_TEMP/bottle-ncnn.json"
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["backend"] == "CPU" and len(r["cases"]) == 2; print("SHELFPULSE_NCNN_BOTTLE_REPORT=" + json.dumps(r, separators=(",", ":"), allow_nan=False))' "$RUNNER_TEMP/bottle-ncnn.json"

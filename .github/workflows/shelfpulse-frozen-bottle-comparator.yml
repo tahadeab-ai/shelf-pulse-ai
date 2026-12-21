@@ -1,7 +1,7 @@
 name: ShelfPulse frozen bottle comparator
 on:
   push:
-    branches: ["test/cloud-bottle-rfdetr"]
+    branches: ["test/cloud-bottle-independent"]
 permissions:
   contents: read
 jobs:
@@ -22,10 +22,10 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/shelf-comparator"
           py="$RUNNER_TEMP/shelf-comparator/bin/python"
           "$py" -m pip install --only-binary=:all: 'Pillow==12.1.1'
-          "$py" scripts/stage_bottle_diagnostic.py scripts/bottle-diagnostic-rgb-lock.json "$RUNNER_TEMP/bottle-fixtures"
+          "$py" scripts/stage_independent_bottle_diagnostic.py scripts/bottle-independent-rgb-lock.json "$RUNNER_TEMP/bottle-fixtures"
           "$py" scripts/run_frozen_bottle_comparator.py "$RUNNER_TEMP/bottle-fixtures"
           "$py" -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu 'torch==2.10.0' 'torchvision==0.25.0'
-          "$py" -m pip install --only-binary=:all: 'transformers==5.9.0'
+          "$py" -m pip install --only-binary=:all: 'transformers==5.9.0' 'safetensors==0.8.0'
       - name: Fetch and verify pinned public model; run locally without Hub access
         shell: bash
         run: |

@@ -11,7 +11,7 @@ MODEL_REV = "9f201577d9415f0378084748d27e68586e6b3600"
 WEIGHTS_SHA = "497b1dbcc8f9d115b806fb82d140d7e22e5b5c3fba45abefef39dd4f99c1f737"
 CONFIG_SHA = "bee6f42c3ab26f9c11064a72080d87c6298d7b7fa0b49c0403ddb4db22020071"
 PROCESSOR_SHA = "d7a4562ce4ebbbba4904e82edcb415f3f7637c0b9e98752d2cbc6a06bdf25740"
-LOCK_SHA = "2662223f7626b93d5f4e7118d2656d51696a5b2279eea5a279c83dc6bb3c521a"
+LOCK_SHA = "ac579881a58a66f6d079c87cb9c36745cc5ed538446939aee93310c3b1abe206"
 BOTTLE = 44
 THRESHOLD = 0.5
 
@@ -40,8 +40,8 @@ def roi_xyxy(cxcywh, width, height):
 def check_cases(data, root):
     from PIL import Image
     n = len(data["cases"])
-    if n != 5 or len({row["id"] for row in data["cases"]}) != n:
-        raise ValueError("Expected five distinct locked cases")
+    if n != 2 or len({row["id"] for row in data["cases"]}) != n:
+        raise ValueError("Expected two distinct locked cases")
     ready = []
     for row in data["cases"]:
         path = root / row["file"]
@@ -77,7 +77,7 @@ def main():
     ap.add_argument("model_directory", type=Path, nargs="?")
     opt = ap.parse_args()
     root = opt.fixture_root
-    lock_path = Path(__file__).with_name("bottle-diagnostic-rgb-lock.json")
+    lock_path = Path(__file__).with_name("bottle-independent-rgb-lock.json")
     if file_sha(lock_path) != LOCK_SHA:
         raise SystemExit("Unexpected bottle diagnostic lock")
     lock = json.loads(lock_path.read_text())

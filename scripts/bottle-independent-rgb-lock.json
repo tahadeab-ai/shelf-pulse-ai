@@ -1,0 +1,47 @@
+{
+  "purpose": "Paired inference only; positive references are separately sealed.",
+  "cases": [
+    {
+      "id": "woolworths-2006-visible-bottles",
+      "file": "woolworths-2006-visible-bottles.png",
+      "rgb_sha": "282f20a9d74f1f484c7cf256932ce3623322e7e6320dfcad5403ab15af6c63f9",
+      "dimensions": [
+        622,
+        587
+      ],
+      "crop": [
+        982,
+        609,
+        1604,
+        1196
+      ],
+      "url": "https://upload.wikimedia.org/wikipedia/commons/2/2a/Soft_drink_shelf.JPG",
+      "source": "https://commons.wikimedia.org/w/index.php?title=File:Soft_drink_shelf.JPG&oldid=1077467876",
+      "author": "SMC at English Wikipedia",
+      "license": "Public-domain dedication (PD-user-w)",
+      "raw_sha": "97013217c9c0441dc3aef2ab8ed1087a559d865c547d174185290d02f4d14549",
+      "size": 1560210
+    },
+    {
+      "id": "pellworm-2021-visible-bottles",
+      "file": "pellworm-2021-visible-bottles.png",
+      "rgb_sha": "53e384083755a3fd595d52a1bd10fb6a891784cdd47961271aae975fd1c75a7d",
+      "dimensions": [
+        1258,
+        1323
+      ],
+      "crop": [
+        869,
+        185,
+        2127,
+        1508
+      ],
+      "url": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Soda_bottle_shelf.jpg",
+      "source": "https://commons.wikimedia.org/w/index.php?title=File:Soda_bottle_shelf.jpg&oldid=1155273224",
+      "author": "Anselm Schüler",
+      "license": "CC BY-SA 4.0",
+      "raw_sha": "ffb1d27248bc384d41b7c2f14f0b2d00769dc6ef4e6269093625e2ebf59ca6fd",
+      "size": 3775437
+    }
+  ]
+}

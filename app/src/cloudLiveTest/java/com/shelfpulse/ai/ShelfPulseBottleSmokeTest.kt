@@ -25,7 +25,7 @@ class ShelfPulseBottleSmokeTest {
         check(app.packageName == "com.shelfpulse.ai.emulator")
         val fixtureDir = File(app.filesDir, "bottle-fixtures")
         val lockBytes = File(fixtureDir, "bottle-diagnostic-rgb-lock.json").readBytes()
-        val lockSha = "2662223f7626b93d5f4e7118d2656d51696a5b2279eea5a279c83dc6bb3c521a"
+        val lockSha = "ac579881a58a66f6d079c87cb9c36745cc5ed538446939aee93310c3b1abe206"
         check(lockBytes.sha256() == lockSha)
         val fixtures = JSONObject(lockBytes.toString(Charsets.UTF_8)).getJSONArray("cases")
         val resultPath = File(app.filesDir, "bottle-ncnn.json")
@@ -96,7 +96,7 @@ class ShelfPulseBottleSmokeTest {
                     bitmap.recycle()
                 }
             }
-            check(cases.length() == 5)
+            check(cases.length() == 2)
             resultPath.writeText(JSONObject().put("engine", "ShelfPulse packaged NCNN")
                 .put("backend", "CPU").put("lock_sha256", lockSha).put("cases", cases).toString(2))
         } finally {
