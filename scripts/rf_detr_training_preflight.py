@@ -74,8 +74,16 @@ def main():
     missing, unexpected = model.load_state_dict({k: v for k, v in src.items() if k not in changed}, strict=False)
     require(set(missing) == heads and not unexpected, "Non-head weight mismatch")
     del source, src, dst
-    model.model.freeze_backbone()
-    require(all(not p.requires_grad for p in model.model.backbone.model.parameters()), "Backbone not frozen")
+    # The pinned RF-DETR encoder exposes DINOv2 as .backbone and a separate
+    # scale projector; its upstream freeze_backbone() targets a missing .model.
+    encoder = model.model.backbone
+    backbone = encoder.backbone
+    projector = tuple(encoder.projector.parameters())
+    backbone_parameters = tuple(backbone.parameters())
+    backbone.requires_grad_(False)
+    require(backbone_parameters and all(not p.requires_grad for p in backbone_parameters),
+            "DINOv2 backbone not frozen")
+    require(projector and all(p.requires_grad for p in projector), "Projector not trainable")
     require(model.class_embed.weight.requires_grad, "Class head not trainable")
     dense, empty = fixtures()
 
@@ -99,6 +107,7 @@ def main():
     before = model.class_embed.weight.detach().clone()
     optimizer = torch.optim.AdamW((p for p in model.parameters() if p.requires_grad), lr=1e-4)
     model.train()
+    backbone.eval()
     mixed = model(**batch(dense, empty))
     require(bool(mixed.loss.isfinite()), "Mixed batch returned nonfinite loss")
     mixed.loss.backward()
