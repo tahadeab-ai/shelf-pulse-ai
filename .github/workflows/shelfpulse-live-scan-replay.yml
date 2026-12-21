@@ -2,7 +2,7 @@ name: ShelfPulse Live Scan Replay
 
 on:
   push:
-    branches: [test/cloud-live-replay-main]
+    branches: [test/cloud-live-replay-main, test/cloud-bottle-ncnn-diagnostic]
 
 permissions:
   contents: read
@@ -48,6 +48,7 @@ jobs:
           SUMS
           )
       - name: Prepare headless Android emulator
+        if: github.ref_name == 'test/cloud-live-replay-main'
         shell: bash
         run: |
           test -c /dev/kvm
@@ -79,6 +80,7 @@ jobs:
           test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
           "$sdk/emulator/emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
       - name: Prepare the synthetic video replay fixture
+        if: github.ref_name == 'test/cloud-live-replay-main'
         shell: bash
         run: |
           fixture=scripts/fixtures/shelfpulse-replay.mp4
@@ -107,6 +109,7 @@ jobs:
           done
           sha256sum "$apk" "$tests"
       - name: Launch UI and verify pinned-model CPU inference on an offline emulator
+        if: github.ref_name == 'test/cloud-live-replay-main'
         shell: bash
         run: |
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
