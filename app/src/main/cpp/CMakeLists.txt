@@ -45,6 +45,11 @@ set(SOURCE_FILES
 
 add_library(_shelfpulse_native SHARED ${SOURCE_FILES})
 
+option(SHELFPULSE_CLOUD_LIVE_REPLAY "Emit coarse frame diagnostics for the cloud Live Scan fixture" OFF)
+if(SHELFPULSE_CLOUD_LIVE_REPLAY AND ANDROID_ABI STREQUAL "x86_64" AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    target_compile_definitions(_shelfpulse_native PRIVATE SHELFPULSE_CLOUD_LIVE_REPLAY)
+endif()
+
 # Link libraries
 target_link_libraries(_shelfpulse_native
     ncnn

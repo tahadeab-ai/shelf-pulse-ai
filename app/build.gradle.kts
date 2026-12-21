@@ -5,7 +5,14 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Opt-in test build only. Normal APKs remain ARM64 with the unchanged package ID.
+val shelfPulseLiveReplay = providers.gradleProperty("shelfpulseLiveReplay").map { it == "true" }.orElse(false)
+
 android {
+    if (shelfPulseLiveReplay.get()) {
+        sourceSets.getByName("androidTest").java.srcDir("src/cloudLiveTest/java")
+    }
+
     namespace = "com.shelfpulse.ai"
     compileSdk = 35
     ndkVersion = "30.0.16248370"
@@ -18,10 +25,6 @@ android {
         versionName = "2.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        ndk {
-            abiFilters.add("arm64-v8a")
-        }
 
         externalNativeBuild {
             cmake {
@@ -37,6 +40,7 @@ android {
 
     buildTypes {
         release {
+            ndk.abiFilters.add("arm64-v8a")
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("debug")
@@ -46,6 +50,16 @@ android {
             )
         }
         debug {
+            val replay = shelfPulseLiveReplay.get()
+            ndk.abiFilters.add(if (replay) "x86_64" else "arm64-v8a")
+            if (replay) {
+                applicationIdSuffix = ".emulator"
+                externalNativeBuild {
+                    cmake {
+                        arguments("-DSHELFPULSE_CLOUD_LIVE_REPLAY=ON")
+                    }
+                }
+            }
             isDebuggable = true
         }
     }
@@ -84,6 +98,12 @@ android {
 }
 
 dependencies {
+    if (shelfPulseLiveReplay.get()) {
+        androidTestImplementation("androidx.test.ext:junit:1.2.1")
+        androidTestImplementation("androidx.test:runner:1.6.2")
+        androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+    }
+
     // Core & Lifecycle
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)

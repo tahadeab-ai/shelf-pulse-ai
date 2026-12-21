@@ -188,6 +188,21 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeDetectRgba(
     if (!timings.single_frame_valid) return nullptr;
     timings.preprocess_ms += native_prep_ms;
 
+#ifdef SHELFPULSE_CLOUD_LIVE_REPLAY
+    // Coarse signature for the generated six-second fixture on the cloud x86 debug APK.
+    // Never emit frame bytes or individual channel values.
+    if (enable_tracking && !g_detector->is_gpu_active()) {
+        const auto* centre = frame.data + (frame.height / 2) * frame.step + (frame.width / 2) * 4;
+        const auto near = [](int actual, int expected) {
+            return actual >= expected - 22 && actual <= expected + 22;
+        };
+        const bool cool = near(centre[0], 49) && near(centre[1], 76) && near(centre[2], 104);
+        const bool warm = near(centre[0], 112) && near(centre[1], 84) && near(centre[2], 54);
+        const char* signature = cool ? "cool" : (warm ? "warm" : "other");
+        LOGI("SHELFPULSE_LIVE_REPLAY signature=%s backend=CPU", signature);
+    }
+#endif
+
     if (enable_tracking && g_tracker) {
         auto trk_start = std::chrono::high_resolution_clock::now();
         detections = g_tracker->update(detections);
