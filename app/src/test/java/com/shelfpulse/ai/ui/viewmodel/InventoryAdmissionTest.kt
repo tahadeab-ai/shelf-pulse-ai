@@ -55,4 +55,18 @@ class InventoryAdmissionTest {
         admission.cancel()
         assertNull(admission.consume(6, 2))
     }
+
+    @Test fun retiredTallyRequiresPausedCompleteUnsavedResultFromSameDetector() {
+        val ready = LiveScanUiState(frameStatus = LiveFrameStatus.READY, isPaused = true,
+            validatedDetectorEpoch = 11, cumulativeTrackCount = 3)
+        assertTrue(ready.canSaveRetiredTally(11))
+        assertTrue(ready.copy(cumulativeTrackCount = 0).canSaveRetiredTally(11))
+        assertFalse(ready.canSaveRetiredTally(12))
+        assertFalse(ready.canSaveRetiredTally(null))
+        assertFalse(ready.copy(isPaused = false).canSaveRetiredTally(11))
+        assertFalse(ready.copy(frameStatus = LiveFrameStatus.FAILED).canSaveRetiredTally(11))
+        assertFalse(ready.copy(frameStatus = LiveFrameStatus.WAITING).canSaveRetiredTally(11))
+        assertFalse(ready.copy(isSaved = true).canSaveRetiredTally(11))
+        assertFalse(ready.copy(validatedDetectorEpoch = null).canSaveRetiredTally(11))
+    }
 }

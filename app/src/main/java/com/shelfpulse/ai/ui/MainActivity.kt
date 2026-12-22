@@ -233,21 +233,8 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 )
                                 selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(snapViewModel)
-                                selectedTab == NavigationTab.LIVE_SCAN && !liveOwnsTracker -> Box(
-                                    Modifier.fillMaxSize(), contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        Modifier.padding(24.dp),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Text(stringResource(R.string.live_owner_retired))
-                                        Button(
-                                            enabled = !recoveringLiveOwner,
-                                            onClick = { liveViewModel.recoverRetiredOwner() }
-                                        ) { Text(stringResource(R.string.btn_reset_counter)) }
-                                    }
-                                }
+                                selectedTab == NavigationTab.LIVE_SCAN && !liveOwnsTracker ->
+                                    RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner)
                                 selectedTab == NavigationTab.LIVE_SCAN -> LiveScanScreen(liveViewModel)
                                 else -> VideoAuditScreen(videoAuditViewModel)
                             }

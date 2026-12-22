@@ -50,6 +50,8 @@ fun LiveScanScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsState()
+    val saving by viewModel.saving.collectAsState()
+    val saveFailed by viewModel.saveFailed.collectAsState()
 
     var cameraControl: CameraControl? by remember { mutableStateOf(null) }
     var hasFlashUnit by remember { mutableStateOf(false) }
@@ -506,7 +508,7 @@ fun LiveScanScreen(
                 }
 
                 Button(
-                    enabled = uiState.canSaveLiveResult,
+                    enabled = uiState.canSaveLiveResult && !uiState.isSaved && !saving,
                     onClick = {
                         viewModel.updateCapturedBitmap(previewViewRef?.bitmap)
                         showSaveDialog = true
@@ -665,6 +667,9 @@ fun LiveScanScreen(
                             }
                         }
 
+                        if (saveFailed) {
+                            Text(stringResource(R.string.live_save_failed), color = MaterialTheme.colorScheme.error)
+                        }
                         OutlinedTextField(
                             value = shelfInput,
                             onValueChange = { shelfInput = it },
@@ -697,6 +702,7 @@ fun LiveScanScreen(
                 },
                 confirmButton = {
                     Button(
+                        enabled = !saving && !uiState.isSaved,
                         onClick = {
                             val syncPrefs = SyncPreferences(context)
                             val syncConfig = syncPrefs.getSyncConfig()

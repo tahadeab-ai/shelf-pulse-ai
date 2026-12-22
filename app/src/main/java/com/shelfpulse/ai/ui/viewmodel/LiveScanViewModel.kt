@@ -13,6 +13,7 @@ import com.shelfpulse.ai.domain.model.ShelfScanRecord
 import com.shelfpulse.ai.domain.model.Telemetry
 import com.shelfpulse.ai.nativebridge.ShelfPulseNativeEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -48,7 +49,8 @@ data class LiveScanUiState(
     val isSaved: Boolean = false,
     val lastSavedSessionId: Long? = null,
     val lastCapturedBitmap: Bitmap? = null,
-    val frameStatus: LiveFrameStatus = LiveFrameStatus.WAITING
+    val frameStatus: LiveFrameStatus = LiveFrameStatus.WAITING,
+    internal val validatedDetectorEpoch: Long? = null
 ) {
     val frontFacings: Int
         get() = cumulativeTrackCount.coerceAtLeast(activeDetections.size)
@@ -57,6 +59,11 @@ data class LiveScanUiState(
         get() = frontFacings * depthMultiplier.coerceIn(1, 20)
 
     val canSaveLiveResult: Boolean get() = frameStatus == LiveFrameStatus.READY
+    // A detached review is only a deliberately paused, complete detector result
+    // from the same loaded detector. Tracker ownership is not needed to save it.
+    internal fun canSaveRetiredTally(detectorEpoch: Long?): Boolean =
+        isPaused && canSaveLiveResult && !isSaved &&
+            validatedDetectorEpoch != null && validatedDetectorEpoch == detectorEpoch
     // Preserve a deliberately frozen, valid tally: save/reset before switching
     // the backend, since a failed reload would retire the tracker.
     val canSwitchBackend: Boolean get() = !(isPaused && canSaveLiveResult)
@@ -77,6 +84,10 @@ class LiveScanViewModel(
     val uiState: StateFlow<LiveScanUiState> = _uiState.asStateFlow()
 
     private val isProcessing = AtomicBoolean(false)
+    private val _saving = MutableStateFlow(false)
+    val saving = _saving.asStateFlow()
+    private val _saveFailed = MutableStateFlow(false)
+    val saveFailed = _saveFailed.asStateFlow()
     private val seenTrackIds = HashSet<Int>()
 
     private var lastFrameTimeNs: Long = 0L
@@ -96,11 +107,15 @@ class LiveScanViewModel(
 
     internal fun captureModelEpoch(): Long? = nativeEngine.modelEpochForLiveOwner(liveOwner.value)
 
+    internal fun canSaveRetiredTally(state: LiveScanUiState = _uiState.value): Boolean =
+        liveOwner.value != nativeEngine.liveOwnerChanges.value &&
+            nativeEngine.modelReady.value && state.canSaveRetiredTally(nativeEngine.detectorEpoch())
+
     // An explicit operator reset may regain ownership after a simultaneous
     // exported Activity retired this owner. Never automatically steal it.
     fun recoverRetiredOwner() {
         if (liveOwner.value == nativeEngine.liveOwnerChanges.value ||
-            !nativeEngine.modelReady.value || !_recoveringOwner.compareAndSet(false, true)) return
+            !nativeEngine.modelReady.value || _saving.value || !_recoveringOwner.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
                 val replacement = withContext(Dispatchers.Default) { nativeEngine.claimFreshLiveOwner() }
@@ -128,6 +143,7 @@ class LiveScanViewModel(
 
         try {
             nativeEngine.runForModelEpoch(modelEpoch) {
+                if (_uiState.value.isPaused) return@runForModelEpoch
                 ++counterRevision
                 val nowNs = System.nanoTime()
                 val wallFps = if (lastFrameTimeNs > 0L) {
@@ -165,8 +181,9 @@ class LiveScanViewModel(
                 }
                 if (result == null) {
                     _uiState.update {
-                        it.copy(
+                        if (it.isPaused) it else it.copy(
                             frameStatus = LiveFrameStatus.FAILED,
+                            validatedDetectorEpoch = null,
                             activeDetections = emptyList(),
                             telemetry = Telemetry()
                         )
@@ -191,8 +208,11 @@ class LiveScanViewModel(
                 )
 
                 _uiState.update {
-                    it.copy(
+                    if (it.isPaused) it else it.copy(
                         frameStatus = LiveFrameStatus.READY,
+                        validatedDetectorEpoch = nativeEngine.detectorEpoch(),
+                        isSaved = false,
+                        lastSavedSessionId = null,
                         activeDetections = detections,
                         frameWidth = orientedWidth,
                         frameHeight = orientedHeight,
@@ -225,6 +245,7 @@ class LiveScanViewModel(
         viewModelScope.launch(Dispatchers.Default) {
             try {
                 nativeEngine.runForModelEpoch(modelEpoch) {
+                    if (_uiState.value.isPaused) return@runForModelEpoch
                     ++counterRevision
                     val nowNs = System.nanoTime()
                     val wallFps = if (lastFrameTimeNs > 0L) {
@@ -274,7 +295,10 @@ class LiveScanViewModel(
                     )
 
                     _uiState.update {
-                        it.copy(
+                        if (it.isPaused) it else it.copy(
+                            // Legacy YUV path does not certify a complete RGBA packet.
+                            frameStatus = LiveFrameStatus.WAITING,
+                            validatedDetectorEpoch = null,
                             activeDetections = detections,
                             frameWidth = orientedWidth,
                             frameHeight = orientedHeight,
@@ -313,7 +337,9 @@ class LiveScanViewModel(
     }
 
     fun togglePause() {
-        _uiState.update { it.copy(isPaused = !it.isPaused) }
+        nativeEngine.admitForModelEpoch(captureModelEpoch()) {
+            _uiState.update { it.copy(isPaused = !it.isPaused) }
+        }
     }
 
     fun toggleTorch() {
@@ -337,6 +363,7 @@ class LiveScanViewModel(
         _uiState.update {
             it.copy(
                 frameStatus = status,
+                validatedDetectorEpoch = null,
                 activeDetections = emptyList(),
                 cumulativeTrackCount = 0,
                 telemetry = Telemetry(),
@@ -406,79 +433,152 @@ class LiveScanViewModel(
         context: Context? = null,
         resetAfterSave: Boolean = false,
         onComplete: (Long) -> Unit = {}
-    ) {
-        val epoch = captureModelEpoch() ?: return
-        val (state, revision) = nativeEngine.runForModelEpoch(epoch) {
-            _uiState.value.takeIf { it.canSaveLiveResult }?.let { it to counterRevision }
-        } ?: return
-        val snapshotDetections = state.activeDetections
-        val capturedBmp = state.lastCapturedBitmap
-
-        viewModelScope.launch(Dispatchers.IO) {
-            if (state.linkedBarcode != null && state.linkedProductName != null) {
-                repository.upsertProduct(
-                    ProductCatalogEntity(
-                        barcode = state.linkedBarcode,
-                        name = state.linkedProductName,
-                        brand = state.linkedBrand ?: "",
-                        expectedStock = state.linkedExpectedStock ?: 0,
-                        unitPrice = state.linkedUnitPrice ?: 0.0,
-                        updatedAt = System.currentTimeMillis()
-                    )
-                )
-            }
-
-            val frontCount = state.frontFacings
-            val depth = state.depthMultiplier.coerceIn(1, 20)
-            val totalCount = state.totalCountWithDepth
-
-            val session = InventorySession(
-                shelfLocation = shelfLocation.ifBlank { "Live Shelf Scan" },
-                totalCount = totalCount,
-                operatorNotes = notes,
-                mode = "LIVE_SCAN",
-                rawBoxCount = state.telemetry.rawBoxCount,
-                mergedBoxCount = state.telemetry.mergedBoxCount,
-                tileCount = state.telemetry.tileCount,
-                durationMs = state.telemetry.totalLatencyMs.toLong(),
-                barcode = state.linkedBarcode,
-                productName = state.linkedProductName,
-                expectedStock = state.linkedExpectedStock,
-                unitPrice = state.linkedUnitPrice,
-                syncStatus = initialSyncStatus,
-                depthMultiplier = depth
-            )
-
-            val records = snapshotDetections.map { det ->
-                ShelfScanRecord(
-                    sessionId = 0,
-                    x1 = det.x1,
-                    y1 = det.y1,
-                    x2 = det.x2,
-                    y2 = det.y2,
-                    confidence = det.score,
-                    classId = det.classId,
-                    trackId = det.trackId,
-                    isManual = false
-                )
-            }
-
-            val sessionId = repository.saveSession(session, records)
-
-            if (context != null && capturedBmp != null) {
-                val savedPath = SessionPhotoStore.savePhoto(context, sessionId, capturedBmp)
-                if (savedPath != null) {
-                    repository.updatePhotoPath(sessionId, savedPath)
+    ): Boolean {
+        val epoch = captureModelEpoch() ?: return false
+        if (!_saving.compareAndSet(false, true)) return false
+        val snapshot = nativeEngine.runForModelEpoch(epoch) {
+            _uiState.value.takeIf { it.canSaveLiveResult && !it.isSaved &&
+                it.validatedDetectorEpoch == nativeEngine.detectorEpoch() }?.let { it to counterRevision }
+        }
+        if (snapshot == null) {
+            _saving.value = false
+            return false
+        }
+        val (state, revision) = snapshot
+        startSave(state, shelfLocation, notes, initialSyncStatus, context?.applicationContext) { sessionId ->
+            val completed = withContext(Dispatchers.Default) {
+                nativeEngine.runForModelEpoch(epoch) {
+                    if (revision == counterRevision && completeSavedDraft(
+                            _uiState, state, state.copy(isSaved = true, lastSavedSessionId = sessionId)
+                        ) && resetAfterSave) resetCurrentCounter()
+                    true
                 }
             }
-
-            // Persist a confirmed save, but do not let its late callback reset
-            // the native tracker or mutate UI belonging to a recovered model.
-            nativeEngine.runForModelEpoch(epoch) {
-                _uiState.update { it.copy(isSaved = true, lastSavedSessionId = sessionId) }
-                if (resetAfterSave && revision == counterRevision) resetCurrentCounter()
-            }
+            // Ownership may have changed after admission. Mark only the exact
+            // old snapshot; never mutate or reset the next owner's tracker.
+            if (completed == null) completeSavedDraft(
+                _uiState, state, state.copy(isSaved = true, lastSavedSessionId = sessionId)
+            )
             onComplete(sessionId)
         }
+        return true
+    }
+
+    /** Explicit local-only save of the retired, frozen tally, without JNI or sync. */
+    fun saveRetiredPausedSession(shelfLocation: String, notes: String): Boolean {
+        if (!_saving.compareAndSet(false, true)) return false
+        val epoch = nativeEngine.detectorEpoch()
+        val state = nativeEngine.admitForDetectorEpoch(epoch) {
+            _uiState.value.takeIf { canSaveRetiredTally(it) }
+        }
+        if (state == null) {
+            _saving.value = false
+            return false
+        }
+        // No stale preview from the previous camera owner and no automatic ERP.
+        startSave(state, shelfLocation, notes, "LOCAL_ONLY", null) { sessionId ->
+            completeSavedDraft(_uiState, state, state.copy(isSaved = true, lastSavedSessionId = sessionId))
+        }
+        return true
+    }
+
+    private fun startSave(
+        state: LiveScanUiState,
+        shelfLocation: String,
+        notes: String,
+        initialSyncStatus: String,
+        context: Context?,
+        onSaved: suspend (Long) -> Unit
+    ) {
+        _saveFailed.value = false
+        viewModelScope.launch {
+            try {
+                withContext(NonCancellable) {
+                    val sessionId = try {
+                        withContext(Dispatchers.IO) {
+                            persistSnapshot(state, shelfLocation, notes, initialSyncStatus, context)
+                        }
+                    } catch (_: Exception) {
+                        _saveFailed.value = true
+                        return@withContext
+                    }
+                    // A confirmed database insertion must not be reported as
+                    // failed because a subsequent UI notification throws.
+                    runCatching { onSaved(sessionId) }
+                }
+            } finally {
+                _saving.value = false
+            }
+        }
+    }
+
+    private suspend fun persistSnapshot(
+        state: LiveScanUiState,
+        shelfLocation: String,
+        notes: String,
+        initialSyncStatus: String,
+        context: Context?
+    ): Long {
+        val snapshotDetections = state.activeDetections
+        val capturedBmp = state.lastCapturedBitmap
+        if (state.linkedBarcode != null && state.linkedProductName != null) {
+            repository.upsertProduct(
+                ProductCatalogEntity(
+                    barcode = state.linkedBarcode,
+                    name = state.linkedProductName,
+                    brand = state.linkedBrand ?: "",
+                    expectedStock = state.linkedExpectedStock ?: 0,
+                    unitPrice = state.linkedUnitPrice ?: 0.0,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+
+        val depth = state.depthMultiplier.coerceIn(1, 20)
+        val totalCount = state.totalCountWithDepth
+
+        val session = InventorySession(
+            shelfLocation = shelfLocation.ifBlank { "Live Shelf Scan" },
+            totalCount = totalCount,
+            operatorNotes = notes,
+            mode = "LIVE_SCAN",
+            rawBoxCount = state.telemetry.rawBoxCount,
+            mergedBoxCount = state.telemetry.mergedBoxCount,
+            tileCount = state.telemetry.tileCount,
+            durationMs = state.telemetry.totalLatencyMs.toLong(),
+            barcode = state.linkedBarcode,
+            productName = state.linkedProductName,
+            expectedStock = state.linkedExpectedStock,
+            unitPrice = state.linkedUnitPrice,
+            syncStatus = initialSyncStatus,
+            depthMultiplier = depth
+        )
+
+        val records = snapshotDetections.map { det ->
+            ShelfScanRecord(
+                sessionId = 0,
+                x1 = det.x1,
+                y1 = det.y1,
+                x2 = det.x2,
+                y2 = det.y2,
+                confidence = det.score,
+                classId = det.classId,
+                trackId = det.trackId,
+                isManual = false
+            )
+        }
+
+        val sessionId = repository.saveSession(session, records)
+
+        if (context != null && capturedBmp != null) {
+            // Inventory is already committed. Optional photo failure must not
+            // cause a duplicate inventory retry.
+            runCatching {
+                val savedPath = SessionPhotoStore.savePhoto(context, sessionId, capturedBmp)
+                if (savedPath != null) repository.updatePhotoPath(sessionId, savedPath)
+            }
+        }
+        return sessionId
+
     }
 }

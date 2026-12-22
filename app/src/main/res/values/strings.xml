@@ -176,4 +176,8 @@
     <string name="live_save_before_backend">Save or reset the paused count before changing CPU/GPU.</string>
     <string name="live_owner_retired">This scan was retired by another app window. Reset the counter to begin a new scan; the previous count will be discarded.</string>
     <string name="picker_selection_expired">Selection expired. Please select the file again.</string>
+    <string name="live_retired_tally">Paused count: %1$d visible facings; estimated total: %2$d</string>
+    <string name="live_save_local">Save paused count locally</string>
+    <string name="live_retired_saved">Count saved.</string>
+    <string name="live_save_failed">Unable to save inventory. Please try again.</string>
 </resources>
