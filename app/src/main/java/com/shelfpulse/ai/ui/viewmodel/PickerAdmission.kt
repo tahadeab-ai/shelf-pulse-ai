@@ -21,5 +21,16 @@ internal class PickerAdmission {
         return ticket.epoch.takeIf { it == epoch && ticket.generation == generation }
     }
 
+    /** Exact saved-draft cleanup alone must not revoke a picker launched while saving.
+     * Keep its original model epoch, so a reload still invalidates the selection.
+     * Call only after successful compare-and-set of the saved snapshot on Main.
+     */
+    fun afterSavedDraftCleared(savedGeneration: Long, clearedGeneration: Long) {
+        val ticket = pending ?: return
+        if (ticket.generation == savedGeneration && clearedGeneration == savedGeneration + 1) {
+            pending = ticket.copy(generation = clearedGeneration)
+        }
+    }
+
     fun cancel() { pending = null }
 }

@@ -367,7 +367,10 @@ class SnapVerifyViewModel(
 
                         sessionId
                     }
-                    completeSavedDraft(_uiState, state, clearedState(state))
+                    val cleared = clearedState(state)
+                    if (completeSavedDraft(_uiState, state, cleared)) {
+                        pickerAdmission.afterSavedDraftCleared(state.generation, cleared.generation)
+                    }
                     onComplete(sessionId) // persistence/sync notification is independent of the current draft
                 }
             } finally {

@@ -24,6 +24,26 @@ class InventoryAdmissionTest {
         assertNull(PickerAdmission().consume(5, 2))
     }
 
+    @Test fun exactSaveCleanupPreservesPendingPickerButNotItsOldModelOrOtherDrafts() {
+        val admission = PickerAdmission()
+        assertTrue(admission.begin(5, 10))
+        admission.afterSavedDraftCleared(10, 11)
+        assertEquals(5L, admission.consume(5, 11))
+        assertNull(admission.consume(5, 11))
+
+        assertTrue(admission.begin(5, 10))
+        admission.afterSavedDraftCleared(10, 11)
+        assertNull(admission.consume(6, 11)) // model changed
+
+        assertTrue(admission.begin(5, 12))
+        admission.afterSavedDraftCleared(10, 11)
+        assertEquals(5L, admission.consume(5, 12)) // newer ticket stays untouched
+
+        assertTrue(admission.begin(5, 10))
+        admission.afterSavedDraftCleared(10, 11)
+        assertNull(admission.consume(5, 12)) // subsequent reset/replacement still invalidates
+    }
+
     @Test fun staleModelOrDraftNeverAdmitsPickerOutput() {
         val admission = PickerAdmission()
         assertFalse(admission.begin(null, 1))

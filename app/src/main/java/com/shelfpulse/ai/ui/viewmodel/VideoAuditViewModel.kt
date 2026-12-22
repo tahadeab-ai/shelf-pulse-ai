@@ -397,7 +397,10 @@ class VideoAuditViewModel(
 
                         sessionId
                     }
-                    completeSavedDraft(_uiState, state, VideoAuditUiState(generation = state.generation + 1))
+                    val cleared = VideoAuditUiState(generation = state.generation + 1)
+                    if (completeSavedDraft(_uiState, state, cleared)) {
+                        pickerAdmission.afterSavedDraftCleared(state.generation, cleared.generation)
+                    }
                     onComplete(sessionId)
                 }
             } finally {
