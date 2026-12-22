@@ -10,16 +10,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.shelfpulse.ai.R
 import com.shelfpulse.ai.ui.theme.*
 
 @Composable
 fun ModelDiagnosticScreen(
-    errorMessage: String?,
+    initializationFailed: Boolean,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -48,34 +46,18 @@ fun ModelDiagnosticScreen(
                 )
 
                 Text(
-                    text = stringResource(R.string.model_missing_title),
+                    text = stringResource(if (initializationFailed) R.string.model_init_failed_title else R.string.model_missing_title),
                     style = MaterialTheme.typography.titleLarge,
                     color = Slate100,
                     textAlign = TextAlign.Center
                 )
 
                 Text(
-                    text = stringResource(R.string.model_missing_msg),
+                    text = stringResource(if (initializationFailed) R.string.model_init_failed_msg else R.string.model_missing_msg),
                     style = MaterialTheme.typography.bodyMedium,
                     color = Slate400,
                     textAlign = TextAlign.Center
                 )
-
-                if (!errorMessage.isNullOrBlank()) {
-                    Surface(
-                        color = Slate900,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = errorMessage,
-                            color = Rose500,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
 
                 Button(
                     onClick = onRetry,
@@ -83,7 +65,7 @@ fun ModelDiagnosticScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(text = "Retry Initialization", color = Slate900)
+                    Text(text = stringResource(R.string.model_retry), color = Slate900)
                 }
             }
         }

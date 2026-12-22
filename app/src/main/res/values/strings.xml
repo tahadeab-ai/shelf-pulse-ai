@@ -150,8 +150,8 @@
     <string name="btn_grant_permission">Grant Permission</string>
 
     <!-- Diagnostics -->
-    <string name="model_missing_title">NCNN Model Weights Missing</string>
-    <string name="model_missing_msg">Please place model.ncnn.param and model.ncnn.bin in assets/models/, or run scripts/fetch_models.sh.</string>
+    <string name="model_missing_title">Model files unavailable</string>
+    <string name="model_missing_msg">The offline model files could not be prepared. Retry initialization. If the problem continues, reinstall a verified build.</string>
     <!-- Store Summary Bar & Bulk Export -->
     <string name="summary_sessions">%1$d Sessions</string>
     <string name="summary_total_units">%1$d Units</string>
@@ -169,4 +169,8 @@
     <string name="video_audit_cancelled">Video audit cancelled. No result was saved.</string>
     <string name="video_audit_sample_progress">Samples processed: %1$d of %2$d</string>
     <string name="photo_low_confidence_review">Possible products were not counted. Review the photo before saving.</string>
+    <string name="model_loading">Preparing the offline model…</string>
+    <string name="model_init_failed_title">Model could not start</string>
+    <string name="model_init_failed_msg">The model files are available, but the inference engine could not load them. Retry initialization before starting an audit.</string>
+    <string name="model_retry">Retry initialization</string>
 </resources>

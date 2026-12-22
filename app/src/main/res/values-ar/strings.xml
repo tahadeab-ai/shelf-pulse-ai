@@ -151,8 +151,8 @@
     <string name="btn_grant_permission">منح الإذن</string>
 
     <!-- Diagnostics -->
-    <string name="model_missing_title">أوزان نموذج NCNN مفقودة</string>
-    <string name="model_missing_msg">يرجى وضع ملفات model.ncnn.param و model.ncnn.bin في assets/models/، أو تشغيل scripts/fetch_models.sh.</string>
+    <string name="model_missing_title">ملفات النموذج غير متاحة</string>
+    <string name="model_missing_msg">تعذّر تجهيز ملفات النموذج المحلي. أعد محاولة التهيئة. إذا استمرت المشكلة، ثبّت إصدارًا تم التحقق منه.</string>
     <!-- Store Summary Bar & Bulk Export -->
     <string name="summary_sessions">%1$d جلسة</string>
     <string name="summary_total_units">%1$d وحدة</string>
@@ -170,4 +170,8 @@
     <string name="video_audit_cancelled">أُلغي جرد الفيديو. لم تُحفظ أي نتيجة.</string>
     <string name="video_audit_sample_progress">العينات التي عولجت: %1$d من %2$d</string>
     <string name="photo_low_confidence_review">لم تُحتسب بعض المنتجات المحتملة. راجع الصورة قبل حفظ النتيجة.</string>
+    <string name="model_loading">جارٍ تجهيز النموذج المحلي…</string>
+    <string name="model_init_failed_title">تعذّر تشغيل النموذج</string>
+    <string name="model_init_failed_msg">ملفات النموذج متوفرة، لكن محرك الاستدلال لم يتمكن من تحميلها. أعد محاولة التهيئة قبل بدء الجرد.</string>
+    <string name="model_retry">إعادة محاولة التهيئة</string>
 </resources>

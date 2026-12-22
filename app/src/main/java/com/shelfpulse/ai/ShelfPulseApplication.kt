@@ -3,9 +3,12 @@ package com.shelfpulse.ai
 import android.app.Application
 import com.shelfpulse.ai.data.db.ShelfPulseDatabase
 import com.shelfpulse.ai.data.repository.InventoryRepository
+import com.shelfpulse.ai.nativebridge.ModelStartupGate
 import com.shelfpulse.ai.nativebridge.ShelfPulseNativeEngine
 
 class ShelfPulseApplication : Application() {
+
+    val modelStartupGate = ModelStartupGate()
 
     lateinit var database: ShelfPulseDatabase
         private set

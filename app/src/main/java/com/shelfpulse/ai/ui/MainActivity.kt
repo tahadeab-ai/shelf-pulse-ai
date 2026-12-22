@@ -24,7 +24,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.shelfpulse.ai.R
 import com.shelfpulse.ai.ShelfPulseApplication
 import com.shelfpulse.ai.nativebridge.ModelAssetValidator
-import com.shelfpulse.ai.nativebridge.ModelStatus
+import com.shelfpulse.ai.nativebridge.ModelStartupResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.shelfpulse.ai.ui.screens.*
 import com.shelfpulse.ai.ui.theme.Emerald500
 import com.shelfpulse.ai.ui.theme.ShelfPulseTheme
@@ -52,7 +54,8 @@ class MainActivity : AppCompatActivity() {
         setContent {
             ShelfPulseTheme {
                 var selectedTab by remember { mutableStateOf(NavigationTab.SNAP_VERIFY) }
-                var modelStatus by remember { mutableStateOf(ModelAssetValidator.prepareModels(this)) }
+                var modelResult by remember { mutableStateOf<ModelStartupResult?>(null) }
+                var startupAttempt by remember { mutableIntStateOf(0) }
                 var hasCameraPermission by remember {
                     mutableStateOf(
                         ContextCompat.checkSelfPermission(
@@ -74,12 +77,13 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                LaunchedEffect(modelStatus) {
-                    if (modelStatus.isReady) {
-                        app.nativeEngine.initialize(
-                            paramPath = modelStatus.paramPath!!,
-                            binPath = modelStatus.binPath!!,
-                            useGpu = false // Default to CPU (4 big cores, ARM NEON FP16) on Adreno 640
+                LaunchedEffect(startupAttempt) {
+                    modelResult = withContext(Dispatchers.IO) {
+                        app.modelStartupGate.start(
+                            prepare = { ModelAssetValidator.prepareModels(app) },
+                            initialize = { param, bin ->
+                                app.nativeEngine.initialize(param, bin, useGpu = false)
+                            }
                         )
                     }
                 }
@@ -92,11 +96,22 @@ class MainActivity : AppCompatActivity() {
                         CameraPermissionFallback(onGrant = {
                             permissionLauncher.launch(Manifest.permission.CAMERA)
                         })
-                    } else if (!modelStatus.isReady) {
+                    } else if (modelResult == null) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CircularProgressIndicator()
+                                Text(stringResource(R.string.model_loading))
+                            }
+                        }
+                    } else if (modelResult != ModelStartupResult.READY) {
                         ModelDiagnosticScreen(
-                            errorMessage = modelStatus.errorMessage,
+                            initializationFailed = modelResult == ModelStartupResult.NATIVE_INIT_FAILED,
                             onRetry = {
-                                modelStatus = ModelAssetValidator.prepareModels(this)
+                                modelResult = null
+                                startupAttempt++
                             }
                         )
                     } else {
