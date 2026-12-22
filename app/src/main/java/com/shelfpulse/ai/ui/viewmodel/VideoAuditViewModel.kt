@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Log
+import androidx.annotation.MainThread
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.shelfpulse.ai.data.db.ProductCatalogEntity
@@ -96,6 +97,9 @@ class VideoAuditViewModel(
 
     private var auditJob: Job? = null
     private var metadataJob: Job? = null
+    private val savingDrafts = mutableSetOf<Long>()
+
+    internal fun captureModelEpoch(): Long? = nativeEngine.modelEpoch()
     // A cancelled native inference can finish later. Serialize video runs so an old
     // frame cannot enter the shared native tracker after the new run resets it.
     private val auditMutex = Mutex()
@@ -104,36 +108,39 @@ class VideoAuditViewModel(
         _uiState.update { state -> if (state.generation == generation) transform(state) else state }
     }
 
-    fun setVideoUri(context: Context, uri: Uri) {
-        cancelAudit()
-        metadataJob?.cancel()
-        val selection = _uiState.value.generation + 1
-        _uiState.update {
-            VideoAuditUiState(
-                videoUri = uri,
-                auditStatus = VideoAuditStatus.LOADING,
-                generation = selection,
-                confThresh = it.confThresh,
-                nmsThresh = it.nmsThresh
-            )
-        }
-        metadataJob = viewModelScope.launch {
-            try {
-                val durationMs = withContext(Dispatchers.IO) {
-                    withVideo(context, uri) {
-                        it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+    @MainThread
+    fun setVideoUri(context: Context, uri: Uri, epoch: Long? = captureModelEpoch()) {
+        nativeEngine.runForModelEpoch(epoch) {
+            cancelAudit()
+            metadataJob?.cancel()
+            val selection = _uiState.value.generation + 1
+            _uiState.update {
+                VideoAuditUiState(
+                    videoUri = uri,
+                    auditStatus = VideoAuditStatus.LOADING,
+                    generation = selection,
+                    confThresh = it.confThresh,
+                    nmsThresh = it.nmsThresh
+                )
+            }
+            metadataJob = viewModelScope.launch {
+                try {
+                    val durationMs = withContext(Dispatchers.IO) {
+                        withVideo(context, uri) {
+                            it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                        }
                     }
+                    val frames = scheduledVideoSamples(durationMs)
+                    updateRun(selection) {
+                        it.copy(videoDurationMs = durationMs, totalFrames = frames,
+                            auditStatus = if (frames > 0) VideoAuditStatus.IDLE else VideoAuditStatus.FAILED)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    Log.w(TAG, "Unable to read video metadata")
+                    updateRun(selection) { it.copy(auditStatus = VideoAuditStatus.FAILED) }
                 }
-                val frames = scheduledVideoSamples(durationMs)
-                updateRun(selection) {
-                    it.copy(videoDurationMs = durationMs, totalFrames = frames,
-                        auditStatus = if (frames > 0) VideoAuditStatus.IDLE else VideoAuditStatus.FAILED)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                Log.w(TAG, "Unable to read video metadata")
-                updateRun(selection) { it.copy(auditStatus = VideoAuditStatus.FAILED) }
             }
         }
     }
@@ -312,6 +319,7 @@ class VideoAuditViewModel(
         }
     }
 
+    @MainThread
     fun saveSession(
         shelfLocation: String,
         notes: String,
@@ -320,56 +328,63 @@ class VideoAuditViewModel(
         onComplete: (Long) -> Unit = {}
     ) {
         val state = _uiState.value
-        if (!state.canSave) return
+        if (!state.canSave || !savingDrafts.add(state.generation)) return
         val records = state.verifiedRecords
         val uniqueCount = state.uniqueTrackedCount
         val bestFrame = state.currentPreviewBitmap
 
-        viewModelScope.launch(Dispatchers.IO) {
-            if (state.linkedBarcode != null && state.linkedProductName != null) {
-                repository.upsertProduct(
-                    ProductCatalogEntity(
+        viewModelScope.launch {
+            try {
+                val sessionId = withContext(Dispatchers.IO) {
+                    if (state.linkedBarcode != null && state.linkedProductName != null) {
+                        repository.upsertProduct(
+                            ProductCatalogEntity(
+                                barcode = state.linkedBarcode,
+                                name = state.linkedProductName,
+                                brand = state.linkedBrand ?: "",
+                                expectedStock = state.linkedExpectedStock ?: 0,
+                                unitPrice = state.linkedUnitPrice ?: 0.0,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+
+                    val depth = state.depthMultiplier.coerceIn(1, 20)
+                    val totalCount = state.totalCountWithDepth
+
+                    val session = InventorySession(
+                        shelfLocation = shelfLocation.ifBlank { "Aisle Video Audit" },
+                        totalCount = totalCount,
+                        operatorNotes = notes,
+                        mode = "VIDEO_AUDIT",
+                        rawBoxCount = records.size,
+                        mergedBoxCount = uniqueCount,
+                        tileCount = 1,
+                        durationMs = state.videoDurationMs,
                         barcode = state.linkedBarcode,
-                        name = state.linkedProductName,
-                        brand = state.linkedBrand ?: "",
-                        expectedStock = state.linkedExpectedStock ?: 0,
-                        unitPrice = state.linkedUnitPrice ?: 0.0,
-                        updatedAt = System.currentTimeMillis()
+                        productName = state.linkedProductName,
+                        expectedStock = state.linkedExpectedStock,
+                        unitPrice = state.linkedUnitPrice,
+                        syncStatus = initialSyncStatus,
+                        depthMultiplier = depth
                     )
-                )
-            }
 
-            val depth = state.depthMultiplier.coerceIn(1, 20)
-            val totalCount = state.totalCountWithDepth
+                    val sessionId = repository.saveSession(session, records)
 
-            val session = InventorySession(
-                shelfLocation = shelfLocation.ifBlank { "Aisle Video Audit" },
-                totalCount = totalCount,
-                operatorNotes = notes,
-                mode = "VIDEO_AUDIT",
-                rawBoxCount = records.size,
-                mergedBoxCount = uniqueCount,
-                tileCount = 1,
-                durationMs = state.videoDurationMs,
-                barcode = state.linkedBarcode,
-                productName = state.linkedProductName,
-                expectedStock = state.linkedExpectedStock,
-                unitPrice = state.linkedUnitPrice,
-                syncStatus = initialSyncStatus,
-                depthMultiplier = depth
-            )
+                    if (context != null && bestFrame != null) {
+                        val savedPath = SessionPhotoStore.savePhoto(context, sessionId, bestFrame)
+                        if (savedPath != null) {
+                            repository.updatePhotoPath(sessionId, savedPath)
+                        }
+                    }
 
-            val sessionId = repository.saveSession(session, records)
-
-            if (context != null && bestFrame != null) {
-                val savedPath = SessionPhotoStore.savePhoto(context, sessionId, bestFrame)
-                if (savedPath != null) {
-                    repository.updatePhotoPath(sessionId, savedPath)
+                    sessionId
                 }
+                completeSavedDraft(_uiState, state, VideoAuditUiState(generation = state.generation + 1))
+                onComplete(sessionId)
+            } finally {
+                savingDrafts.remove(state.generation)
             }
-
-            updateRun(state.generation) { it.copy(isSaved = true, lastSavedSessionId = sessionId) }
-            onComplete(sessionId)
         }
     }
 
@@ -378,6 +393,7 @@ class VideoAuditViewModel(
         _uiState.update { it.copy(targetResolution = nextRes) }
     }
 
+    @MainThread
     fun reset() {
         cancelAudit()
         metadataJob?.cancel()

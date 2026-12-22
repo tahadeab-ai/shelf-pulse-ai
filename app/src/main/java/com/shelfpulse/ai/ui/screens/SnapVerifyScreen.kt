@@ -56,13 +56,14 @@ import java.util.concurrent.Executors
 @Composable
 fun SnapVerifyScreen(
     viewModel: SnapVerifyViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    allowNewScan: Boolean = true
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsState()
 
-    var showSaveDialog by remember(uiState.capturedBitmap, uiState.scanMode) { mutableStateOf(false) }
+    var showSaveDialog by remember(uiState.generation) { mutableStateOf(false) }
     var showBarcodeSheet by remember { mutableStateOf(false) }
     var shelfInput by remember { mutableStateOf("") }
     var notesInput by remember { mutableStateOf("") }
@@ -73,15 +74,25 @@ fun SnapVerifyScreen(
     var cameraControl: CameraControl? by remember { mutableStateOf(null) }
     var hasFlashUnit by remember { mutableStateOf(false) }
 
+    var pickerEpoch by remember { mutableStateOf<Long?>(null) }
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) {
+        val epoch = pickerEpoch
+        pickerEpoch = null
+        if (uri != null && allowNewScan && cameraLifetime.active && epoch != null &&
+            epoch == viewModel.captureModelEpoch()
+        ) {
             val cappedBitmap = ImageImportHelper.loadCappedBitmap(context, uri, maxDimension = 2048)
-            if (cappedBitmap != null) {
-                viewModel.processImportedBitmap(cappedBitmap)
+            if (cappedBitmap != null && !viewModel.processImportedBitmap(cappedBitmap, epoch)) {
+                cappedBitmap.recycle()
             }
         }
+    }
+    fun launchPhotoPicker() {
+        if (!allowNewScan || !cameraLifetime.active) return
+        pickerEpoch = viewModel.captureModelEpoch() ?: return
+        photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 
     DisposableEffect(Unit) {
@@ -113,7 +124,7 @@ fun SnapVerifyScreen(
             .fillMaxSize()
             .background(Slate900)
     ) {
-        if (uiState.capturedBitmap == null) {
+        if (uiState.capturedBitmap == null && allowNewScan) {
             // Live Camera Preview for Capture
             Box(modifier = Modifier.fillMaxSize()) {
                 AndroidView(
@@ -195,7 +206,8 @@ fun SnapVerifyScreen(
 
                     SegmentedModeToggle(
                         currentMode = uiState.scanMode,
-                        onModeSelected = { viewModel.setScanMode(it) }
+                        onModeSelected = { if (allowNewScan) viewModel.setScanMode(it) },
+                        enabled = allowNewScan
                     )
 
                     Spacer(modifier = Modifier.size(44.dp))
@@ -216,9 +228,7 @@ fun SnapVerifyScreen(
                         // Import Photo from Gallery Button
                         IconButton(
                             onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
+                                launchPhotoPicker()
                             },
                             modifier = Modifier
                                 .size(56.dp)
@@ -238,26 +248,33 @@ fun SnapVerifyScreen(
                         IconButton(
                             onClick = {
                                 val capture = imageCapture ?: return@IconButton
+                                val epoch = viewModel.captureModelEpoch() ?: return@IconButton
                                 capture.takePicture(
                                     cameraExecutor,
                                     object : ImageCapture.OnImageCapturedCallback() {
                                         override fun onCaptureSuccess(imageProxy: ImageProxy) {
-                                            val rotation = imageProxy.imageInfo.rotationDegrees
-                                            val plane = imageProxy.planes[0].buffer
-                                            val bytes = ByteArray(plane.remaining())
-                                            plane.get(bytes)
-                                            val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-
-                                            val finalBitmap = if (rotation != 0 && rawBitmap != null) {
-                                                val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-                                                Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
-                                            } else {
-                                                rawBitmap
+                                            val finalBitmap = try {
+                                                val rotation = imageProxy.imageInfo.rotationDegrees
+                                                val plane = imageProxy.planes[0].buffer
+                                                val bytes = ByteArray(plane.remaining())
+                                                plane.get(bytes)
+                                                val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                                if (rotation != 0 && rawBitmap != null) {
+                                                    val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+                                                    Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
+                                                        .also { if (it !== rawBitmap) rawBitmap.recycle() }
+                                                } else rawBitmap
+                                            } finally {
+                                                imageProxy.close()
                                             }
-                                            imageProxy.close()
-
-                                            if (finalBitmap != null && cameraLifetime.active) {
-                                                viewModel.processCapturedBitmap(finalBitmap)
+                                            if (finalBitmap != null) {
+                                                // Disposal and acceptance are both serialized on Main.
+                                                ContextCompat.getMainExecutor(context).execute {
+                                                    val accepted = cameraLifetime.acceptCapture(imageCapture === capture) {
+                                                        viewModel.processCapturedBitmap(finalBitmap, epoch)
+                                                    }
+                                                    if (!accepted) finalBitmap.recycle()
+                                                }
                                             }
                                         }
 
@@ -288,7 +305,7 @@ fun SnapVerifyScreen(
             }
         } else {
             // Captured Freeze Frame: Clean 3-Zone Column Layout
-            val bitmap = uiState.capturedBitmap!!
+            val bitmap = uiState.capturedBitmap ?: return@Box
 
             Column(modifier = Modifier.fillMaxSize()) {
                 // ZONE A: TOP DEDICATED HUD BAR
@@ -312,7 +329,8 @@ fun SnapVerifyScreen(
                         ) {
                             SegmentedModeToggle(
                                 currentMode = uiState.scanMode,
-                                onModeSelected = { viewModel.setScanMode(it) }
+                                onModeSelected = { if (allowNewScan) viewModel.setScanMode(it) },
+                                enabled = allowNewScan
                             )
 
                             LanguageSwitcherTopBarButton()
@@ -671,7 +689,8 @@ fun SnapVerifyScreen(
                     ) {
                         // Retake
                         OutlinedButton(
-                            onClick = { viewModel.reset() },
+                            onClick = { if (allowNewScan) viewModel.reset() },
+                            enabled = allowNewScan,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate100),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
@@ -683,11 +702,8 @@ fun SnapVerifyScreen(
 
                         // Import Photo
                         OutlinedButton(
-                            onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
+                            onClick = { launchPhotoPicker() },
+                            enabled = allowNewScan,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Emerald400),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
@@ -863,6 +879,7 @@ fun SnapVerifyScreen(
                 confirmButton = {
                     Button(
                         onClick = {
+                            showSaveDialog = false
                             val syncPrefs = SyncPreferences(context)
                             val syncConfig = syncPrefs.getSyncConfig()
                             val initialStatus = if (syncConfig.enabled && syncConfig.autoSyncOnSave) "QUEUED" else "LOCAL_ONLY"
@@ -876,8 +893,7 @@ fun SnapVerifyScreen(
                                 if (initialStatus == "QUEUED") {
                                     SyncAuditWorker.enqueueOneTimeSync(context)
                                 }
-                                showSaveDialog = false
-                                viewModel.reset()
+
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500)
@@ -915,7 +931,8 @@ fun SnapVerifyScreen(
 @Composable
 private fun SegmentedModeToggle(
     currentMode: ScanMode,
-    onModeSelected: (ScanMode) -> Unit
+    onModeSelected: (ScanMode) -> Unit,
+    enabled: Boolean = true
 ) {
     Surface(
         color = Slate900.copy(alpha = 0.9f),
@@ -929,7 +946,7 @@ private fun SegmentedModeToggle(
             Surface(
                 color = if (currentMode == ScanMode.SINGLE_640) Emerald500 else Color.Transparent,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.clickable { onModeSelected(ScanMode.SINGLE_640) }
+                modifier = Modifier.clickable(enabled = enabled) { onModeSelected(ScanMode.SINGLE_640) }
             ) {
                 Text(
                     text = stringResource(R.string.mode_single_640),
@@ -943,7 +960,7 @@ private fun SegmentedModeToggle(
             Surface(
                 color = if (currentMode == ScanMode.SAHI_2X2) Emerald500 else Color.Transparent,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.clickable { onModeSelected(ScanMode.SAHI_2X2) }
+                modifier = Modifier.clickable(enabled = enabled) { onModeSelected(ScanMode.SAHI_2X2) }
             ) {
                 Text(
                     text = stringResource(R.string.mode_sahi_2x2),
@@ -957,7 +974,7 @@ private fun SegmentedModeToggle(
             Surface(
                 color = if (currentMode == ScanMode.SAHI_3X3) Emerald500 else Color.Transparent,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.clickable { onModeSelected(ScanMode.SAHI_3X3) }
+                modifier = Modifier.clickable(enabled = enabled) { onModeSelected(ScanMode.SAHI_3X3) }
             ) {
                 Text(
                     text = stringResource(R.string.mode_sahi_3x3),

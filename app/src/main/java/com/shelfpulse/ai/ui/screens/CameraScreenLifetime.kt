@@ -30,6 +30,10 @@ internal class CameraScreenLifetime {
         old.second()
     }
 
+    /** Invoke only on Main, together with disposal and the ViewModel epoch check. */
+    fun acceptCapture(isCurrentBinding: Boolean, accept: () -> Boolean): Boolean =
+        active && isCurrentBinding && accept()
+
     fun close() {
         active = false
         clearBinding()

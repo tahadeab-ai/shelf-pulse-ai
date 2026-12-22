@@ -168,6 +168,19 @@ class ShelfPulseNativeEngine {
         return parseRawOutput(rawArray)
     }
 
+    internal fun modelEpochForLiveOwner(owner: Long): Long? = epochFence.epochForOwner(owner)
+
+    internal fun claimFreshLiveOwner(): Long =
+        epochFence.claimFreshOwner(resetTracker = {
+            try {
+                nativeResetTracker()
+                true
+            } catch (t: Throwable) {
+                Log.e(TAG, "Unable to initialize tracker for new owner", t)
+                false
+            }
+        }, publish = { _modelReady.value = it })
+
     fun resetTracker() {
         try {
             nativeResetTracker()

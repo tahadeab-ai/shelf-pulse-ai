@@ -3,6 +3,7 @@ package com.shelfpulse.ai.ui.viewmodel
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
+import androidx.annotation.MainThread
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.shelfpulse.ai.data.repository.InventoryRepository
@@ -35,6 +36,7 @@ private const val SINGLE_PHOTO_NATIVE_CONFIDENCE = 0.25f
 private const val DEFAULT_PHOTO_DISPLAY_CONFIDENCE = 0.32f
 
 data class SnapVerifyUiState(
+    internal val generation: Long = 0L,
     val capturedBitmap: Bitmap? = null,
     val detections: List<DetectionResult> = emptyList(),
     val telemetry: Telemetry = Telemetry(),
@@ -98,7 +100,11 @@ class SnapVerifyViewModel(
     val uiState: StateFlow<SnapVerifyUiState> = _uiState.asStateFlow()
 
     private var inferenceJob: Job? = null
+    private val savingDrafts = mutableSetOf<Long>()
 
+    internal fun captureModelEpoch(): Long? = nativeEngine.modelEpoch()
+
+    @MainThread
     fun setScanMode(mode: ScanMode) {
         if (_uiState.value.scanMode == mode) return
         val currentBitmap = _uiState.value.capturedBitmap
@@ -165,20 +171,28 @@ class SnapVerifyViewModel(
         }
     }
 
-    fun processCapturedBitmap(bitmap: Bitmap) {
-        runInference(bitmap, _uiState.value.scanMode)
-    }
+    // Called on Main by the originating screen. Retired epochs must not
+    // cancel active inference or create a draft, even after a successful Retry.
+    @MainThread
+    fun processCapturedBitmap(bitmap: Bitmap, epoch: Long?): Boolean =
+        runInference(bitmap, _uiState.value.scanMode, epoch, requireEmpty = true)
 
-    fun processImportedBitmap(bitmap: Bitmap) {
-        runInference(bitmap, _uiState.value.scanMode)
-    }
+    @MainThread
+    fun processImportedBitmap(bitmap: Bitmap, epoch: Long?): Boolean =
+        runInference(bitmap, _uiState.value.scanMode, epoch)
 
-    private fun runInference(bitmap: Bitmap, mode: ScanMode) {
+    private fun runInference(
+        bitmap: Bitmap,
+        mode: ScanMode,
+        epoch: Long? = captureModelEpoch(),
+        requireEmpty: Boolean = false
+    ): Boolean = nativeEngine.runForModelEpoch(epoch) {
+        if (requireEmpty && _uiState.value.capturedBitmap != null) return@runForModelEpoch false
         inferenceJob?.cancel()
         val nms = _uiState.value.nmsThresh
-        val epoch = nativeEngine.modelEpoch()
         _uiState.update {
             it.copy(
+                generation = it.generation + 1,
                 capturedBitmap = bitmap,
                 scanMode = mode,
                 scanStatus = PhotoScanStatus.RUNNING,
@@ -219,7 +233,8 @@ class SnapVerifyViewModel(
                 else it.copy(detections = result.first, telemetry = result.second, scanStatus = PhotoScanStatus.READY)
             }
         }
-    }
+        true
+    } == true
 
     fun toggleBoxExclusion(index: Int) {
         _uiState.update { current ->
@@ -256,6 +271,7 @@ class SnapVerifyViewModel(
         }
     }
 
+    @MainThread
     fun saveSession(
         shelfLocation: String,
         notes: String,
@@ -264,74 +280,81 @@ class SnapVerifyViewModel(
         onComplete: (Long) -> Unit = {}
     ) {
         val state = _uiState.value
-        if (!state.canSaveResult) return
+        if (!state.canSaveResult || !savingDrafts.add(state.generation)) return
         val validDetections = state.visibleDetections.filter { !it.isExcluded }
         val capturedBmp = state.capturedBitmap
 
-        viewModelScope.launch(Dispatchers.IO) {
-            // Also persist to product catalog if barcode present
-            if (!state.linkedBarcode.isNullOrBlank() && !state.linkedProductName.isNullOrBlank()) {
-                repository.upsertProduct(
-                    com.shelfpulse.ai.data.db.ProductCatalogEntity(
+        viewModelScope.launch {
+            try {
+                val sessionId = withContext(Dispatchers.IO) {
+                    // Also persist to product catalog if barcode present
+                    if (!state.linkedBarcode.isNullOrBlank() && !state.linkedProductName.isNullOrBlank()) {
+                        repository.upsertProduct(
+                            com.shelfpulse.ai.data.db.ProductCatalogEntity(
+                                barcode = state.linkedBarcode,
+                                name = state.linkedProductName,
+                                brand = state.linkedBrand ?: "",
+                                expectedStock = state.linkedExpectedStock ?: 0,
+                                unitPrice = state.linkedUnitPrice ?: 0.0,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+
+                    val frontCount = validDetections.size
+                    val depth = state.depthMultiplier.coerceIn(1, 20)
+                    val session = InventorySession(
+                        shelfLocation = shelfLocation.ifBlank { "Unspecified Shelf" },
+                        totalCount = frontCount * depth,
+                        operatorNotes = notes,
+                        mode = when (state.scanMode) {
+                            ScanMode.SAHI_2X2 -> "SNAP_VERIFY_SAHI_2X2"
+                            ScanMode.SAHI_3X3 -> "SNAP_VERIFY_SAHI_3X3"
+                            ScanMode.SINGLE_640 -> "SNAP_VERIFY"
+                        },
+                        rawBoxCount = state.telemetry.rawBoxCount,
+                        mergedBoxCount = state.telemetry.mergedBoxCount,
+                        tileCount = state.telemetry.tileCount,
+                        durationMs = state.telemetry.totalLatencyMs.toLong(),
                         barcode = state.linkedBarcode,
-                        name = state.linkedProductName,
-                        brand = state.linkedBrand ?: "",
-                        expectedStock = state.linkedExpectedStock ?: 0,
-                        unitPrice = state.linkedUnitPrice ?: 0.0,
-                        updatedAt = System.currentTimeMillis()
+                        productName = state.linkedProductName,
+                        expectedStock = state.linkedExpectedStock,
+                        unitPrice = state.linkedUnitPrice,
+                        syncStatus = initialSyncStatus,
+                        depthMultiplier = depth
                     )
-                )
-            }
 
-            val frontCount = validDetections.size
-            val depth = state.depthMultiplier.coerceIn(1, 20)
-            val session = InventorySession(
-                shelfLocation = shelfLocation.ifBlank { "Unspecified Shelf" },
-                totalCount = frontCount * depth,
-                operatorNotes = notes,
-                mode = when (state.scanMode) {
-                    ScanMode.SAHI_2X2 -> "SNAP_VERIFY_SAHI_2X2"
-                    ScanMode.SAHI_3X3 -> "SNAP_VERIFY_SAHI_3X3"
-                    ScanMode.SINGLE_640 -> "SNAP_VERIFY"
-                },
-                rawBoxCount = state.telemetry.rawBoxCount,
-                mergedBoxCount = state.telemetry.mergedBoxCount,
-                tileCount = state.telemetry.tileCount,
-                durationMs = state.telemetry.totalLatencyMs.toLong(),
-                barcode = state.linkedBarcode,
-                productName = state.linkedProductName,
-                expectedStock = state.linkedExpectedStock,
-                unitPrice = state.linkedUnitPrice,
-                syncStatus = initialSyncStatus,
-                depthMultiplier = depth
-            )
+                    val records = validDetections.map { det ->
+                        ShelfScanRecord(
+                            sessionId = 0,
+                            x1 = det.x1,
+                            y1 = det.y1,
+                            x2 = det.x2,
+                            y2 = det.y2,
+                            confidence = det.score,
+                            classId = det.classId,
+                            trackId = det.trackId,
+                            isManual = det.isManualMarker
+                        )
+                    }
 
-            val records = validDetections.map { det ->
-                ShelfScanRecord(
-                    sessionId = 0,
-                    x1 = det.x1,
-                    y1 = det.y1,
-                    x2 = det.x2,
-                    y2 = det.y2,
-                    confidence = det.score,
-                    classId = det.classId,
-                    trackId = det.trackId,
-                    isManual = det.isManualMarker
-                )
-            }
+                    val sessionId = repository.saveSession(session, records)
 
-            val sessionId = repository.saveSession(session, records)
+                    // Save photo to private internal storage and link to session
+                    if (context != null && capturedBmp != null) {
+                        val savedPath = SessionPhotoStore.savePhoto(context, sessionId, capturedBmp)
+                        if (savedPath != null) {
+                            repository.updatePhotoPath(sessionId, savedPath)
+                        }
+                    }
 
-            // Save photo to private internal storage and link to session
-            if (context != null && capturedBmp != null) {
-                val savedPath = SessionPhotoStore.savePhoto(context, sessionId, capturedBmp)
-                if (savedPath != null) {
-                    repository.updatePhotoPath(sessionId, savedPath)
+                    sessionId
                 }
+                completeSavedDraft(_uiState, state, clearedState(state))
+                onComplete(sessionId) // persistence/sync notification is independent of the current draft
+            } finally {
+                savingDrafts.remove(state.generation)
             }
-
-            _uiState.update { it.copy(isSaved = true, lastSavedSessionId = sessionId) }
-            onComplete(sessionId)
         }
     }
 
@@ -347,18 +370,20 @@ class SnapVerifyViewModel(
         inferenceJob?.join()
     }
 
+    @MainThread
     fun reset() {
         inferenceJob?.cancel()
-        _uiState.update {
-            SnapVerifyUiState(
-                scanMode = it.scanMode,
-                confThresh = it.confThresh,
-                nmsThresh = it.nmsThresh,
-                liveConfFilter = it.liveConfFilter,
-                showLabels = it.showLabels,
-                flashMode = it.flashMode,
-                isTorchOn = it.isTorchOn
-            )
-        }
+        _uiState.update(::clearedState)
     }
+
+    private fun clearedState(state: SnapVerifyUiState) = SnapVerifyUiState(
+        generation = state.generation + 1,
+        scanMode = state.scanMode,
+        confThresh = state.confThresh,
+        nmsThresh = state.nmsThresh,
+        liveConfFilter = state.liveConfFilter,
+        showLabels = state.showLabels,
+        flashMode = state.flashMode,
+        isTorchOn = state.isTorchOn
+    )
 }

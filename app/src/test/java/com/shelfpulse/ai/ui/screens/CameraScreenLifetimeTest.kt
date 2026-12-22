@@ -32,4 +32,14 @@ class CameraScreenLifetimeTest {
         val fresh = lifetime.beginBinding {}!!
         assertTrue(fresh.active)
     }
+    @Test
+    fun captureAcceptanceDoesNotInvokeRetiredScreenOrBinding() {
+        val lifetime = CameraScreenLifetime()
+        var accepted = 0
+        assertFalse(lifetime.acceptCapture(false) { accepted++; true })
+        assertTrue(lifetime.acceptCapture(true) { accepted++; true })
+        lifetime.close()
+        assertFalse(lifetime.acceptCapture(true) { accepted++; true })
+        assertEquals(1, accepted)
+    }
 }

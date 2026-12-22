@@ -37,7 +37,8 @@ import com.shelfpulse.ai.ui.viewmodel.VideoAuditViewModel
 @Composable
 fun VideoAuditScreen(
     viewModel: VideoAuditViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    allowNewScan: Boolean = true
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
@@ -47,12 +48,22 @@ fun VideoAuditScreen(
     var shelfInput by remember { mutableStateOf("") }
     var notesInput by remember { mutableStateOf("") }
 
+    val screenLifetime = remember { CameraScreenLifetime() }
+    DisposableEffect(Unit) { onDispose { screenLifetime.close() } }
+    var pickerEpoch by remember { mutableStateOf<Long?>(null) }
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) {
-            viewModel.setVideoUri(context, uri)
+        val epoch = pickerEpoch
+        pickerEpoch = null
+        if (uri != null && allowNewScan && screenLifetime.active && epoch != null) {
+            viewModel.setVideoUri(context, uri, epoch)
         }
+    }
+    fun launchVideoPicker() {
+        if (!allowNewScan || !screenLifetime.active) return
+        pickerEpoch = viewModel.captureModelEpoch() ?: return
+        videoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
     }
 
     Box(
@@ -99,11 +110,8 @@ fun VideoAuditScreen(
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                         Button(
-                            onClick = {
-                                videoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                )
-                            },
+                            onClick = { launchVideoPicker() },
+                            enabled = allowNewScan,
                             colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                             shape = RoundedCornerShape(12.dp)
                         ) {
@@ -261,7 +269,7 @@ fun VideoAuditScreen(
                                     if (uiState.targetResolution == 640) Emerald500 else Slate600
                                 ),
                                 modifier = Modifier.clickable {
-                                    if (!uiState.isAuditing) {
+                                    if (allowNewScan && !uiState.isAuditing) {
                                         viewModel.toggleResolution()
                                     }
                                 }
@@ -400,11 +408,8 @@ fun VideoAuditScreen(
                     } else {
                         // Change Video Button
                         OutlinedButton(
-                            onClick = {
-                                videoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                )
-                            },
+                            onClick = { launchVideoPicker() },
+                            enabled = allowNewScan,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate100),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
@@ -418,7 +423,7 @@ fun VideoAuditScreen(
                             // Start Audit Button
                             Button(
                                 onClick = { viewModel.startAudit(context) },
-                                enabled = uiState.canStart,
+                                enabled = allowNewScan && uiState.canStart,
                                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
@@ -611,6 +616,7 @@ fun VideoAuditScreen(
                 confirmButton = {
                     Button(
                         onClick = {
+                            showSaveDialog = false
                             val syncPrefs = SyncPreferences(context)
                             val syncConfig = syncPrefs.getSyncConfig()
                             val initialStatus = if (syncConfig.enabled && syncConfig.autoSyncOnSave) "QUEUED" else "LOCAL_ONLY"
@@ -624,8 +630,7 @@ fun VideoAuditScreen(
                                 if (initialStatus == "QUEUED") {
                                     SyncAuditWorker.enqueueOneTimeSync(context)
                                 }
-                                showSaveDialog = false
-                                viewModel.reset()
+
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500)

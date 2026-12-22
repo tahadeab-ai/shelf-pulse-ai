@@ -75,7 +75,11 @@ class LiveScanViewModel(
     private var lastFrameTimeNs: Long = 0L
     private var smoothedFps: Float = 0f
 
-    internal fun captureModelEpoch(): Long? = nativeEngine.modelEpoch()
+    // Runs once per real ViewModel owner, not on configuration recreation.
+    // Retire previous owner's native epoch tokens and prevent it from acquiring new ones.
+    private val liveOwner = nativeEngine.claimFreshLiveOwner()
+
+    internal fun captureModelEpoch(): Long? = nativeEngine.modelEpochForLiveOwner(liveOwner)
 
     fun processRgbaFrame(
         rgbaBuffer: ByteBuffer,
@@ -252,7 +256,9 @@ class LiveScanViewModel(
 
     fun toggleBackend() {
         val nextGpu = !_uiState.value.isVulkanBackend
-        val success = nativeEngine.setBackend(nextGpu)
+        val success = nativeEngine.runForModelEpoch(captureModelEpoch()) {
+            nativeEngine.setBackend(nextGpu)
+        } == true
         if (success) {
             _uiState.update {
                 it.copy(

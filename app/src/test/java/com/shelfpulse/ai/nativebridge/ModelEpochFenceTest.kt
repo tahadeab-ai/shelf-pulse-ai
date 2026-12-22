@@ -82,4 +82,32 @@ class ModelEpochFenceTest {
             assertNull(fence.runIfCurrent(old) { error("stale call executed") })
         }
     }
+    @Test
+    fun newLiveOwnerStartsFreshTrackerAndRetiresOldOwnerEvenAfterRecovery() {
+        val fence = ModelEpochFence()
+        var resets = 0
+        val firstOwner = fence.claimFreshOwner({ resets++; true }, {})
+        assertEquals(0, resets) // not initialized; native initialization creates tracker
+        fence.transition(true, { true }, {})
+        val old = fence.epochForOwner(firstOwner)!!
+        val secondOwner = fence.claimFreshOwner({ resets++; true }, {})
+        assertEquals(1, resets)
+        assertNull(fence.epochForOwner(firstOwner))
+        assertNotEquals(old, fence.epochForOwner(secondOwner))
+        assertNull(fence.runIfCurrent(old) { error("retired tracker mutation") })
+        fence.transition(false, { false }, {})
+        fence.transition(true, { true }, {})
+        assertNull(fence.epochForOwner(firstOwner))
+        assertNotNull(fence.epochForOwner(secondOwner))
+    }
+
+    @Test
+    fun failedOwnerResetRequiresNativeRecovery() {
+        val fence = ModelEpochFence()
+        var ready = true
+        fence.transition(true, { true }, {})
+        val owner = fence.claimFreshOwner({ false }, { ready = it })
+        assertFalse(ready)
+        assertNull(fence.epochForOwner(owner))
+    }
 }

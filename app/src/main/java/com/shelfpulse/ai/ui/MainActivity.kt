@@ -28,6 +28,8 @@ import com.shelfpulse.ai.ShelfPulseApplication
 import com.shelfpulse.ai.nativebridge.ModelAssetValidator
 import com.shelfpulse.ai.nativebridge.ModelStartupResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.shelfpulse.ai.ui.screens.*
@@ -76,6 +78,12 @@ class MainActivity : AppCompatActivity() {
             ShelfPulseTheme {
                 var selectedTab by remember { mutableStateOf(NavigationTab.SNAP_VERIFY) }
                 val engineReady by app.nativeEngine.modelReady.collectAsState()
+                val snapCanSave by remember(snapViewModel) {
+                    snapViewModel.uiState.map { it.canSaveResult }.distinctUntilChanged()
+                }.collectAsState(initial = snapViewModel.uiState.value.canSaveResult)
+                val videoCanSave by remember(videoAuditViewModel) {
+                    videoAuditViewModel.uiState.map { it.canSave }.distinctUntilChanged()
+                }.collectAsState(initial = videoAuditViewModel.uiState.value.canSave)
                 var modelResult by remember { mutableStateOf<ModelStartupResult?>(null) }
                 var startupAttempt by remember { mutableIntStateOf(0) }
                 var hasCameraPermission by remember {
@@ -163,8 +171,43 @@ class MainActivity : AppCompatActivity() {
                         }
                     ) { innerPadding ->
                         Box(modifier = Modifier.padding(innerPadding)) {
+                            val retainedReview = !scanReady && when (selectedTab) {
+                                NavigationTab.SNAP_VERIFY -> snapCanSave
+                                NavigationTab.VIDEO_AUDIT -> videoCanSave
+                                else -> false
+                            }
                             when {
                                 selectedTab == NavigationTab.HISTORY -> HistoryScreen(historyViewModel)
+                                retainedReview -> Column(Modifier.fillMaxSize()) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            stringResource(
+                                                when (modelResult) {
+                                                    null -> R.string.model_loading
+                                                    ModelStartupResult.ASSETS_UNAVAILABLE -> R.string.model_missing_title
+                                                    else -> R.string.model_init_failed_title
+                                                }
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (modelResult != null) {
+                                            TextButton(onClick = {
+                                                modelResult = null
+                                                startupAttempt++
+                                            }) { Text(stringResource(R.string.model_retry)) }
+                                        }
+                                    }
+                                    Box(Modifier.weight(1f)) {
+                                        if (selectedTab == NavigationTab.SNAP_VERIFY) {
+                                            SnapVerifyScreen(snapViewModel, allowNewScan = false)
+                                        } else {
+                                            VideoAuditScreen(videoAuditViewModel, allowNewScan = false)
+                                        }
+                                    }
+                                }
                                 !hasCameraPermission -> CameraPermissionFallback(onGrant = {
                                     permissionLauncher.launch(Manifest.permission.CAMERA)
                                 })
