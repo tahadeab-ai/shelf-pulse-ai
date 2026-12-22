@@ -50,13 +50,17 @@ internal fun RetiredLiveScanScreen(viewModel: LiveScanViewModel, recovering: Boo
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.live_retired_tally, state.frontFacings, state.totalCountWithDepth))
+                    if (state.linkedBarcode != null && state.linkedProductName != null) {
+                        Text(stringResource(R.string.live_retired_historical_sku,
+                            state.linkedProductName, state.linkedBarcode))
+                    }
                     OutlinedTextField(shelf, { shelf = it }, label = { Text(stringResource(R.string.lbl_shelf_aisle)) }, singleLine = true)
                     OutlinedTextField(notes, { notes = it }, label = { Text(stringResource(R.string.lbl_notes)) })
                     if (failed) Text(stringResource(R.string.live_save_failed), color = MaterialTheme.colorScheme.error)
                 }
             },
             confirmButton = {
-                Button(enabled = !saving && !recovering, onClick = { viewModel.saveRetiredPausedSession(shelf, notes) }) {
+                Button(enabled = !saving && !recovering, onClick = { viewModel.saveRetiredSession(shelf, notes) }) {
                     Text(stringResource(R.string.btn_save))
                 }
             },

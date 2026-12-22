@@ -56,17 +56,35 @@ class InventoryAdmissionTest {
         assertNull(admission.consume(6, 2))
     }
 
-    @Test fun retiredTallyRequiresPausedCompleteUnsavedResultFromSameDetector() {
+    @Test fun retiredTallyRequiresCompleteUnsavedResultFromSameDetector() {
         val ready = LiveScanUiState(frameStatus = LiveFrameStatus.READY, isPaused = true,
-            validatedDetectorEpoch = 11, cumulativeTrackCount = 3)
+            validatedDetectorEpoch = 11, validatedTallyRevision = 5, cumulativeTrackCount = 3)
         assertTrue(ready.canSaveRetiredTally(11))
         assertTrue(ready.copy(cumulativeTrackCount = 0).canSaveRetiredTally(11))
         assertFalse(ready.canSaveRetiredTally(12))
         assertFalse(ready.canSaveRetiredTally(null))
-        assertFalse(ready.copy(isPaused = false).canSaveRetiredTally(11))
+        assertTrue(ready.copy(isPaused = false).canSaveRetiredTally(11))
+        assertFalse(ready.copy(validatedTallyRevision = null).canSaveRetiredTally(11))
         assertFalse(ready.copy(frameStatus = LiveFrameStatus.FAILED).canSaveRetiredTally(11))
         assertFalse(ready.copy(frameStatus = LiveFrameStatus.WAITING).canSaveRetiredTally(11))
         assertFalse(ready.copy(isSaved = true).canSaveRetiredTally(11))
         assertFalse(ready.copy(validatedDetectorEpoch = null).canSaveRetiredTally(11))
+    }
+    @Test fun committedTallyAcknowledgesPresentationChangesButNotNewFrame() {
+        val saved = LiveScanUiState(frameStatus = LiveFrameStatus.READY,
+            validatedDetectorEpoch = 11, validatedTallyRevision = 5, isPaused = true)
+        val changedTorch = saved.copy(isTorchOn = true)
+        val flow = kotlinx.coroutines.flow.MutableStateFlow(changedTorch)
+        assertTrue(acknowledgeSavedLiveTally(flow, saved, 7))
+        assertEquals(changedTorch.copy(isSaved = true, lastSavedSessionId = 7), flow.value)
+        assertFalse(acknowledgeSavedLiveTally(flow, saved, 8))
+        val later = saved.copy(validatedTallyRevision = 6)
+        flow.value = later
+        assertFalse(acknowledgeSavedLiveTally(flow, saved, 7))
+        assertEquals(later, flow.value)
+        flow.value = saved.copy(frameStatus = LiveFrameStatus.FAILED)
+        assertFalse(acknowledgeSavedLiveTally(flow, saved, 7))
+        flow.value = saved.copy(validatedDetectorEpoch = 12)
+        assertFalse(acknowledgeSavedLiveTally(flow, saved, 7))
     }
 }

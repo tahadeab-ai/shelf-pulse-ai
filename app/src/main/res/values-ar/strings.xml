@@ -179,6 +179,7 @@
     <string name="picker_selection_expired">انتهت صلاحية التحديد. يرجى اختيار الملف مرة أخرى.</string>
     <string name="live_retired_tally">العدد المجمد: %1$d واجهة ظاهرة؛ الإجمالي التقديري: %2$d</string>
     <string name="live_save_local">حفظ العدد المجمد محليًا</string>
+    <string name="live_retired_historical_sku">الصنف المسجّل سابقًا: %1$s (%2$s). لن يتغيّر كتالوج المنتجات.</string>
     <string name="live_retired_saved">حُفظ العدد.</string>
     <string name="live_save_failed">تعذر حفظ الجرد. يرجى المحاولة مجددًا.</string>
 </resources>

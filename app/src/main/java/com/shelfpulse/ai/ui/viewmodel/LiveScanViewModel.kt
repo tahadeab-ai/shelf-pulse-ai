@@ -50,7 +50,8 @@ data class LiveScanUiState(
     val lastSavedSessionId: Long? = null,
     val lastCapturedBitmap: Bitmap? = null,
     val frameStatus: LiveFrameStatus = LiveFrameStatus.WAITING,
-    internal val validatedDetectorEpoch: Long? = null
+    internal val validatedDetectorEpoch: Long? = null,
+    internal val validatedTallyRevision: Long? = null
 ) {
     val frontFacings: Int
         get() = cumulativeTrackCount.coerceAtLeast(activeDetections.size)
@@ -59,10 +60,10 @@ data class LiveScanUiState(
         get() = frontFacings * depthMultiplier.coerceIn(1, 20)
 
     val canSaveLiveResult: Boolean get() = frameStatus == LiveFrameStatus.READY
-    // A detached review is only a deliberately paused, complete detector result
-    // from the same loaded detector. Tracker ownership is not needed to save it.
+    // A retired owner cannot receive another tracked frame. Its last complete
+    // detector-certified tally can be reviewed even if it was not paused.
     internal fun canSaveRetiredTally(detectorEpoch: Long?): Boolean =
-        isPaused && canSaveLiveResult && !isSaved &&
+        canSaveLiveResult && !isSaved && validatedTallyRevision != null &&
             validatedDetectorEpoch != null && validatedDetectorEpoch == detectorEpoch
     // Preserve a deliberately frozen, valid tally: save/reset before switching
     // the backend, since a failed reload would retire the tracker.
@@ -184,6 +185,7 @@ class LiveScanViewModel(
                         if (it.isPaused) it else it.copy(
                             frameStatus = LiveFrameStatus.FAILED,
                             validatedDetectorEpoch = null,
+                            validatedTallyRevision = null,
                             activeDetections = emptyList(),
                             telemetry = Telemetry()
                         )
@@ -211,6 +213,7 @@ class LiveScanViewModel(
                     if (it.isPaused) it else it.copy(
                         frameStatus = LiveFrameStatus.READY,
                         validatedDetectorEpoch = nativeEngine.detectorEpoch(),
+                        validatedTallyRevision = counterRevision,
                         isSaved = false,
                         lastSavedSessionId = null,
                         activeDetections = detections,
@@ -299,6 +302,7 @@ class LiveScanViewModel(
                             // Legacy YUV path does not certify a complete RGBA packet.
                             frameStatus = LiveFrameStatus.WAITING,
                             validatedDetectorEpoch = null,
+                            validatedTallyRevision = null,
                             activeDetections = detections,
                             frameWidth = orientedWidth,
                             frameHeight = orientedHeight,
@@ -364,6 +368,7 @@ class LiveScanViewModel(
             it.copy(
                 frameStatus = status,
                 validatedDetectorEpoch = null,
+                validatedTallyRevision = null,
                 activeDetections = emptyList(),
                 cumulativeTrackCount = 0,
                 telemetry = Telemetry(),
@@ -438,34 +443,33 @@ class LiveScanViewModel(
         if (!_saving.compareAndSet(false, true)) return false
         val snapshot = nativeEngine.runForModelEpoch(epoch) {
             _uiState.value.takeIf { it.canSaveLiveResult && !it.isSaved &&
-                it.validatedDetectorEpoch == nativeEngine.detectorEpoch() }?.let { it to counterRevision }
+                it.validatedTallyRevision != null &&
+                it.validatedDetectorEpoch == nativeEngine.detectorEpoch() }
         }
         if (snapshot == null) {
             _saving.value = false
             return false
         }
-        val (state, revision) = snapshot
-        startSave(state, shelfLocation, notes, initialSyncStatus, context?.applicationContext) { sessionId ->
+        val state = snapshot
+        startSave(state, shelfLocation, notes, initialSyncStatus, context?.applicationContext, updateCatalog = true) { sessionId ->
             val completed = withContext(Dispatchers.Default) {
                 nativeEngine.runForModelEpoch(epoch) {
-                    if (revision == counterRevision && completeSavedDraft(
-                            _uiState, state, state.copy(isSaved = true, lastSavedSessionId = sessionId)
-                        ) && resetAfterSave) resetCurrentCounter()
+                    if (acknowledgeSavedLiveTally(_uiState, state, sessionId) && resetAfterSave) {
+                        resetCurrentCounter()
+                    }
                     true
                 }
             }
-            // Ownership may have changed after admission. Mark only the exact
-            // old snapshot; never mutate or reset the next owner's tracker.
-            if (completed == null) completeSavedDraft(
-                _uiState, state, state.copy(isSaved = true, lastSavedSessionId = sessionId)
-            )
+            // Ownership may have changed after admission. Acknowledge only
+            // the committed frame identity; never reset the next owner's tracker.
+            if (completed == null) acknowledgeSavedLiveTally(_uiState, state, sessionId)
             onComplete(sessionId)
         }
         return true
     }
 
     /** Explicit local-only save of the retired, frozen tally, without JNI or sync. */
-    fun saveRetiredPausedSession(shelfLocation: String, notes: String): Boolean {
+    fun saveRetiredSession(shelfLocation: String, notes: String): Boolean {
         if (!_saving.compareAndSet(false, true)) return false
         val epoch = nativeEngine.detectorEpoch()
         val state = nativeEngine.admitForDetectorEpoch(epoch) {
@@ -476,8 +480,8 @@ class LiveScanViewModel(
             return false
         }
         // No stale preview from the previous camera owner and no automatic ERP.
-        startSave(state, shelfLocation, notes, "LOCAL_ONLY", null) { sessionId ->
-            completeSavedDraft(_uiState, state, state.copy(isSaved = true, lastSavedSessionId = sessionId))
+        startSave(state, shelfLocation, notes, "LOCAL_ONLY", null, updateCatalog = false) { sessionId ->
+            acknowledgeSavedLiveTally(_uiState, state, sessionId)
         }
         return true
     }
@@ -488,6 +492,7 @@ class LiveScanViewModel(
         notes: String,
         initialSyncStatus: String,
         context: Context?,
+        updateCatalog: Boolean,
         onSaved: suspend (Long) -> Unit
     ) {
         _saveFailed.value = false
@@ -496,7 +501,7 @@ class LiveScanViewModel(
                 withContext(NonCancellable) {
                     val sessionId = try {
                         withContext(Dispatchers.IO) {
-                            persistSnapshot(state, shelfLocation, notes, initialSyncStatus, context)
+                            persistSnapshot(state, shelfLocation, notes, initialSyncStatus, context, updateCatalog)
                         }
                     } catch (_: Exception) {
                         _saveFailed.value = true
@@ -517,11 +522,15 @@ class LiveScanViewModel(
         shelfLocation: String,
         notes: String,
         initialSyncStatus: String,
-        context: Context?
+        context: Context?,
+        updateCatalog: Boolean
     ): Long {
         val snapshotDetections = state.activeDetections
         val capturedBmp = state.lastCapturedBitmap
-        if (state.linkedBarcode != null && state.linkedProductName != null) {
+        // Detached review keeps historical SKU details in the session only;
+        // it cannot overwrite a newer catalog entry. The session + records
+        // are already inserted together in InventoryDao.saveFullSession.
+        if (updateCatalog && state.linkedBarcode != null && state.linkedProductName != null) {
             repository.upsertProduct(
                 ProductCatalogEntity(
                     barcode = state.linkedBarcode,
@@ -580,5 +589,23 @@ class LiveScanViewModel(
         }
         return sessionId
 
+    }
+}
+
+/** Acknowledge the committed detector frame, not transient presentation controls.
+ * A new frame, failed/reset counter, or different detector cannot be acknowledged.
+ */
+internal fun acknowledgeSavedLiveTally(
+    flow: MutableStateFlow<LiveScanUiState>,
+    saved: LiveScanUiState,
+    sessionId: Long
+): Boolean {
+    val revision = saved.validatedTallyRevision ?: return false
+    while (true) {
+        val current = flow.value
+        if (!current.canSaveLiveResult || current.isSaved ||
+            current.validatedTallyRevision != revision ||
+            current.validatedDetectorEpoch != saved.validatedDetectorEpoch) return false
+        if (flow.compareAndSet(current, current.copy(isSaved = true, lastSavedSessionId = sessionId))) return true
     }
 }
