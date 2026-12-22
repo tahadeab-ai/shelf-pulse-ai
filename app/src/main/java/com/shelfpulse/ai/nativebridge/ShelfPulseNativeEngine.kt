@@ -5,6 +5,8 @@ import android.util.Log
 import com.shelfpulse.ai.domain.model.DetectionResult
 import com.shelfpulse.ai.domain.model.Telemetry
 import java.nio.ByteBuffer
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class ShelfPulseNativeEngine {
 
@@ -69,22 +71,31 @@ class ShelfPulseNativeEngine {
     private external fun nativeResetTracker()
     private external fun nativeRelease()
 
+    private val _modelReady = MutableStateFlow(false)
+    val modelReady = _modelReady.asStateFlow()
+
+    @Synchronized
     fun initialize(paramPath: String, binPath: String, useGpu: Boolean): Boolean {
-        return try {
+        val loaded = try {
             nativeInit(paramPath, binPath, useGpu)
         } catch (t: Throwable) {
             Log.e(TAG, "nativeInit exception", t)
             false
         }
+        _modelReady.value = loaded
+        return loaded
     }
 
+    @Synchronized
     fun setBackend(useGpu: Boolean): Boolean {
-        return try {
+        val loaded = try {
             nativeSetBackend(useGpu)
         } catch (t: Throwable) {
             Log.e(TAG, "nativeSetBackend exception", t)
             false
         }
+        _modelReady.value = loaded
+        return loaded
     }
 
     internal fun detectBitmapOrNull(
@@ -163,11 +174,14 @@ class ShelfPulseNativeEngine {
         }
     }
 
+    @Synchronized
     fun release() {
         try {
             nativeRelease()
         } catch (t: Throwable) {
             Log.e(TAG, "nativeRelease exception", t)
+        } finally {
+            _modelReady.value = false
         }
     }
 

@@ -63,6 +63,7 @@ Yolo11Ncnn::~Yolo11Ncnn() {
 
 bool Yolo11Ncnn::load_model(const std::string& param_path, const std::string& bin_path, bool use_gpu) {
     std::lock_guard<std::mutex> lock(inference_mutex_);
+    is_loaded_ = false;
     net_.clear();
     has_gpu_ = false;
     cached_param_path_ = param_path;

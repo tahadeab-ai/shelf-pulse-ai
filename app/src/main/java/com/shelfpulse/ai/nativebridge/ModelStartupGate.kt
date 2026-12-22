@@ -11,14 +11,13 @@ enum class ModelStartupResult {
  * initialization process-scoped and serialize retries across Activity recreation.
  */
 class ModelStartupGate {
-    private var ready = false
-
     @Synchronized
     fun start(
         prepare: () -> ModelStatus,
+        isEngineReady: () -> Boolean,
         initialize: (String, String) -> Boolean
     ): ModelStartupResult {
-        if (ready) return ModelStartupResult.READY
+        if (isEngineReady()) return ModelStartupResult.READY
         val assets = try {
             prepare()
         } catch (e: Exception) {
@@ -29,7 +28,6 @@ class ModelStartupGate {
         if (!assets.isReady || param.isNullOrBlank() || bin.isNullOrBlank()) {
             return ModelStartupResult.ASSETS_UNAVAILABLE
         }
-        ready = initialize(param, bin)
-        return if (ready) ModelStartupResult.READY else ModelStartupResult.NATIVE_INIT_FAILED
+        return if (initialize(param, bin)) ModelStartupResult.READY else ModelStartupResult.NATIVE_INIT_FAILED
     }
 }

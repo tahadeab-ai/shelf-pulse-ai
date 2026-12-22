@@ -54,6 +54,7 @@ class MainActivity : AppCompatActivity() {
         setContent {
             ShelfPulseTheme {
                 var selectedTab by remember { mutableStateOf(NavigationTab.SNAP_VERIFY) }
+                val engineReady by app.nativeEngine.modelReady.collectAsState()
                 var modelResult by remember { mutableStateOf<ModelStartupResult?>(null) }
                 var startupAttempt by remember { mutableIntStateOf(0) }
                 var hasCameraPermission by remember {
@@ -81,6 +82,7 @@ class MainActivity : AppCompatActivity() {
                     modelResult = withContext(Dispatchers.IO) {
                         app.modelStartupGate.start(
                             prepare = { ModelAssetValidator.prepareModels(app) },
+                            isEngineReady = { app.nativeEngine.modelReady.value },
                             initialize = { param, bin ->
                                 app.nativeEngine.initialize(param, bin, useGpu = false)
                             }
@@ -92,75 +94,73 @@ class MainActivity : AppCompatActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    if (!hasCameraPermission) {
-                        CameraPermissionFallback(onGrant = {
-                            permissionLauncher.launch(Manifest.permission.CAMERA)
-                        })
-                    } else if (modelResult == null) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                CircularProgressIndicator()
-                                Text(stringResource(R.string.model_loading))
-                            }
-                        }
-                    } else if (modelResult != ModelStartupResult.READY) {
-                        ModelDiagnosticScreen(
-                            initializationFailed = modelResult == ModelStartupResult.NATIVE_INIT_FAILED,
-                            onRetry = {
-                                modelResult = null
-                                startupAttempt++
-                            }
-                        )
-                    } else {
-                        val snapViewModel = remember {
-                            SnapVerifyViewModel(app.nativeEngine, app.repository)
-                        }
-                        val liveViewModel = remember {
-                            LiveScanViewModel(app.nativeEngine, app.repository)
-                        }
-                        val videoAuditViewModel = remember {
-                            VideoAuditViewModel(app.nativeEngine, app.repository)
-                        }
-                        val historyViewModel = remember {
-                            HistoryViewModel(app.repository)
-                        }
+                    val historyViewModel = remember { HistoryViewModel(app.repository) }
+                    val scanReady = modelResult == ModelStartupResult.READY && engineReady
+                    // Discard inference-only screen state after losing the engine;
+                    // history is independent and remains accessible.
+                    val snapViewModel = if (scanReady) remember {
+                        SnapVerifyViewModel(app.nativeEngine, app.repository)
+                    } else null
+                    val liveViewModel = if (scanReady) remember {
+                        LiveScanViewModel(app.nativeEngine, app.repository)
+                    } else null
+                    val videoAuditViewModel = if (scanReady) remember {
+                        VideoAuditViewModel(app.nativeEngine, app.repository)
+                    } else null
 
-                        Scaffold(
-                            bottomBar = {
-                                NavigationBar(
-                                    containerColor = Slate900,
-                                    tonalElevation = 8.dp
-                                ) {
-                                    NavigationTab.values().forEach { tab ->
-                                        NavigationBarItem(
-                                            selected = selectedTab == tab,
-                                            onClick = { selectedTab = tab },
-                                            icon = {
-                                                Icon(
-                                                    imageVector = tab.icon,
-                                                    contentDescription = stringResource(tab.titleRes)
-                                                )
-                                            },
-                                            label = { Text(stringResource(tab.titleRes)) },
-                                            colors = NavigationBarItemDefaults.colors(
-                                                selectedIconColor = Slate900,
-                                                indicatorColor = Emerald500
+                    Scaffold(
+                        bottomBar = {
+                            NavigationBar(
+                                containerColor = Slate900,
+                                tonalElevation = 8.dp
+                            ) {
+                                NavigationTab.values().forEach { tab ->
+                                    NavigationBarItem(
+                                        selected = selectedTab == tab,
+                                        onClick = { selectedTab = tab },
+                                        icon = {
+                                            Icon(
+                                                imageVector = tab.icon,
+                                                contentDescription = stringResource(tab.titleRes)
                                             )
+                                        },
+                                        label = { Text(stringResource(tab.titleRes)) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = Slate900,
+                                            indicatorColor = Emerald500
                                         )
+                                    )
+                                }
+                            }
+                        }
+                    ) { innerPadding ->
+                        Box(modifier = Modifier.padding(innerPadding)) {
+                            when {
+                                selectedTab == NavigationTab.HISTORY -> HistoryScreen(historyViewModel)
+                                !hasCameraPermission -> CameraPermissionFallback(onGrant = {
+                                    permissionLauncher.launch(Manifest.permission.CAMERA)
+                                })
+                                modelResult == null -> Box(
+                                    Modifier.fillMaxSize(), contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        CircularProgressIndicator()
+                                        Text(stringResource(R.string.model_loading))
                                     }
                                 }
-                            }
-                        ) { innerPadding ->
-                            Box(modifier = Modifier.padding(innerPadding)) {
-                                when (selectedTab) {
-                                    NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(snapViewModel)
-                                    NavigationTab.LIVE_SCAN -> LiveScanScreen(liveViewModel)
-                                    NavigationTab.VIDEO_AUDIT -> VideoAuditScreen(videoAuditViewModel)
-                                    NavigationTab.HISTORY -> HistoryScreen(historyViewModel)
-                                }
+                                !scanReady -> ModelDiagnosticScreen(
+                                    initializationFailed = modelResult != ModelStartupResult.ASSETS_UNAVAILABLE,
+                                    onRetry = {
+                                        modelResult = null
+                                        startupAttempt++
+                                    }
+                                )
+                                selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(checkNotNull(snapViewModel))
+                                selectedTab == NavigationTab.LIVE_SCAN -> LiveScanScreen(checkNotNull(liveViewModel))
+                                else -> VideoAuditScreen(checkNotNull(videoAuditViewModel))
                             }
                         }
                     }
