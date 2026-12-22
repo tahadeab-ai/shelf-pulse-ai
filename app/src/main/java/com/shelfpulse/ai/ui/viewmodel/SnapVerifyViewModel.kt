@@ -176,6 +176,7 @@ class SnapVerifyViewModel(
     private fun runInference(bitmap: Bitmap, mode: ScanMode) {
         inferenceJob?.cancel()
         val nms = _uiState.value.nmsThresh
+        val epoch = nativeEngine.modelEpoch()
         _uiState.update {
             it.copy(
                 capturedBitmap = bitmap,
@@ -194,10 +195,12 @@ class SnapVerifyViewModel(
         inferenceJob = viewModelScope.launch {
             val result = try {
                 withContext(Dispatchers.Default) {
-                    when (mode) {
-                        ScanMode.SINGLE_640 -> nativeEngine.detectBitmapOrNull(bitmap, SINGLE_PHOTO_NATIVE_CONFIDENCE, nms)
-                        ScanMode.SAHI_2X2 -> nativeEngine.detectBitmapTiled(bitmap, confThresh = 0.25f, gridSize = 2)
-                        ScanMode.SAHI_3X3 -> nativeEngine.detectBitmapTiled(bitmap, confThresh = 0.25f, gridSize = 3)
+                    nativeEngine.runForModelEpoch(epoch) {
+                        when (mode) {
+                            ScanMode.SINGLE_640 -> nativeEngine.detectBitmapOrNull(bitmap, SINGLE_PHOTO_NATIVE_CONFIDENCE, nms)
+                            ScanMode.SAHI_2X2 -> nativeEngine.detectBitmapTiled(bitmap, confThresh = 0.25f, gridSize = 2)
+                            ScanMode.SAHI_3X3 -> nativeEngine.detectBitmapTiled(bitmap, confThresh = 0.25f, gridSize = 3)
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -212,7 +215,7 @@ class SnapVerifyViewModel(
 
             ensureActive()
             _uiState.update {
-                if (result == null) it.copy(scanStatus = PhotoScanStatus.FAILED)
+                if (result == null || epoch != nativeEngine.modelEpoch()) it.copy(scanStatus = PhotoScanStatus.FAILED)
                 else it.copy(detections = result.first, telemetry = result.second, scanStatus = PhotoScanStatus.READY)
             }
         }
@@ -330,6 +333,18 @@ class SnapVerifyViewModel(
             _uiState.update { it.copy(isSaved = true, lastSavedSessionId = sessionId) }
             onComplete(sessionId)
         }
+    }
+
+    internal fun invalidateRunningInference() {
+        if (_uiState.value.scanStatus != PhotoScanStatus.RUNNING) return
+        inferenceJob?.cancel()
+        _uiState.update {
+            it.copy(scanStatus = PhotoScanStatus.FAILED, detections = emptyList(), telemetry = Telemetry())
+        }
+    }
+
+    internal suspend fun awaitRetiredInference() {
+        inferenceJob?.join()
     }
 
     fun reset() {

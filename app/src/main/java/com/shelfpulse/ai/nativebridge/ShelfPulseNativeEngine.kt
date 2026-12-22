@@ -71,32 +71,34 @@ class ShelfPulseNativeEngine {
     private external fun nativeResetTracker()
     private external fun nativeRelease()
 
+    private val epochFence = ModelEpochFence()
     private val _modelReady = MutableStateFlow(false)
     val modelReady = _modelReady.asStateFlow()
 
-    @Synchronized
-    fun initialize(paramPath: String, binPath: String, useGpu: Boolean): Boolean {
-        val loaded = try {
-            nativeInit(paramPath, binPath, useGpu)
-        } catch (t: Throwable) {
-            Log.e(TAG, "nativeInit exception", t)
-            false
-        }
-        _modelReady.value = loaded
-        return loaded
-    }
+    internal fun modelEpoch(): Long? = epochFence.current
 
-    @Synchronized
-    fun setBackend(useGpu: Boolean): Boolean {
-        val loaded = try {
-            nativeSetBackend(useGpu)
-        } catch (t: Throwable) {
-            Log.e(TAG, "nativeSetBackend exception", t)
-            false
-        }
-        _modelReady.value = loaded
-        return loaded
-    }
+    internal fun <T> runForModelEpoch(epoch: Long?, operation: () -> T): T? =
+        epochFence.runIfCurrent(epoch, operation)
+
+    fun initialize(paramPath: String, binPath: String, useGpu: Boolean): Boolean =
+        epochFence.transition(replacesTracker = true, operation = {
+            try {
+                nativeInit(paramPath, binPath, useGpu)
+            } catch (t: Throwable) {
+                Log.e(TAG, "nativeInit exception", t)
+                false
+            }
+        }, publish = { _modelReady.value = it })
+
+    fun setBackend(useGpu: Boolean): Boolean =
+        epochFence.transition(replacesTracker = false, operation = {
+            try {
+                nativeSetBackend(useGpu)
+            } catch (t: Throwable) {
+                Log.e(TAG, "nativeSetBackend exception", t)
+                false
+            }
+        }, publish = { _modelReady.value = it })
 
     internal fun detectBitmapOrNull(
         bitmap: Bitmap,
@@ -174,15 +176,15 @@ class ShelfPulseNativeEngine {
         }
     }
 
-    @Synchronized
     fun release() {
-        try {
-            nativeRelease()
-        } catch (t: Throwable) {
-            Log.e(TAG, "nativeRelease exception", t)
-        } finally {
-            _modelReady.value = false
-        }
+        epochFence.transition(replacesTracker = true, operation = {
+            try {
+                nativeRelease()
+            } catch (t: Throwable) {
+                Log.e(TAG, "nativeRelease exception", t)
+            }
+            false
+        }, publish = { _modelReady.value = it })
     }
 
     private fun parseRawOutput(rawArray: FloatArray?): Pair<List<DetectionResult>, Telemetry> {

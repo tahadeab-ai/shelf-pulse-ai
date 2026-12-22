@@ -64,9 +64,13 @@ fun LiveScanScreen(
     var previewViewRef: PreviewView? by remember { mutableStateOf(null) }
 
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val cameraLifetime = remember { CameraScreenLifetime() }
+    // A queued analyzer from before a model failure cannot join a new epoch.
+    val modelEpoch = remember { viewModel.captureModelEpoch() }
 
     DisposableEffect(Unit) {
         onDispose {
+            cameraLifetime.close()
             analysisExecutor.shutdown()
         }
     }
@@ -75,10 +79,10 @@ fun LiveScanScreen(
         cameraControl?.enableTorch(uiState.isTorchOn)
     }
 
-    val bindCamera: () -> Unit = {
+    val bindCamera: () -> Unit = bind@{
         val provider = cameraProvider
         val pv = previewViewRef
-        if (provider != null && pv != null && !showBarcodeSheet) {
+        if (provider != null && pv != null && !showBarcodeSheet && cameraLifetime.active) {
             val preview = Preview.Builder().build().also {
                 it.setSurfaceProvider(pv.surfaceProvider)
             }
@@ -98,9 +102,13 @@ fun LiveScanScreen(
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                 .build()
 
+            val binding = cameraLifetime.beginBinding {
+                runCatching { imageAnalysis.clearAnalyzer() }
+                runCatching { provider.unbind(preview, imageAnalysis) }
+            } ?: return@bind
             imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
                 try {
-                    if (!showBarcodeSheet && !uiState.isPaused) {
+                    if (binding.active && !showBarcodeSheet && !uiState.isPaused) {
                         val plane = imageProxy.planes[0]
                         val rotation = imageProxy.imageInfo.rotationDegrees
 
@@ -109,7 +117,8 @@ fun LiveScanScreen(
                             width = imageProxy.width,
                             height = imageProxy.height,
                             rowStride = plane.rowStride,
-                            rotationDegrees = rotation
+                            rotationDegrees = rotation,
+                            modelEpoch = modelEpoch
                         )
                     }
                 } finally {
@@ -129,6 +138,7 @@ fun LiveScanScreen(
                 cameraControl = camera.cameraControl
                 hasFlashUnit = camera.cameraInfo.hasFlashUnit()
             } catch (e: Exception) {
+                cameraLifetime.clearBinding()
                 android.util.Log.e("LiveScan", "Camera binding failed", e)
             }
         }
@@ -137,7 +147,7 @@ fun LiveScanScreen(
     // CameraX Lifecycle Guard: Temporarily unbind camera when BarcodeScanSheet opens
     LaunchedEffect(showBarcodeSheet) {
         if (showBarcodeSheet) {
-            cameraProvider?.unbindAll()
+            cameraLifetime.clearBinding()
         } else {
             bindCamera()
         }
@@ -158,8 +168,10 @@ fun LiveScanScreen(
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
 
                 cameraProviderFuture.addListener({
-                    cameraProvider = cameraProviderFuture.get()
-                    bindCamera()
+                    if (cameraLifetime.active) {
+                        cameraProvider = cameraProviderFuture.get()
+                        bindCamera()
+                    }
                 }, ContextCompat.getMainExecutor(ctx))
                 pv
             },
@@ -690,13 +702,13 @@ fun LiveScanScreen(
                                 shelfLocation = shelfInput,
                                 notes = notesInput,
                                 initialSyncStatus = initialStatus,
-                                context = context
+                                context = context,
+                                resetAfterSave = true
                             ) {
                                 if (initialStatus == "QUEUED") {
                                     SyncAuditWorker.enqueueOneTimeSync(context)
                                 }
                                 showSaveDialog = false
-                                viewModel.resetCounter()
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500)

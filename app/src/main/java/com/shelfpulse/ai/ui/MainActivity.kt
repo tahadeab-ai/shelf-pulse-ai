@@ -20,13 +20,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.shelfpulse.ai.R
 import com.shelfpulse.ai.ShelfPulseApplication
 import com.shelfpulse.ai.nativebridge.ModelAssetValidator
 import com.shelfpulse.ai.nativebridge.ModelStartupResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import com.shelfpulse.ai.ui.screens.*
 import com.shelfpulse.ai.ui.theme.Emerald500
 import com.shelfpulse.ai.ui.theme.ShelfPulseTheme
@@ -50,6 +53,24 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         val app = application as ShelfPulseApplication
+        // Stable Activity-scoped owners preserve completed review drafts and
+        // confirmed saves when the model is temporarily unavailable.
+        val owners = ViewModelProvider(this, viewModelFactory {
+            initializer { SnapVerifyViewModel(app.nativeEngine, app.repository) }
+            initializer { LiveScanViewModel(app.nativeEngine, app.repository) }
+            initializer { VideoAuditViewModel(app.nativeEngine, app.repository) }
+            initializer { HistoryViewModel(app.repository) }
+        })
+        val snapViewModel = owners[SnapVerifyViewModel::class.java]
+        val liveViewModel = owners[LiveScanViewModel::class.java]
+        val videoAuditViewModel = owners[VideoAuditViewModel::class.java]
+        val historyViewModel = owners[HistoryViewModel::class.java]
+
+        fun invalidateActiveScans() {
+            snapViewModel.invalidateRunningInference()
+            videoAuditViewModel.invalidateRunningAudit()
+            liveViewModel.invalidateModelTracking()
+        }
 
         setContent {
             ShelfPulseTheme {
@@ -78,10 +99,29 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+                LaunchedEffect(engineReady) {
+                    if (!app.nativeEngine.modelReady.value) invalidateActiveScans()
+                }
+
                 LaunchedEffect(startupAttempt) {
+                    if (!app.nativeEngine.modelReady.value) {
+                        invalidateActiveScans()
+                        // Cancel and drain only inference workers. Confirmed DB
+                        // saves use their own jobs and are not cancelled here.
+                        val drained = withTimeoutOrNull(5_000) {
+                            snapViewModel.awaitRetiredInference()
+                            videoAuditViewModel.awaitRetiredAudit()
+                            true
+                        } == true
+                        if (!drained) {
+                            modelResult = ModelStartupResult.NATIVE_INIT_FAILED
+                            return@LaunchedEffect
+                        }
+                    }
+                    val refreshPackaged = startupAttempt > 0
                     modelResult = withContext(Dispatchers.IO) {
                         app.modelStartupGate.start(
-                            prepare = { ModelAssetValidator.prepareModels(app) },
+                            prepare = { ModelAssetValidator.prepareModels(app, refreshPackaged) },
                             isEngineReady = { app.nativeEngine.modelReady.value },
                             initialize = { param, bin ->
                                 app.nativeEngine.initialize(param, bin, useGpu = false)
@@ -94,19 +134,7 @@ class MainActivity : AppCompatActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    val historyViewModel = remember { HistoryViewModel(app.repository) }
                     val scanReady = modelResult == ModelStartupResult.READY && engineReady
-                    // Discard inference-only screen state after losing the engine;
-                    // history is independent and remains accessible.
-                    val snapViewModel = if (scanReady) remember {
-                        SnapVerifyViewModel(app.nativeEngine, app.repository)
-                    } else null
-                    val liveViewModel = if (scanReady) remember {
-                        LiveScanViewModel(app.nativeEngine, app.repository)
-                    } else null
-                    val videoAuditViewModel = if (scanReady) remember {
-                        VideoAuditViewModel(app.nativeEngine, app.repository)
-                    } else null
 
                     Scaffold(
                         bottomBar = {
@@ -158,9 +186,9 @@ class MainActivity : AppCompatActivity() {
                                         startupAttempt++
                                     }
                                 )
-                                selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(checkNotNull(snapViewModel))
-                                selectedTab == NavigationTab.LIVE_SCAN -> LiveScanScreen(checkNotNull(liveViewModel))
-                                else -> VideoAuditScreen(checkNotNull(videoAuditViewModel))
+                                selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(snapViewModel)
+                                selectedTab == NavigationTab.LIVE_SCAN -> LiveScanScreen(liveViewModel)
+                                else -> VideoAuditScreen(videoAuditViewModel)
                             }
                         }
                     }

@@ -142,6 +142,7 @@ class VideoAuditViewModel(
         val previous = _uiState.value
         val uri = previous.videoUri ?: return
         if (!previous.canStart || previous.canSave) return
+        val epoch = nativeEngine.modelEpoch() ?: return
         val generation = previous.generation + 1
         _uiState.update {
             it.copy(
@@ -156,7 +157,10 @@ class VideoAuditViewModel(
             val records = linkedMapOf<Int, ShelfScanRecord>()
             try {
                 auditMutex.withLock {
-                    nativeEngine.resetTracker()
+                    if (nativeEngine.runForModelEpoch(epoch) { nativeEngine.resetTracker(); true } != true) {
+                        updateRun(generation) { it.copy(auditStatus = VideoAuditStatus.FAILED) }
+                        return@withLock
+                    }
                     withVideo(context, uri) { retriever ->
                         for (index in 0 until previous.totalFrames) {
                             ensureActive()
@@ -164,13 +168,15 @@ class VideoAuditViewModel(
                             val frame = readFrame(retriever, timeUs, previous.targetResolution) ?: break
                             val output = try {
                                 ensureActive()
-                                nativeEngine.detectBitmapOrNull(
-                                    bitmap = frame,
-                                    confThresh = previous.confThresh,
-                                    nmsThresh = previous.nmsThresh,
-                                    enableTracking = true,
-                                    targetSize = previous.targetResolution
-                                ).also { ensureActive() }
+                                nativeEngine.runForModelEpoch(epoch) {
+                                    nativeEngine.detectBitmapOrNull(
+                                        bitmap = frame,
+                                        confThresh = previous.confThresh,
+                                        nmsThresh = previous.nmsThresh,
+                                        enableTracking = true,
+                                        targetSize = previous.targetResolution
+                                    )
+                                }.also { ensureActive() }
                             } catch (e: Exception) {
                                 frame.recycle()
                                 throw e
@@ -262,6 +268,14 @@ class VideoAuditViewModel(
             else it
         }
         auditJob?.cancel()
+    }
+
+    internal fun invalidateRunningAudit() {
+        if (_uiState.value.isAuditing) cancelAudit()
+    }
+
+    internal suspend fun awaitRetiredAudit() {
+        auditJob?.join()
     }
 
     fun setDepthMultiplier(depth: Int) {

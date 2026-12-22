@@ -19,7 +19,7 @@ object ModelAssetValidator {
     private const val ASSET_PARAM = "models/model.ncnn.param"
     private const val ASSET_BIN = "models/model.ncnn.bin"
 
-    fun prepareModels(context: Context): ModelStatus {
+    fun prepareModels(context: Context, refreshPackaged: Boolean = false): ModelStatus {
         val modelsDir = File(context.filesDir, "models")
         if (!modelsDir.exists()) {
             modelsDir.mkdirs()
@@ -64,8 +64,8 @@ object ModelAssetValidator {
 
         try {
             // Copy param if newer or missing
-            copyAssetIfNeeded(context, ASSET_PARAM, destParam)
-            copyAssetIfNeeded(context, ASSET_BIN, destBin)
+            copyAssetIfNeeded(context, ASSET_PARAM, destParam, refreshPackaged)
+            copyAssetIfNeeded(context, ASSET_BIN, destBin, refreshPackaged)
             prefs.edit().putInt("extracted_version_code", currentVersion).apply()
 
             return ModelStatus(
@@ -90,21 +90,22 @@ object ModelAssetValidator {
         }
     }
 
-    private fun copyAssetIfNeeded(context: Context, assetPath: String, destFile: File) {
-        if (destFile.exists() && destFile.length() > 0) {
-            // In release builds, could check version or hash
-            return
-        }
-
-        context.assets.open(assetPath).use { input: InputStream ->
-            FileOutputStream(destFile).use { output: FileOutputStream ->
-                val buffer = ByteArray(64 * 1024)
-                var bytesRead: Int
-                while (input.read(buffer).also { bytesRead = it } != -1) {
-                    output.write(buffer, 0, bytesRead)
+    private fun copyAssetIfNeeded(context: Context, assetPath: String, destFile: File, refreshPackaged: Boolean) {
+        if (!refreshPackaged && destFile.exists() && destFile.length() > 0) return
+        // Explicit Retry may restore only bundled assets, never remove
+        // externally supplied files when bundled assets are absent.
+        val staged = File.createTempFile(destFile.name, ".tmp", destFile.parentFile)
+        try {
+            context.assets.open(assetPath).use { input: InputStream ->
+                FileOutputStream(staged).use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                    output.fd.sync()
                 }
-                output.flush()
             }
+            check(staged.length() > 0) { "Bundled model asset is empty" }
+            check(staged.renameTo(destFile)) { "Could not replace packaged model asset" }
+        } finally {
+            staged.delete()
         }
         Log.i(TAG, "Extracted asset $assetPath to ${destFile.absolutePath} (${destFile.length()} bytes)")
     }

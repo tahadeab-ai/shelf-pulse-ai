@@ -68,6 +68,7 @@ fun SnapVerifyScreen(
     var notesInput by remember { mutableStateOf("") }
 
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
+    val cameraLifetime = remember { CameraScreenLifetime() }
     var imageCapture: ImageCapture? by remember { mutableStateOf(null) }
     var cameraControl: CameraControl? by remember { mutableStateOf(null) }
     var hasFlashUnit by remember { mutableStateOf(false) }
@@ -85,7 +86,16 @@ fun SnapVerifyScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            cameraLifetime.close()
             cameraExecutor.shutdown()
+        }
+    }
+
+    LaunchedEffect(uiState.capturedBitmap != null) {
+        if (uiState.capturedBitmap != null) {
+            cameraLifetime.clearBinding()
+            imageCapture = null
+            cameraControl = null
         }
     }
 
@@ -113,6 +123,7 @@ fun SnapVerifyScreen(
                         }
                         val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                         cameraProviderFuture.addListener({
+                            if (!cameraLifetime.active || viewModel.uiState.value.capturedBitmap != null) return@addListener
                             val cameraProvider = cameraProviderFuture.get()
                             val preview = Preview.Builder().build().also {
                                 it.setSurfaceProvider(previewView.surfaceProvider)
@@ -122,6 +133,9 @@ fun SnapVerifyScreen(
                                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                                 .setFlashMode(uiState.flashMode)
                                 .build()
+                            cameraLifetime.beginBinding {
+                                runCatching { cameraProvider.unbind(preview, capture) }
+                            } ?: return@addListener
                             imageCapture = capture
 
                             val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
@@ -136,6 +150,7 @@ fun SnapVerifyScreen(
                                 cameraControl = camera.cameraControl
                                 hasFlashUnit = camera.cameraInfo.hasFlashUnit()
                             } catch (exc: Exception) {
+                                cameraLifetime.clearBinding()
                                 android.util.Log.e("SnapVerify", "Camera bind failed", exc)
                             }
                         }, ContextCompat.getMainExecutor(ctx))
@@ -241,7 +256,7 @@ fun SnapVerifyScreen(
                                             }
                                             imageProxy.close()
 
-                                            if (finalBitmap != null) {
+                                            if (finalBitmap != null && cameraLifetime.active) {
                                                 viewModel.processCapturedBitmap(finalBitmap)
                                             }
                                         }

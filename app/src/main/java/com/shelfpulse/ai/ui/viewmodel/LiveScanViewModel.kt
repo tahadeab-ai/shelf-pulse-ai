@@ -75,110 +75,21 @@ class LiveScanViewModel(
     private var lastFrameTimeNs: Long = 0L
     private var smoothedFps: Float = 0f
 
+    internal fun captureModelEpoch(): Long? = nativeEngine.modelEpoch()
+
     fun processRgbaFrame(
         rgbaBuffer: ByteBuffer,
         width: Int,
         height: Int,
         rowStride: Int,
-        rotationDegrees: Int
+        rotationDegrees: Int,
+        modelEpoch: Long? = captureModelEpoch()
     ) {
         if (_uiState.value.isPaused) return
         if (!isProcessing.compareAndSet(false, true)) return
 
         try {
-            val nowNs = System.nanoTime()
-            val wallFps = if (lastFrameTimeNs > 0L) {
-                val dtSec = (nowNs - lastFrameTimeNs) / 1_000_000_000.0f
-                if (dtSec > 0f) (1.0f / dtSec).coerceAtMost(120f) else 0f
-            } else 0f
-            lastFrameTimeNs = nowNs
-
-            // Exponential Moving Average (alpha = 0.2)
-            smoothedFps = if (smoothedFps == 0f) {
-                wallFps
-            } else {
-                0.2f * wallFps + 0.8f * smoothedFps
-            }
-
-            val orientedWidth = if (rotationDegrees == 90 || rotationDegrees == 270) height else width
-            val orientedHeight = if (rotationDegrees == 90 || rotationDegrees == 270) width else height
-
-            val result = try {
-                nativeEngine.detectRgba(
-                    rgbaBuffer = rgbaBuffer,
-                    width = width,
-                    height = height,
-                    rowStride = rowStride,
-                    rotationDegrees = rotationDegrees,
-                    confThresh = _uiState.value.confThresh,
-                    nmsThresh = _uiState.value.nmsThresh,
-                    enableTracking = true,
-                    targetSize = _uiState.value.targetResolution
-                )
-            } catch (_: UnsatisfiedLinkError) {
-                null
-            } catch (_: RuntimeException) {
-                null
-            }
-            if (result == null) {
-                _uiState.update {
-                    it.copy(
-                        frameStatus = LiveFrameStatus.FAILED,
-                        activeDetections = emptyList(),
-                        telemetry = Telemetry()
-                    )
-                }
-                return
-            }
-            val (detections, telem) = result
-
-            // Track unique cumulative track IDs
-            synchronized(seenTrackIds) {
-                for (det in detections) {
-                    if (det.trackId > 0) {
-                        seenTrackIds.add(det.trackId)
-                    }
-                }
-            }
-
-            val currentCumulative = synchronized(seenTrackIds) { seenTrackIds.size }
-            val updatedTelemetry = telem.copy(
-                fps = if (smoothedFps > 0f) smoothedFps else telem.fps,
-                targetResolution = _uiState.value.targetResolution
-            )
-
-            _uiState.update {
-                it.copy(
-                    frameStatus = LiveFrameStatus.READY,
-                    activeDetections = detections,
-                    frameWidth = orientedWidth,
-                    frameHeight = orientedHeight,
-                    cumulativeTrackCount = currentCumulative,
-                    telemetry = updatedTelemetry,
-                    isVulkanBackend = updatedTelemetry.isVulkanActive
-                )
-            }
-        } finally {
-            isProcessing.set(false)
-        }
-    }
-
-    fun processFrame(
-        yBuffer: ByteBuffer,
-        uBuffer: ByteBuffer,
-        vBuffer: ByteBuffer,
-        width: Int,
-        height: Int,
-        yRowStride: Int,
-        uvRowStride: Int,
-        uvPixelStride: Int,
-        rotationDegrees: Int
-    ) {
-        if (_uiState.value.isPaused) return
-        if (!isProcessing.compareAndSet(false, true)) return
-
-        viewModelScope.launch(Dispatchers.Default) {
-            try {
+            nativeEngine.runForModelEpoch(modelEpoch) {
                 val nowNs = System.nanoTime()
                 val wallFps = if (lastFrameTimeNs > 0L) {
                     val dtSec = (nowNs - lastFrameTimeNs) / 1_000_000_000.0f
@@ -196,20 +107,34 @@ class LiveScanViewModel(
                 val orientedWidth = if (rotationDegrees == 90 || rotationDegrees == 270) height else width
                 val orientedHeight = if (rotationDegrees == 90 || rotationDegrees == 270) width else height
 
-                val (detections, telem) = nativeEngine.detectYuv(
-                    yBuffer = yBuffer,
-                    uBuffer = uBuffer,
-                    vBuffer = vBuffer,
-                    width = width,
-                    height = height,
-                    yRowStride = yRowStride,
-                    uvRowStride = uvRowStride,
-                    uvPixelStride = uvPixelStride,
-                    rotationDegrees = rotationDegrees,
-                    confThresh = _uiState.value.confThresh,
-                    nmsThresh = _uiState.value.nmsThresh,
-                    enableTracking = true
-                )
+                val result = try {
+                    nativeEngine.detectRgba(
+                        rgbaBuffer = rgbaBuffer,
+                        width = width,
+                        height = height,
+                        rowStride = rowStride,
+                        rotationDegrees = rotationDegrees,
+                        confThresh = _uiState.value.confThresh,
+                        nmsThresh = _uiState.value.nmsThresh,
+                        enableTracking = true,
+                        targetSize = _uiState.value.targetResolution
+                    )
+                } catch (_: UnsatisfiedLinkError) {
+                    null
+                } catch (_: RuntimeException) {
+                    null
+                }
+                if (result == null) {
+                    _uiState.update {
+                        it.copy(
+                            frameStatus = LiveFrameStatus.FAILED,
+                            activeDetections = emptyList(),
+                            telemetry = Telemetry()
+                        )
+                    }
+                    return@runForModelEpoch
+                }
+                val (detections, telem) = result
 
                 // Track unique cumulative track IDs
                 synchronized(seenTrackIds) {
@@ -228,6 +153,7 @@ class LiveScanViewModel(
 
                 _uiState.update {
                     it.copy(
+                        frameStatus = LiveFrameStatus.READY,
                         activeDetections = detections,
                         frameWidth = orientedWidth,
                         frameHeight = orientedHeight,
@@ -235,6 +161,88 @@ class LiveScanViewModel(
                         telemetry = updatedTelemetry,
                         isVulkanBackend = updatedTelemetry.isVulkanActive
                     )
+                }
+            }
+        } finally {
+            isProcessing.set(false)
+        }
+    }
+
+    fun processFrame(
+        yBuffer: ByteBuffer,
+        uBuffer: ByteBuffer,
+        vBuffer: ByteBuffer,
+        width: Int,
+        height: Int,
+        yRowStride: Int,
+        uvRowStride: Int,
+        uvPixelStride: Int,
+        rotationDegrees: Int,
+        modelEpoch: Long? = captureModelEpoch()
+    ) {
+        if (_uiState.value.isPaused) return
+        if (!isProcessing.compareAndSet(false, true)) return
+
+        viewModelScope.launch(Dispatchers.Default) {
+            try {
+                nativeEngine.runForModelEpoch(modelEpoch) {
+                    val nowNs = System.nanoTime()
+                    val wallFps = if (lastFrameTimeNs > 0L) {
+                        val dtSec = (nowNs - lastFrameTimeNs) / 1_000_000_000.0f
+                        if (dtSec > 0f) (1.0f / dtSec).coerceAtMost(120f) else 0f
+                    } else 0f
+                    lastFrameTimeNs = nowNs
+
+                    // Exponential Moving Average (alpha = 0.2)
+                    smoothedFps = if (smoothedFps == 0f) {
+                        wallFps
+                    } else {
+                        0.2f * wallFps + 0.8f * smoothedFps
+                    }
+
+                    val orientedWidth = if (rotationDegrees == 90 || rotationDegrees == 270) height else width
+                    val orientedHeight = if (rotationDegrees == 90 || rotationDegrees == 270) width else height
+
+                    val (detections, telem) = nativeEngine.detectYuv(
+                        yBuffer = yBuffer,
+                        uBuffer = uBuffer,
+                        vBuffer = vBuffer,
+                        width = width,
+                        height = height,
+                        yRowStride = yRowStride,
+                        uvRowStride = uvRowStride,
+                        uvPixelStride = uvPixelStride,
+                        rotationDegrees = rotationDegrees,
+                        confThresh = _uiState.value.confThresh,
+                        nmsThresh = _uiState.value.nmsThresh,
+                        enableTracking = true
+                    )
+
+                    // Track unique cumulative track IDs
+                    synchronized(seenTrackIds) {
+                        for (det in detections) {
+                            if (det.trackId > 0) {
+                                seenTrackIds.add(det.trackId)
+                            }
+                        }
+                    }
+
+                    val currentCumulative = synchronized(seenTrackIds) { seenTrackIds.size }
+                    val updatedTelemetry = telem.copy(
+                        fps = if (smoothedFps > 0f) smoothedFps else telem.fps,
+                        targetResolution = _uiState.value.targetResolution
+                    )
+
+                    _uiState.update {
+                        it.copy(
+                            activeDetections = detections,
+                            frameWidth = orientedWidth,
+                            frameHeight = orientedHeight,
+                            cumulativeTrackCount = currentCumulative,
+                            telemetry = updatedTelemetry,
+                            isVulkanBackend = updatedTelemetry.isVulkanActive
+                        )
+                    }
                 }
             } finally {
                 isProcessing.set(false)
@@ -269,19 +277,35 @@ class LiveScanViewModel(
     }
 
     fun resetCounter() {
-        synchronized(seenTrackIds) {
-            seenTrackIds.clear()
-        }
+        nativeEngine.runForModelEpoch(captureModelEpoch()) { resetCurrentCounter() }
+    }
+
+    private fun resetCurrentCounter() {
+        synchronized(seenTrackIds) { seenTrackIds.clear() }
         nativeEngine.resetTracker()
+        clearLocalCounter(LiveFrameStatus.WAITING)
+    }
+
+    private fun clearLocalCounter(status: LiveFrameStatus) {
+        lastFrameTimeNs = 0L
+        smoothedFps = 0f
         _uiState.update {
             it.copy(
-                frameStatus = LiveFrameStatus.WAITING,
+                frameStatus = status,
                 activeDetections = emptyList(),
                 cumulativeTrackCount = 0,
+                telemetry = Telemetry(),
+                lastCapturedBitmap = null,
                 isSaved = false,
                 lastSavedSessionId = null
             )
         }
+    }
+
+    /** Called only while the readiness gate blocks scan UI. Never reset JNI here. */
+    internal fun invalidateModelTracking() {
+        synchronized(seenTrackIds) { seenTrackIds.clear() }
+        clearLocalCounter(LiveFrameStatus.FAILED)
     }
 
     fun setDepthMultiplier(depth: Int) {
@@ -335,10 +359,13 @@ class LiveScanViewModel(
         notes: String,
         initialSyncStatus: String = "LOCAL_ONLY",
         context: Context? = null,
+        resetAfterSave: Boolean = false,
         onComplete: (Long) -> Unit = {}
     ) {
-        val state = _uiState.value
-        if (!state.canSaveLiveResult) return
+        val epoch = captureModelEpoch() ?: return
+        val state = nativeEngine.runForModelEpoch(epoch) {
+            _uiState.value.takeIf { it.canSaveLiveResult }
+        } ?: return
         val snapshotDetections = state.activeDetections
         val capturedBmp = state.lastCapturedBitmap
 
@@ -400,7 +427,12 @@ class LiveScanViewModel(
                 }
             }
 
-            _uiState.update { it.copy(isSaved = true, lastSavedSessionId = sessionId) }
+            // Persist a confirmed save, but do not let its late callback reset
+            // the native tracker or mutate UI belonging to a recovered model.
+            nativeEngine.runForModelEpoch(epoch) {
+                _uiState.update { it.copy(isSaved = true, lastSavedSessionId = sessionId) }
+                if (resetAfterSave) resetCurrentCounter()
+            }
             onComplete(sessionId)
         }
     }
