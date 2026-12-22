@@ -16,6 +16,7 @@ import com.shelfpulse.ai.nativebridge.ShelfPulseNativeEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -100,7 +101,8 @@ class SnapVerifyViewModel(
     val uiState: StateFlow<SnapVerifyUiState> = _uiState.asStateFlow()
 
     private var inferenceJob: Job? = null
-    private val savingDrafts = mutableSetOf<Long>()
+    private val _savingDrafts = MutableStateFlow<Set<Long>>(emptySet())
+    val savingDrafts: StateFlow<Set<Long>> = _savingDrafts.asStateFlow()
 
     internal fun captureModelEpoch(): Long? = nativeEngine.modelEpoch()
 
@@ -186,8 +188,8 @@ class SnapVerifyViewModel(
         mode: ScanMode,
         epoch: Long? = captureModelEpoch(),
         requireEmpty: Boolean = false
-    ): Boolean = nativeEngine.runForModelEpoch(epoch) {
-        if (requireEmpty && _uiState.value.capturedBitmap != null) return@runForModelEpoch false
+    ): Boolean = nativeEngine.admitForModelEpoch(epoch) {
+        if (requireEmpty && _uiState.value.capturedBitmap != null) return@admitForModelEpoch false
         inferenceJob?.cancel()
         val nms = _uiState.value.nmsThresh
         _uiState.update {
@@ -278,84 +280,91 @@ class SnapVerifyViewModel(
         initialSyncStatus: String = "LOCAL_ONLY",
         context: Context? = null,
         onComplete: (Long) -> Unit = {}
-    ) {
+    ): Boolean {
         val state = _uiState.value
-        if (!state.canSaveResult || !savingDrafts.add(state.generation)) return
+        if (!state.canSaveResult || state.generation in _savingDrafts.value) return false
+        _savingDrafts.update { it + state.generation }
+        val appContext = context?.applicationContext
         val validDetections = state.visibleDetections.filter { !it.isExcluded }
         val capturedBmp = state.capturedBitmap
 
         viewModelScope.launch {
             try {
-                val sessionId = withContext(Dispatchers.IO) {
-                    // Also persist to product catalog if barcode present
-                    if (!state.linkedBarcode.isNullOrBlank() && !state.linkedProductName.isNullOrBlank()) {
-                        repository.upsertProduct(
-                            com.shelfpulse.ai.data.db.ProductCatalogEntity(
-                                barcode = state.linkedBarcode,
-                                name = state.linkedProductName,
-                                brand = state.linkedBrand ?: "",
-                                expectedStock = state.linkedExpectedStock ?: 0,
-                                unitPrice = state.linkedUnitPrice ?: 0.0,
-                                updatedAt = System.currentTimeMillis()
+                // Once a save is confirmed, finish local persistence and its
+                // notification together even if the Activity owner is cleared.
+                withContext(NonCancellable) {
+                    val sessionId = withContext(Dispatchers.IO) {
+                        // Also persist to product catalog if barcode present
+                        if (!state.linkedBarcode.isNullOrBlank() && !state.linkedProductName.isNullOrBlank()) {
+                            repository.upsertProduct(
+                                com.shelfpulse.ai.data.db.ProductCatalogEntity(
+                                    barcode = state.linkedBarcode,
+                                    name = state.linkedProductName,
+                                    brand = state.linkedBrand ?: "",
+                                    expectedStock = state.linkedExpectedStock ?: 0,
+                                    unitPrice = state.linkedUnitPrice ?: 0.0,
+                                    updatedAt = System.currentTimeMillis()
+                                )
                             )
-                        )
-                    }
-
-                    val frontCount = validDetections.size
-                    val depth = state.depthMultiplier.coerceIn(1, 20)
-                    val session = InventorySession(
-                        shelfLocation = shelfLocation.ifBlank { "Unspecified Shelf" },
-                        totalCount = frontCount * depth,
-                        operatorNotes = notes,
-                        mode = when (state.scanMode) {
-                            ScanMode.SAHI_2X2 -> "SNAP_VERIFY_SAHI_2X2"
-                            ScanMode.SAHI_3X3 -> "SNAP_VERIFY_SAHI_3X3"
-                            ScanMode.SINGLE_640 -> "SNAP_VERIFY"
-                        },
-                        rawBoxCount = state.telemetry.rawBoxCount,
-                        mergedBoxCount = state.telemetry.mergedBoxCount,
-                        tileCount = state.telemetry.tileCount,
-                        durationMs = state.telemetry.totalLatencyMs.toLong(),
-                        barcode = state.linkedBarcode,
-                        productName = state.linkedProductName,
-                        expectedStock = state.linkedExpectedStock,
-                        unitPrice = state.linkedUnitPrice,
-                        syncStatus = initialSyncStatus,
-                        depthMultiplier = depth
-                    )
-
-                    val records = validDetections.map { det ->
-                        ShelfScanRecord(
-                            sessionId = 0,
-                            x1 = det.x1,
-                            y1 = det.y1,
-                            x2 = det.x2,
-                            y2 = det.y2,
-                            confidence = det.score,
-                            classId = det.classId,
-                            trackId = det.trackId,
-                            isManual = det.isManualMarker
-                        )
-                    }
-
-                    val sessionId = repository.saveSession(session, records)
-
-                    // Save photo to private internal storage and link to session
-                    if (context != null && capturedBmp != null) {
-                        val savedPath = SessionPhotoStore.savePhoto(context, sessionId, capturedBmp)
-                        if (savedPath != null) {
-                            repository.updatePhotoPath(sessionId, savedPath)
                         }
-                    }
 
-                    sessionId
+                        val frontCount = validDetections.size
+                        val depth = state.depthMultiplier.coerceIn(1, 20)
+                        val session = InventorySession(
+                            shelfLocation = shelfLocation.ifBlank { "Unspecified Shelf" },
+                            totalCount = frontCount * depth,
+                            operatorNotes = notes,
+                            mode = when (state.scanMode) {
+                                ScanMode.SAHI_2X2 -> "SNAP_VERIFY_SAHI_2X2"
+                                ScanMode.SAHI_3X3 -> "SNAP_VERIFY_SAHI_3X3"
+                                ScanMode.SINGLE_640 -> "SNAP_VERIFY"
+                            },
+                            rawBoxCount = state.telemetry.rawBoxCount,
+                            mergedBoxCount = state.telemetry.mergedBoxCount,
+                            tileCount = state.telemetry.tileCount,
+                            durationMs = state.telemetry.totalLatencyMs.toLong(),
+                            barcode = state.linkedBarcode,
+                            productName = state.linkedProductName,
+                            expectedStock = state.linkedExpectedStock,
+                            unitPrice = state.linkedUnitPrice,
+                            syncStatus = initialSyncStatus,
+                            depthMultiplier = depth
+                        )
+
+                        val records = validDetections.map { det ->
+                            ShelfScanRecord(
+                                sessionId = 0,
+                                x1 = det.x1,
+                                y1 = det.y1,
+                                x2 = det.x2,
+                                y2 = det.y2,
+                                confidence = det.score,
+                                classId = det.classId,
+                                trackId = det.trackId,
+                                isManual = det.isManualMarker
+                            )
+                        }
+
+                        val sessionId = repository.saveSession(session, records)
+
+                        // Save photo to private internal storage and link to session
+                        if (appContext != null && capturedBmp != null) {
+                            val savedPath = SessionPhotoStore.savePhoto(appContext, sessionId, capturedBmp)
+                            if (savedPath != null) {
+                                repository.updatePhotoPath(sessionId, savedPath)
+                            }
+                        }
+
+                        sessionId
+                    }
+                    completeSavedDraft(_uiState, state, clearedState(state))
+                    onComplete(sessionId) // persistence/sync notification is independent of the current draft
                 }
-                completeSavedDraft(_uiState, state, clearedState(state))
-                onComplete(sessionId) // persistence/sync notification is independent of the current draft
             } finally {
-                savingDrafts.remove(state.generation)
+                _savingDrafts.update { it - state.generation }
             }
         }
+        return true
     }
 
     internal fun invalidateRunningInference() {

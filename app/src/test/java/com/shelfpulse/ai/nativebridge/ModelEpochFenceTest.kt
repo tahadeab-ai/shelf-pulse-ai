@@ -110,4 +110,60 @@ class ModelEpochFenceTest {
         assertFalse(ready)
         assertNull(fence.epochForOwner(owner))
     }
+    @Test
+    fun uiAdmissionDoesNotWaitForNativeInferenceButRejectsRetiredEpoch() {
+        val fence = ModelEpochFence()
+        fence.transition(true, { true }, {})
+        val old = fence.current!!
+        val entered = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val frame = pool.submit<Int?> {
+                fence.runIfCurrent(old) {
+                    entered.countDown()
+                    check(unblock.await(5, TimeUnit.SECONDS))
+                    7
+                }
+            }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            val admitted = pool.submit<Boolean?> { fence.admitIfCurrent(old) { true } }
+            assertEquals(true, admitted.get(1, TimeUnit.SECONDS))
+            unblock.countDown()
+            assertEquals(7, frame.get(3, TimeUnit.SECONDS))
+            fence.transition(true, { true }, {})
+            assertNull(fence.admitIfCurrent(old) { error("stale draft admitted") })
+        } finally {
+            unblock.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun admissionRejectsDuringModelReplacementWithoutWaitingForLoad() {
+        val fence = ModelEpochFence()
+        fence.transition(true, { true }, {})
+        val old = fence.current!!
+        val entered = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val load = pool.submit<Boolean> {
+                fence.transition(true, {
+                    entered.countDown()
+                    check(unblock.await(5, TimeUnit.SECONDS))
+                    true
+                }, {})
+            }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            val admitted = pool.submit<Boolean?> { fence.admitIfCurrent(old) { true } }
+            assertNull(admitted.get(1, TimeUnit.SECONDS))
+            unblock.countDown()
+            assertTrue(load.get(3, TimeUnit.SECONDS))
+            assertNotEquals(old, fence.current)
+        } finally {
+            unblock.countDown()
+            pool.shutdownNow()
+        }
+    }
 }

@@ -41,7 +41,10 @@ fun VideoAuditScreen(
     allowNewScan: Boolean = true
 ) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val uiState by viewModel.uiState.collectAsState()
+    val savingDrafts by viewModel.savingDrafts.collectAsState()
+    val isSavingDraft = uiState.generation in savingDrafts
 
     var showBarcodeSheet by remember { mutableStateOf(false) }
     var showSaveDialog by remember(uiState.generation) { mutableStateOf(false) }
@@ -441,6 +444,7 @@ fun VideoAuditScreen(
                             // Save Completed Audit Button
                             Button(
                                 onClick = { showSaveDialog = true },
+                                enabled = !isSavingDraft,
                                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
@@ -616,23 +620,24 @@ fun VideoAuditScreen(
                 confirmButton = {
                     Button(
                         onClick = {
-                            showSaveDialog = false
                             val syncPrefs = SyncPreferences(context)
                             val syncConfig = syncPrefs.getSyncConfig()
                             val initialStatus = if (syncConfig.enabled && syncConfig.autoSyncOnSave) "QUEUED" else "LOCAL_ONLY"
 
-                            viewModel.saveSession(
+                            val accepted = viewModel.saveSession(
                                 shelfLocation = shelfInput,
                                 notes = notesInput,
                                 initialSyncStatus = initialStatus,
-                                context = context
+                                context = appContext
                             ) {
                                 if (initialStatus == "QUEUED") {
-                                    SyncAuditWorker.enqueueOneTimeSync(context)
+                                    SyncAuditWorker.enqueueOneTimeSync(appContext)
                                 }
 
                             }
+                            if (accepted) showSaveDialog = false
                         },
+                        enabled = !isSavingDraft,
                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500)
                     ) {
                         Text(text = stringResource(R.string.btn_save), color = Slate900)

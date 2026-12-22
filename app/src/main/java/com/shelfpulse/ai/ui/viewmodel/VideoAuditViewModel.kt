@@ -19,6 +19,7 @@ import com.shelfpulse.ai.nativebridge.ShelfPulseNativeEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -97,7 +98,8 @@ class VideoAuditViewModel(
 
     private var auditJob: Job? = null
     private var metadataJob: Job? = null
-    private val savingDrafts = mutableSetOf<Long>()
+    private val _savingDrafts = MutableStateFlow<Set<Long>>(emptySet())
+    val savingDrafts: StateFlow<Set<Long>> = _savingDrafts.asStateFlow()
 
     internal fun captureModelEpoch(): Long? = nativeEngine.modelEpoch()
     // A cancelled native inference can finish later. Serialize video runs so an old
@@ -110,7 +112,7 @@ class VideoAuditViewModel(
 
     @MainThread
     fun setVideoUri(context: Context, uri: Uri, epoch: Long? = captureModelEpoch()) {
-        nativeEngine.runForModelEpoch(epoch) {
+        nativeEngine.admitForModelEpoch(epoch) {
             cancelAudit()
             metadataJob?.cancel()
             val selection = _uiState.value.generation + 1
@@ -326,66 +328,73 @@ class VideoAuditViewModel(
         initialSyncStatus: String = "LOCAL_ONLY",
         context: Context? = null,
         onComplete: (Long) -> Unit = {}
-    ) {
+    ): Boolean {
         val state = _uiState.value
-        if (!state.canSave || !savingDrafts.add(state.generation)) return
+        if (!state.canSave || state.generation in _savingDrafts.value) return false
+        _savingDrafts.update { it + state.generation }
+        val appContext = context?.applicationContext
         val records = state.verifiedRecords
         val uniqueCount = state.uniqueTrackedCount
         val bestFrame = state.currentPreviewBitmap
 
         viewModelScope.launch {
             try {
-                val sessionId = withContext(Dispatchers.IO) {
-                    if (state.linkedBarcode != null && state.linkedProductName != null) {
-                        repository.upsertProduct(
-                            ProductCatalogEntity(
-                                barcode = state.linkedBarcode,
-                                name = state.linkedProductName,
-                                brand = state.linkedBrand ?: "",
-                                expectedStock = state.linkedExpectedStock ?: 0,
-                                unitPrice = state.linkedUnitPrice ?: 0.0,
-                                updatedAt = System.currentTimeMillis()
+                // Once a save is confirmed, finish local persistence and its
+                // notification together even if the Activity owner is cleared.
+                withContext(NonCancellable) {
+                    val sessionId = withContext(Dispatchers.IO) {
+                        if (state.linkedBarcode != null && state.linkedProductName != null) {
+                            repository.upsertProduct(
+                                ProductCatalogEntity(
+                                    barcode = state.linkedBarcode,
+                                    name = state.linkedProductName,
+                                    brand = state.linkedBrand ?: "",
+                                    expectedStock = state.linkedExpectedStock ?: 0,
+                                    unitPrice = state.linkedUnitPrice ?: 0.0,
+                                    updatedAt = System.currentTimeMillis()
+                                )
                             )
-                        )
-                    }
-
-                    val depth = state.depthMultiplier.coerceIn(1, 20)
-                    val totalCount = state.totalCountWithDepth
-
-                    val session = InventorySession(
-                        shelfLocation = shelfLocation.ifBlank { "Aisle Video Audit" },
-                        totalCount = totalCount,
-                        operatorNotes = notes,
-                        mode = "VIDEO_AUDIT",
-                        rawBoxCount = records.size,
-                        mergedBoxCount = uniqueCount,
-                        tileCount = 1,
-                        durationMs = state.videoDurationMs,
-                        barcode = state.linkedBarcode,
-                        productName = state.linkedProductName,
-                        expectedStock = state.linkedExpectedStock,
-                        unitPrice = state.linkedUnitPrice,
-                        syncStatus = initialSyncStatus,
-                        depthMultiplier = depth
-                    )
-
-                    val sessionId = repository.saveSession(session, records)
-
-                    if (context != null && bestFrame != null) {
-                        val savedPath = SessionPhotoStore.savePhoto(context, sessionId, bestFrame)
-                        if (savedPath != null) {
-                            repository.updatePhotoPath(sessionId, savedPath)
                         }
-                    }
 
-                    sessionId
+                        val depth = state.depthMultiplier.coerceIn(1, 20)
+                        val totalCount = state.totalCountWithDepth
+
+                        val session = InventorySession(
+                            shelfLocation = shelfLocation.ifBlank { "Aisle Video Audit" },
+                            totalCount = totalCount,
+                            operatorNotes = notes,
+                            mode = "VIDEO_AUDIT",
+                            rawBoxCount = records.size,
+                            mergedBoxCount = uniqueCount,
+                            tileCount = 1,
+                            durationMs = state.videoDurationMs,
+                            barcode = state.linkedBarcode,
+                            productName = state.linkedProductName,
+                            expectedStock = state.linkedExpectedStock,
+                            unitPrice = state.linkedUnitPrice,
+                            syncStatus = initialSyncStatus,
+                            depthMultiplier = depth
+                        )
+
+                        val sessionId = repository.saveSession(session, records)
+
+                        if (appContext != null && bestFrame != null) {
+                            val savedPath = SessionPhotoStore.savePhoto(appContext, sessionId, bestFrame)
+                            if (savedPath != null) {
+                                repository.updatePhotoPath(sessionId, savedPath)
+                            }
+                        }
+
+                        sessionId
+                    }
+                    completeSavedDraft(_uiState, state, VideoAuditUiState(generation = state.generation + 1))
+                    onComplete(sessionId)
                 }
-                completeSavedDraft(_uiState, state, VideoAuditUiState(generation = state.generation + 1))
-                onComplete(sessionId)
             } finally {
-                savingDrafts.remove(state.generation)
+                _savingDrafts.update { it - state.generation }
             }
         }
+        return true
     }
 
     fun toggleResolution() {

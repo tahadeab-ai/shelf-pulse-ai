@@ -60,8 +60,11 @@ fun SnapVerifyScreen(
     allowNewScan: Boolean = true
 ) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsState()
+    val savingDrafts by viewModel.savingDrafts.collectAsState()
+    val isSavingDraft = uiState.generation in savingDrafts
 
     var showSaveDialog by remember(uiState.generation) { mutableStateOf(false) }
     var showBarcodeSheet by remember { mutableStateOf(false) }
@@ -716,7 +719,7 @@ fun SnapVerifyScreen(
                         // Save Session
                         Button(
                             onClick = { showSaveDialog = true },
-                            enabled = uiState.canSaveResult,
+                            enabled = uiState.canSaveResult && !isSavingDraft,
                             colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
@@ -879,23 +882,24 @@ fun SnapVerifyScreen(
                 confirmButton = {
                     Button(
                         onClick = {
-                            showSaveDialog = false
                             val syncPrefs = SyncPreferences(context)
                             val syncConfig = syncPrefs.getSyncConfig()
                             val initialStatus = if (syncConfig.enabled && syncConfig.autoSyncOnSave) "QUEUED" else "LOCAL_ONLY"
 
-                            viewModel.saveSession(
+                            val accepted = viewModel.saveSession(
                                 shelfLocation = shelfInput,
                                 notes = notesInput,
                                 initialSyncStatus = initialStatus,
-                                context = context
+                                context = appContext
                             ) {
                                 if (initialStatus == "QUEUED") {
-                                    SyncAuditWorker.enqueueOneTimeSync(context)
+                                    SyncAuditWorker.enqueueOneTimeSync(appContext)
                                 }
 
                             }
+                            if (accepted) showSaveDialog = false
                         },
+                        enabled = !isSavingDraft,
                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500)
                     ) {
                         Text(text = stringResource(R.string.btn_save), color = Slate900)

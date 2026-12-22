@@ -80,6 +80,9 @@ class ShelfPulseNativeEngine {
     internal fun <T> runForModelEpoch(epoch: Long?, operation: () -> T): T? =
         epochFence.runIfCurrent(epoch, operation)
 
+    internal fun <T> admitForModelEpoch(epoch: Long?, operation: () -> T): T? =
+        epochFence.admitIfCurrent(epoch, operation)
+
     fun initialize(paramPath: String, binPath: String, useGpu: Boolean): Boolean =
         epochFence.transition(replacesTracker = true, operation = {
             try {

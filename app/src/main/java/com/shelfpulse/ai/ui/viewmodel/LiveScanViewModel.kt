@@ -74,6 +74,9 @@ class LiveScanViewModel(
 
     private var lastFrameTimeNs: Long = 0L
     private var smoothedFps: Float = 0f
+    // All accesses occur inside the native epoch fence. Even an empty/failed
+    // frame can advance tracker state, so count equality is insufficient.
+    private var counterRevision = 0L
 
     // Runs once per real ViewModel owner, not on configuration recreation.
     // Retire previous owner's native epoch tokens and prevent it from acquiring new ones.
@@ -94,6 +97,7 @@ class LiveScanViewModel(
 
         try {
             nativeEngine.runForModelEpoch(modelEpoch) {
+                ++counterRevision
                 val nowNs = System.nanoTime()
                 val wallFps = if (lastFrameTimeNs > 0L) {
                     val dtSec = (nowNs - lastFrameTimeNs) / 1_000_000_000.0f
@@ -190,6 +194,7 @@ class LiveScanViewModel(
         viewModelScope.launch(Dispatchers.Default) {
             try {
                 nativeEngine.runForModelEpoch(modelEpoch) {
+                    ++counterRevision
                     val nowNs = System.nanoTime()
                     val wallFps = if (lastFrameTimeNs > 0L) {
                         val dtSec = (nowNs - lastFrameTimeNs) / 1_000_000_000.0f
@@ -287,6 +292,7 @@ class LiveScanViewModel(
     }
 
     private fun resetCurrentCounter() {
+        ++counterRevision
         synchronized(seenTrackIds) { seenTrackIds.clear() }
         nativeEngine.resetTracker()
         clearLocalCounter(LiveFrameStatus.WAITING)
@@ -369,8 +375,8 @@ class LiveScanViewModel(
         onComplete: (Long) -> Unit = {}
     ) {
         val epoch = captureModelEpoch() ?: return
-        val state = nativeEngine.runForModelEpoch(epoch) {
-            _uiState.value.takeIf { it.canSaveLiveResult }
+        val (state, revision) = nativeEngine.runForModelEpoch(epoch) {
+            _uiState.value.takeIf { it.canSaveLiveResult }?.let { it to counterRevision }
         } ?: return
         val snapshotDetections = state.activeDetections
         val capturedBmp = state.lastCapturedBitmap
@@ -437,7 +443,7 @@ class LiveScanViewModel(
             // the native tracker or mutate UI belonging to a recovered model.
             nativeEngine.runForModelEpoch(epoch) {
                 _uiState.update { it.copy(isSaved = true, lastSavedSessionId = sessionId) }
-                if (resetAfterSave) resetCurrentCounter()
+                if (resetAfterSave && revision == counterRevision) resetCurrentCounter()
             }
             onComplete(sessionId)
         }
