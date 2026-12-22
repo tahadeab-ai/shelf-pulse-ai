@@ -144,14 +144,14 @@ jobs:
           adb shell pm grant "$app" android.permission.CAMERA
           adb shell input keyevent 82
           adb install --no-streaming app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          # App-owned synthetic video fixtures only, copied into the disposable emulator cache.
-          for duration in short:1 long:20; do
-            name="${duration%%:*}"
-            seconds="${duration##*:}"
-            ffmpeg -hide_banner -loglevel error -f lavfi -i "color=c=gray:s=320x240:r=10" -t "$seconds" -c:v libx264 -pix_fmt yuv420p -g 4 -y "$RUNNER_TEMP/synthetic-$name.mp4"
+          # Small pre-generated, solid-gray test-only H.264 clips (no audio).
+          # Verify exact bytes instead of relying on an uninstalled FFmpeg.
+          printf '%s  %s\n' 5e1001e10e4d9307f8c85caea94f8e861eeccbbcc2be542560d37fdb4a45a649 cloud-test-fixtures/synthetic-short.mp4 881219de824d562e364c2dc976f7cbc214beff1b070790644bdb4aa77b67a0fd cloud-test-fixtures/synthetic-long.mp4 | sha256sum -c -
+          for name in short long; do
+            fixture="cloud-test-fixtures/synthetic-$name.mp4"
             adb shell "run-as $app sh -c 'mkdir -p cache'"
-            adb shell -T "run-as $app sh -c 'cat > cache/synthetic-$name.mp4'" < "$RUNNER_TEMP/synthetic-$name.mp4"
-            test "$(adb shell "run-as $app wc -c cache/synthetic-$name.mp4" | tr -d '\r' | awk '{print $1}')" = "$(wc -c < "$RUNNER_TEMP/synthetic-$name.mp4")"
+            adb shell -T "run-as $app sh -c 'cat > cache/synthetic-$name.mp4'" < "$fixture"
+            test "$(adb shell "run-as $app wc -c cache/synthetic-$name.mp4" | tr -d '\r' | awk '{print $1}')" = "$(wc -c < "$fixture")"
           done
           for language in en ar; do
             adb shell am force-stop "$app"
