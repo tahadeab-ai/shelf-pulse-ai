@@ -77,12 +77,13 @@ fun SnapVerifyScreen(
     var cameraControl: CameraControl? by remember { mutableStateOf(null) }
     var hasFlashUnit by remember { mutableStateOf(false) }
 
-    var pickerEpoch by remember { mutableStateOf<Long?>(null) }
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        val epoch = pickerEpoch
-        pickerEpoch = null
+        val epoch = viewModel.consumePicker()
+        if (uri != null && epoch == null) {
+            android.widget.Toast.makeText(context, R.string.picker_selection_expired, android.widget.Toast.LENGTH_SHORT).show()
+        }
         if (uri != null && allowNewScan && cameraLifetime.active && epoch != null &&
             epoch == viewModel.captureModelEpoch()
         ) {
@@ -94,8 +95,13 @@ fun SnapVerifyScreen(
     }
     fun launchPhotoPicker() {
         if (!allowNewScan || !cameraLifetime.active) return
-        pickerEpoch = viewModel.captureModelEpoch() ?: return
-        photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        if (!viewModel.beginPicker()) return
+        try {
+            photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } catch (_: RuntimeException) {
+            viewModel.cancelPicker()
+            android.widget.Toast.makeText(context, R.string.picker_selection_expired, android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     DisposableEffect(Unit) {

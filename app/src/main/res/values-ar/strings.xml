@@ -174,4 +174,7 @@
     <string name="model_init_failed_title">تعذّر تشغيل النموذج</string>
     <string name="model_init_failed_msg">ملفات النموذج متوفرة، لكن محرك الاستدلال لم يتمكن من تحميلها. أعد محاولة التهيئة قبل بدء الجرد.</string>
     <string name="model_retry">إعادة محاولة التهيئة</string>
+    <string name="live_save_before_backend">احفظ العدد المتوقف أو أعد ضبطه قبل تغيير CPU/GPU.</string>
+    <string name="live_owner_retired">أنهت نافذة أخرى جلسة المسح هذه. أعد ضبط العداد لبدء مسح جديد؛ سيُستبعد العدد السابق.</string>
+    <string name="picker_selection_expired">انتهت صلاحية التحديد. يرجى اختيار الملف مرة أخرى.</string>
 </resources>

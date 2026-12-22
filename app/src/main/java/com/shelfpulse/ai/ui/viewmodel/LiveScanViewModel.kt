@@ -14,6 +14,10 @@ import com.shelfpulse.ai.domain.model.Telemetry
 import com.shelfpulse.ai.nativebridge.ShelfPulseNativeEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -53,6 +57,9 @@ data class LiveScanUiState(
         get() = frontFacings * depthMultiplier.coerceIn(1, 20)
 
     val canSaveLiveResult: Boolean get() = frameStatus == LiveFrameStatus.READY
+    // Preserve a deliberately frozen, valid tally: save/reset before switching
+    // the backend, since a failed reload would retire the tracker.
+    val canSwitchBackend: Boolean get() = !(isPaused && canSaveLiveResult)
 
     val variance: Int?
         get() = linkedExpectedStock?.let { totalCountWithDepth - it }
@@ -80,9 +87,33 @@ class LiveScanViewModel(
 
     // Runs once per real ViewModel owner, not on configuration recreation.
     // Retire previous owner's native epoch tokens and prevent it from acquiring new ones.
-    private val liveOwner = nativeEngine.claimFreshLiveOwner()
+    private val liveOwner = MutableStateFlow(nativeEngine.claimFreshLiveOwner())
+    val ownsTracker: StateFlow<Boolean> = combine(liveOwner, nativeEngine.liveOwnerChanges) { own, active ->
+        own == active
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, liveOwner.value == nativeEngine.liveOwnerChanges.value)
+    private val _recoveringOwner = MutableStateFlow(false)
+    val recoveringOwner: StateFlow<Boolean> = _recoveringOwner.asStateFlow()
 
-    internal fun captureModelEpoch(): Long? = nativeEngine.modelEpochForLiveOwner(liveOwner)
+    internal fun captureModelEpoch(): Long? = nativeEngine.modelEpochForLiveOwner(liveOwner.value)
+
+    // An explicit operator reset may regain ownership after a simultaneous
+    // exported Activity retired this owner. Never automatically steal it.
+    fun recoverRetiredOwner() {
+        if (liveOwner.value == nativeEngine.liveOwnerChanges.value ||
+            !nativeEngine.modelReady.value || !_recoveringOwner.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                val replacement = withContext(Dispatchers.Default) { nativeEngine.claimFreshLiveOwner() }
+                // Old epoch is retired before any local state is cleared.
+                synchronized(seenTrackIds) { seenTrackIds.clear() }
+                clearLocalCounter(LiveFrameStatus.WAITING)
+                _uiState.update { it.copy(isPaused = false) }
+                liveOwner.value = replacement
+            } finally {
+                _recoveringOwner.value = false
+            }
+        }
+    }
 
     fun processRgbaFrame(
         rgbaBuffer: ByteBuffer,
@@ -259,9 +290,10 @@ class LiveScanViewModel(
         }
     }
 
-    fun toggleBackend() {
+    fun toggleBackend(): Boolean {
         val nextGpu = !_uiState.value.isVulkanBackend
         val success = nativeEngine.runForModelEpoch(captureModelEpoch()) {
+            if (!_uiState.value.canSwitchBackend) return@runForModelEpoch false
             nativeEngine.setBackend(nextGpu)
         } == true
         if (success) {
@@ -272,6 +304,7 @@ class LiveScanViewModel(
                 )
             }
         }
+        return success
     }
 
     fun toggleResolution() {

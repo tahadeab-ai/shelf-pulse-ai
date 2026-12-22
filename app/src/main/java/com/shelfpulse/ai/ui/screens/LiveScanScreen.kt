@@ -348,7 +348,7 @@ fun LiveScanScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (!uiState.isVulkanBackend) Amber500 else Color.Transparent)
-                                .clickable { if (uiState.isVulkanBackend) viewModel.toggleBackend() }
+                                .clickable(enabled = uiState.canSwitchBackend) { if (uiState.isVulkanBackend) viewModel.toggleBackend() }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
@@ -362,7 +362,7 @@ fun LiveScanScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (uiState.isVulkanBackend) Cyan500 else Color.Transparent)
-                                .clickable { if (!uiState.isVulkanBackend) viewModel.toggleBackend() }
+                                .clickable(enabled = uiState.canSwitchBackend) { if (!uiState.isVulkanBackend) viewModel.toggleBackend() }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
@@ -414,9 +414,13 @@ fun LiveScanScreen(
                 }
             }
 
+            if (!uiState.canSwitchBackend) {
+                Text(stringResource(R.string.live_save_before_backend), color = Amber500, fontSize = 12.sp)
+            }
+
             TelemetryChip(
                 telemetry = uiState.telemetry,
-                onToggleBackend = { viewModel.toggleBackend() },
+                onToggleBackend = if (uiState.canSwitchBackend) ({ viewModel.toggleBackend(); Unit }) else null,
                 onToggleResolution = { viewModel.toggleResolution() }
             )
         }

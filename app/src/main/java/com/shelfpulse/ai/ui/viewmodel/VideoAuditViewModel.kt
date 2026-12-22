@@ -102,6 +102,16 @@ class VideoAuditViewModel(
     val savingDrafts: StateFlow<Set<Long>> = _savingDrafts.asStateFlow()
 
     internal fun captureModelEpoch(): Long? = nativeEngine.modelEpoch()
+    private val pickerAdmission = PickerAdmission()
+
+    @MainThread
+    internal fun beginPicker(): Boolean = pickerAdmission.begin(captureModelEpoch(), _uiState.value.generation)
+
+    @MainThread
+    internal fun consumePicker(): Long? = pickerAdmission.consume(captureModelEpoch(), _uiState.value.generation)
+
+    @MainThread
+    internal fun cancelPicker() = pickerAdmission.cancel()
     // A cancelled native inference can finish later. Serialize video runs so an old
     // frame cannot enter the shared native tracker after the new run resets it.
     private val auditMutex = Mutex()

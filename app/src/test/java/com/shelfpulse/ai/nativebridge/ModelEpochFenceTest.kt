@@ -92,6 +92,7 @@ class ModelEpochFenceTest {
         val old = fence.epochForOwner(firstOwner)!!
         val secondOwner = fence.claimFreshOwner({ resets++; true }, {})
         assertEquals(1, resets)
+        assertEquals(secondOwner, fence.liveOwner.value)
         assertNull(fence.epochForOwner(firstOwner))
         assertNotEquals(old, fence.epochForOwner(secondOwner))
         assertNull(fence.runIfCurrent(old) { error("retired tracker mutation") })

@@ -53,20 +53,26 @@ fun VideoAuditScreen(
 
     val screenLifetime = remember { CameraScreenLifetime() }
     DisposableEffect(Unit) { onDispose { screenLifetime.close() } }
-    var pickerEpoch by remember { mutableStateOf<Long?>(null) }
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        val epoch = pickerEpoch
-        pickerEpoch = null
+        val epoch = viewModel.consumePicker()
+        if (uri != null && epoch == null) {
+            android.widget.Toast.makeText(context, R.string.picker_selection_expired, android.widget.Toast.LENGTH_SHORT).show()
+        }
         if (uri != null && allowNewScan && screenLifetime.active && epoch != null) {
             viewModel.setVideoUri(context, uri, epoch)
         }
     }
     fun launchVideoPicker() {
         if (!allowNewScan || !screenLifetime.active) return
-        pickerEpoch = viewModel.captureModelEpoch() ?: return
-        videoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+        if (!viewModel.beginPicker()) return
+        try {
+            videoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+        } catch (_: RuntimeException) {
+            viewModel.cancelPicker()
+            android.widget.Toast.makeText(context, R.string.picker_selection_expired, android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     Box(

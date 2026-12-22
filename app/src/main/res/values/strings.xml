@@ -173,4 +173,7 @@
     <string name="model_init_failed_title">Model could not start</string>
     <string name="model_init_failed_msg">The model files are available, but the inference engine could not load them. Retry initialization before starting an audit.</string>
     <string name="model_retry">Retry initialization</string>
+    <string name="live_save_before_backend">Save or reset the paused count before changing CPU/GPU.</string>
+    <string name="live_owner_retired">This scan was retired by another app window. Reset the counter to begin a new scan; the previous count will be discarded.</string>
+    <string name="picker_selection_expired">Selection expired. Please select the file again.</string>
 </resources>

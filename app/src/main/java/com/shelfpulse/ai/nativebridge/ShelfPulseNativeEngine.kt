@@ -171,6 +171,8 @@ class ShelfPulseNativeEngine {
         return parseRawOutput(rawArray)
     }
 
+    internal val liveOwnerChanges get() = epochFence.liveOwner
+
     internal fun modelEpochForLiveOwner(owner: Long): Long? = epochFence.epochForOwner(owner)
 
     internal fun claimFreshLiveOwner(): Long =

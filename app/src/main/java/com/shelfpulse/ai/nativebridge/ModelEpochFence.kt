@@ -1,5 +1,8 @@
 package com.shelfpulse.ai.nativebridge
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
 /**
  * Native inference and tracker mutations belong to one loaded model epoch.
  * Retry replaces the JNI detector/tracker; a late call from the old epoch must
@@ -7,7 +10,8 @@ package com.shelfpulse.ai.nativebridge
  */
 internal class ModelEpochFence {
     private var nextEpoch = 0L
-    private var liveOwner = 0L
+    private val _liveOwner = MutableStateFlow(0L)
+    val liveOwner = _liveOwner.asStateFlow()
     // Short admission lock is never held across native inference or model loading.
     private val admissionLock = Any()
     private var transitioning = false
@@ -47,14 +51,16 @@ internal class ModelEpochFence {
      */
     @Synchronized
     fun claimFreshOwner(resetTracker: () -> Boolean, publish: (Boolean) -> Unit): Long {
-        val owner = synchronized(admissionLock) { ++liveOwner }
+        val owner = synchronized(admissionLock) {
+            (_liveOwner.value + 1).also { _liveOwner.value = it }
+        }
         // If already unavailable, subsequent initialization creates a fresh tracker.
         if (current != null) transition(replacesTracker = true, operation = resetTracker, publish = publish)
         return owner
     }
 
     fun epochForOwner(owner: Long): Long? = synchronized(admissionLock) {
-        current.takeIf { owner == liveOwner && !transitioning }
+        current.takeIf { owner == _liveOwner.value && !transitioning }
     }
 
     /** For short UI state admission only; never invoke JNI or wait for a worker here.

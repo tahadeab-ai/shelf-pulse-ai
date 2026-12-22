@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -76,8 +77,10 @@ class MainActivity : AppCompatActivity() {
 
         setContent {
             ShelfPulseTheme {
-                var selectedTab by remember { mutableStateOf(NavigationTab.SNAP_VERIFY) }
+                var selectedTab by rememberSaveable { mutableStateOf(NavigationTab.SNAP_VERIFY) }
                 val engineReady by app.nativeEngine.modelReady.collectAsState()
+                val liveOwnsTracker by liveViewModel.ownsTracker.collectAsState()
+                val recoveringLiveOwner by liveViewModel.recoveringOwner.collectAsState()
                 val snapCanSave by remember(snapViewModel) {
                     snapViewModel.uiState.map { it.canSaveResult }.distinctUntilChanged()
                 }.collectAsState(initial = snapViewModel.uiState.value.canSaveResult)
@@ -230,6 +233,21 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 )
                                 selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(snapViewModel)
+                                selectedTab == NavigationTab.LIVE_SCAN && !liveOwnsTracker -> Box(
+                                    Modifier.fillMaxSize(), contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        Modifier.padding(24.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(stringResource(R.string.live_owner_retired))
+                                        Button(
+                                            enabled = !recoveringLiveOwner,
+                                            onClick = { liveViewModel.recoverRetiredOwner() }
+                                        ) { Text(stringResource(R.string.btn_reset_counter)) }
+                                    }
+                                }
                                 selectedTab == NavigationTab.LIVE_SCAN -> LiveScanScreen(liveViewModel)
                                 else -> VideoAuditScreen(videoAuditViewModel)
                             }

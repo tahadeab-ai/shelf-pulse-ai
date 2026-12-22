@@ -1,0 +1,38 @@
+package com.shelfpulse.ai.ui.viewmodel
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class InventoryAdmissionTest {
+    @Test fun pausedValidTallyMustBeSavedOrResetBeforeBackendSwitch() {
+        val ready = LiveScanUiState(frameStatus = LiveFrameStatus.READY, cumulativeTrackCount = 3)
+        assertTrue(ready.canSwitchBackend)
+        assertFalse(ready.copy(isPaused = true).canSwitchBackend)
+        assertFalse(ready.copy(isPaused = true, cumulativeTrackCount = 0).canSwitchBackend)
+        assertTrue(ready.copy(isPaused = true, frameStatus = LiveFrameStatus.WAITING).canSwitchBackend)
+        assertTrue(ready.copy(isPaused = true, frameStatus = LiveFrameStatus.FAILED).canSwitchBackend)
+    }
+
+    @Test fun retainedPickerTicketIsOneShotAcrossScreenRecreation() {
+        val admission = PickerAdmission()
+        assertTrue(admission.begin(5, 2))
+        assertFalse(admission.begin(5, 2))
+        // Same retained owner, new screen: fresh epoch/generation still matches.
+        assertEquals(5L, admission.consume(5, 2))
+        assertNull(admission.consume(5, 2))
+        // A newly created owner (e.g. after process restart) has no ticket.
+        assertNull(PickerAdmission().consume(5, 2))
+    }
+
+    @Test fun staleModelOrDraftNeverAdmitsPickerOutput() {
+        val admission = PickerAdmission()
+        assertFalse(admission.begin(null, 1))
+        assertTrue(admission.begin(5, 1))
+        assertNull(admission.consume(6, 1))
+        assertTrue(admission.begin(6, 1))
+        assertNull(admission.consume(6, 2))
+        assertTrue(admission.begin(6, 2))
+        admission.cancel()
+        assertNull(admission.consume(6, 2))
+    }
+}
