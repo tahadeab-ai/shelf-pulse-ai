@@ -168,7 +168,10 @@ jobs:
               exit "$status"
             fi
             adb logcat -d -v brief -s ShelfPulseNative:I ShelfPulseStartupQA:I > "$proof"
-            grep -Fx 'OK (1 test)' "$report"
+            if ! grep -Fx 'OK (1 test)' "$report"; then
+              tail -n 80 "$proof"
+              exit 1
+            fi
             python3 - "$proof" "$language" <<'PYTHON'
           import sys
           p, lang = sys.argv[1:]

@@ -221,8 +221,15 @@ class ShelfPulseModelStartupTest {
         check(device.wait(Until.hasObject(text(R.string.btn_save_session).enabled(true)), 15_000))
         check(!device.hasObject(desc(R.string.btn_capture)))
         check(snap.uiState.value == photo)
-        check(!device.hasObject(text(R.string.btn_retake).enabled(true)))
-        check(!device.hasObject(text(R.string.btn_import_photo).enabled(true)))
+        // Compose may expose an enabled Text descendant inside a disabled
+        // button; exercise the actual tap and assert no new scan/navigation.
+        for (resource in listOf(R.string.btn_retake, R.string.btn_import_photo)) {
+            checkNotNull(device.wait(Until.findObject(text(resource)), 5_000)).click()
+            device.waitForIdle()
+            SystemClock.sleep(300)
+            check(device.currentPackageName == app.packageName && snap.uiState.value == photo)
+            check(device.hasObject(text(R.string.btn_save_session).enabled(true)))
+        }
         checkNotNull(device.findObject(text(R.string.btn_save_session).enabled(true))).click()
         checkNotNull(device.wait(Until.findObject(text(R.string.btn_save).enabled(true)), 10_000)).click()
         await("photo save while engine failed") {
@@ -234,7 +241,11 @@ class ShelfPulseModelStartupTest {
         check(device.wait(Until.hasObject(text(R.string.model_init_failed_title)), 15_000))
         check(device.wait(Until.hasObject(text(R.string.btn_save_session).enabled(true)), 15_000))
         check(video.uiState.value == completedVideo)
-        check(!device.hasObject(text(R.string.btn_import_video).enabled(true)))
+        checkNotNull(device.wait(Until.findObject(text(R.string.btn_import_video)), 5_000)).click()
+        device.waitForIdle()
+        SystemClock.sleep(300)
+        check(device.currentPackageName == app.packageName && video.uiState.value == completedVideo)
+        check(device.hasObject(text(R.string.btn_save_session).enabled(true)))
         checkNotNull(device.findObject(text(R.string.btn_save_session).enabled(true))).click()
         checkNotNull(device.wait(Until.findObject(text(R.string.btn_save).enabled(true)), 10_000)).click()
         await("video save while engine failed") {
