@@ -1,0 +1,684 @@
+package com.shelfpulse.ai
+
+import android.app.LocaleManager
+import android.app.Activity
+import android.app.Application
+import android.os.Bundle
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.content.Intent
+import android.content.res.Configuration
+import android.os.Build
+import android.os.LocaleList
+import android.util.Log
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import java.nio.ByteBuffer
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import com.shelfpulse.ai.ui.MainActivity
+import com.shelfpulse.ai.ui.viewmodel.LiveScanViewModel
+import com.shelfpulse.ai.ui.viewmodel.SnapVerifyViewModel
+import com.shelfpulse.ai.ui.viewmodel.VideoAuditViewModel
+import java.security.MessageDigest
+import com.shelfpulse.ai.data.db.InventoryDao
+import com.shelfpulse.ai.data.db.InventorySessionEntity
+import com.shelfpulse.ai.data.db.ShelfScanRecordEntity
+import com.shelfpulse.ai.data.repository.InventoryRepository
+import com.shelfpulse.ai.ui.viewmodel.PhotoScanStatus
+import com.shelfpulse.ai.ui.viewmodel.VideoAuditStatus
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.io.InputStream
+import java.util.concurrent.atomic.AtomicReference
+import java.io.File
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ShelfPulseModelStartupTest {
+    @Test
+    fun nativeLoadFailureBlocksAuditUntilRealRetrySucceeds() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext
+        check(app.packageName == "com.shelfpulse.ai.emulator")
+        check(!com.shelfpulse.ai.data.sync.SyncPreferences(app).getSyncConfig().enabled)
+        check(Build.VERSION.SDK_INT >= 33)
+        val language = InstrumentationRegistry.getArguments().getString("startupLocale")
+        check(language == "en" || language == "ar")
+        val locales = LocaleList.forLanguageTags(language!!)
+        checkNotNull(app.getSystemService(LocaleManager::class.java)).applicationLocales = locales
+        val localized = app.createConfigurationContext(
+            Configuration(app.resources.configuration).apply { setLocales(locales) }
+        )
+        val device = UiDevice.getInstance(instrumentation)
+        fun text(resource: Int) = By.text(localized.getString(resource)).pkg(app.packageName)
+        fun desc(resource: Int) = By.desc(localized.getString(resource)).pkg(app.packageName)
+        fun clickTab(resource: Int) {
+            checkNotNull(device.wait(Until.findObject(text(resource)), 10_000)).click()
+            val deadline = android.os.SystemClock.uptimeMillis() + 5_000
+            while (android.os.SystemClock.uptimeMillis() < deadline) {
+                var node = device.findObject(text(resource))
+                while (node != null) {
+                    if (node.isSelected) return
+                    node = node.parent
+                }
+                android.os.SystemClock.sleep(100)
+            }
+            error("Navigation tab did not become selected: " + localized.getString(resource))
+        }
+        fun assertScanBlockedAndHistoryWorks() {
+            for (tab in listOf(R.string.tab_snap_verify, R.string.tab_live_scan, R.string.tab_video_audit)) {
+                clickTab(tab)
+                check(device.wait(Until.hasObject(text(R.string.model_init_failed_title)), 15_000))
+                check(!device.hasObject(desc(R.string.btn_capture)))
+                check(!device.hasObject(desc(R.string.btn_import_photo)))
+                check(!device.hasObject(text(R.string.btn_import_video)))
+            }
+            clickTab(R.string.tab_history)
+            check(device.wait(Until.hasObject(text(R.string.history_title)), 15_000))
+            check(!device.hasObject(text(R.string.model_init_failed_title)))
+            clickTab(R.string.tab_snap_verify)
+            check(device.wait(Until.hasObject(text(R.string.model_init_failed_title)), 15_000))
+        }
+        fun launchFreshActivity(): MainActivity = instrumentation.startActivitySync(
+            Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        ) as MainActivity
+        fun await(label: String, timeoutMs: Long = 20_000, predicate: () -> Boolean) {
+            val deadline = SystemClock.uptimeMillis() + timeoutMs
+            while (SystemClock.uptimeMillis() < deadline) {
+                if (predicate()) return
+                SystemClock.sleep(100)
+            }
+            error("Timed out: $label")
+        }
+        fun retryAndCheck(hasPhotoDraft: Boolean = false) {
+            checkNotNull(device.wait(Until.findObject(text(R.string.model_retry).enabled(true)), 10_000)).click()
+            if (hasPhotoDraft) {
+                check(device.wait(Until.hasObject(text(R.string.btn_save_session).enabled(true)), 45_000))
+            } else {
+                check(device.wait(Until.hasObject(desc(R.string.btn_import_photo)), 45_000))
+            }
+            check(!device.hasObject(text(R.string.model_init_failed_title)))
+        }
+        fun digest(input: InputStream): String = input.use {
+            val md = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(64 * 1024)
+            var n = it.read(buffer)
+            while (n >= 0) {
+                if (n > 0) md.update(buffer, 0, n)
+                n = it.read(buffer)
+            }
+            md.digest().joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
+        }
+
+        // Only the disposable emulator package's private test files are modified.
+        // A nonempty invalid parameter magic must fail NCNN loading after asset
+        // path preparation, rather than exercising the missing-file branch.
+        val models = File(app.filesDir, "models").apply { mkdirs() }
+        val param = File(models, "model.ncnn.param")
+        val bin = File(models, "model.ncnn.bin")
+        param.writeText("0\n")
+        bin.writeBytes(byteArrayOf(0))
+        @Suppress("DEPRECATION")
+        val version = app.packageManager.getPackageInfo(app.packageName, 0).versionCode
+        check(app.getSharedPreferences("model_asset_prefs", 0).edit()
+            .putInt("extracted_version_code", version).commit())
+
+        val activity = launchFreshActivity()
+        check(device.wait(Until.hasObject(text(R.string.model_init_failed_title)), 30_000)) {
+            "Native load failure was not shown in the selected language"
+        }
+        assertScanBlockedAndHistoryWorks()
+        Log.i("ShelfPulseStartupQA", "startup=$language native_failure_history_accessible_scan_blocked")
+
+        // Leave both nonempty corrupt fixture files in place. Retry must restore
+        // the bundled files itself, not depend on the test deleting them.
+        check(param.readText() == "0\n")
+        check(bin.readBytes().contentEquals(byteArrayOf(0)))
+        retryAndCheck()
+        fun verifyPackagedFiles() {
+            for ((file, assetName) in listOf(param to "model.ncnn.param", bin to "model.ncnn.bin")) {
+                check(digest(file.inputStream()) == digest(app.assets.open("models/$assetName")))
+            }
+        }
+        verifyPackagedFiles()
+        val engine = (app.applicationContext as ShelfPulseApplication).nativeEngine
+        check(engine.modelReady.value)
+        Log.i("ShelfPulseStartupQA", "startup=$language retry_restored_model_audit_visible")
+
+        // Create a real, unsaved photo review with a manual marker, and a completed
+        // real video audit using only synthetic local test content.
+        lateinit var snap: SnapVerifyViewModel
+        lateinit var live: LiveScanViewModel
+        lateinit var video: VideoAuditViewModel
+        instrumentation.runOnMainSync {
+            val owners = ViewModelProvider(activity)
+            snap = owners[SnapVerifyViewModel::class.java]
+            live = owners[LiveScanViewModel::class.java]
+            video = owners[VideoAuditViewModel::class.java]
+            val synthetic = Bitmap.createBitmap(640, 640, Bitmap.Config.ARGB_8888)
+            synthetic.eraseColor(Color.rgb(75, 95, 115))
+            check(snap.processImportedBitmap(synthetic, snap.captureModelEpoch()))
+        }
+        await("completed photo inference", 30_000) { snap.uiState.value.canSaveResult }
+        instrumentation.runOnMainSync { snap.addManualMarker(0.5f, 0.5f) }
+        val photo = snap.uiState.value
+        check(photo.detections.any { it.isManualMarker } && !photo.isSaved)
+
+        val shortVideo = File(app.cacheDir, "synthetic-short.mp4")
+        val longVideo = File(app.cacheDir, "synthetic-long.mp4")
+        check(shortVideo.length() > 0 && longVideo.length() > 0)
+        instrumentation.runOnMainSync { video.setVideoUri(app, Uri.fromFile(shortVideo)) }
+        await("video metadata") { video.uiState.value.canStart }
+        instrumentation.runOnMainSync { video.startAudit(app) }
+        await("completed short synthetic video", 45_000) { video.uiState.value.canSave }
+        val completedVideo = video.uiState.value
+
+        // Actual CameraX opens the disposable back camera while Live Scan is
+        // visible. On an engine failure the active Activity remains, but the
+        // screen's owned camera use cases must be released.
+        val manager = app.getSystemService(CameraManager::class.java)
+        val backId = manager.cameraIdList.first {
+            manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) ==
+                CameraCharacteristics.LENS_FACING_BACK
+        }
+        val available = AtomicReference<Boolean?>(null)
+        val callback = object : CameraManager.AvailabilityCallback() {
+            override fun onCameraAvailable(cameraId: String) { if (cameraId == backId) available.set(true) }
+            override fun onCameraUnavailable(cameraId: String) { if (cameraId == backId) available.set(false) }
+        }
+        manager.registerAvailabilityCallback(callback, Handler(Looper.getMainLooper()))
+        val retiredEpoch = engine.modelEpoch() ?: error("Missing initial epoch")
+        val retiredDetector = checkNotNull(snap.captureModelEpoch())
+        try {
+            await("back camera idle before Live") { available.get() == true }
+            clickTab(R.string.tab_live_scan)
+            await("real camera bound in Live Scan") { available.get() == false }
+            param.writeText("0\n")
+            check(!engine.setBackend(false))
+            check(!engine.modelReady.value)
+            check(device.wait(Until.hasObject(text(R.string.model_init_failed_title)), 15_000))
+            await("back camera released on diagnostic") { available.get() == true }
+            Log.i("ShelfPulseStartupQA", "startup=$language camera_released_while_activity_alive")
+        } finally {
+            manager.unregisterAvailabilityCallback(callback)
+        }
+        // Completed draft review is available even though the failed engine
+        // cannot capture/re-analyze. Exercise the actual UI save buttons against
+        // the disposable emulator database; no sync configuration or real data.
+        val repository = (app.applicationContext as ShelfPulseApplication).repository
+        val dao = (app.applicationContext as ShelfPulseApplication).database.inventoryDao()
+        fun sessions() = runBlocking { withTimeout(5_000) { repository.allSessions.first() } }
+        val before = sessions().map { it.id }.toSet()
+        clickTab(R.string.tab_snap_verify)
+        check(device.wait(Until.hasObject(text(R.string.model_init_failed_title)), 15_000))
+        check(device.wait(Until.hasObject(text(R.string.btn_save_session).enabled(true)), 15_000))
+        check(!device.hasObject(desc(R.string.btn_capture)))
+        check(snap.uiState.value == photo)
+        // Compose may expose an enabled Text descendant inside a disabled
+        // button; exercise the actual tap and assert no new scan/navigation.
+        for (resource in listOf(R.string.btn_retake, R.string.btn_import_photo)) {
+            checkNotNull(device.wait(Until.findObject(text(resource)), 5_000)).click()
+            device.waitForIdle()
+            SystemClock.sleep(300)
+            check(device.currentPackageName == app.packageName && snap.uiState.value == photo)
+            check(device.hasObject(text(R.string.btn_save_session).enabled(true)))
+        }
+        checkNotNull(device.findObject(text(R.string.btn_save_session).enabled(true))).click()
+        checkNotNull(device.wait(Until.findObject(text(R.string.btn_save).enabled(true)), 10_000)).click()
+        await("photo save while engine failed") {
+            snap.uiState.value.scanStatus == PhotoScanStatus.IDLE &&
+                sessions().any { it.id !in before && it.mode.startsWith("SNAP_VERIFY") }
+        }
+        check(!engine.modelReady.value)
+        clickTab(R.string.tab_video_audit)
+        check(device.wait(Until.hasObject(text(R.string.model_init_failed_title)), 15_000))
+        check(device.wait(Until.hasObject(text(R.string.btn_save_session).enabled(true)), 15_000))
+        check(video.uiState.value == completedVideo)
+        checkNotNull(device.wait(Until.findObject(text(R.string.btn_import_video)), 5_000)).click()
+        device.waitForIdle()
+        SystemClock.sleep(300)
+        check(device.currentPackageName == app.packageName && video.uiState.value == completedVideo)
+        check(device.hasObject(text(R.string.btn_save_session).enabled(true)))
+        checkNotNull(device.findObject(text(R.string.btn_save_session).enabled(true))).click()
+        checkNotNull(device.wait(Until.findObject(text(R.string.btn_save).enabled(true)), 10_000)).click()
+        await("video save while engine failed") {
+            video.uiState.value.auditStatus == VideoAuditStatus.IDLE &&
+                sessions().any { it.id !in before && it.mode == "VIDEO_AUDIT" }
+        }
+        val committed = sessions().filter { it.id !in before }
+        check(committed.size == 2 && committed.all { it.syncStatus == "LOCAL_ONLY" })
+        check(committed.single { it.mode.startsWith("SNAP_VERIFY") }.totalCount == photo.totalCountWithDepth)
+        check(committed.single { it.mode == "VIDEO_AUDIT" }.totalCount == completedVideo.totalCountWithDepth)
+        check(!engine.modelReady.value)
+        Log.i("ShelfPulseStartupQA", "startup=$language completed_drafts_saved_while_engine_failed")
+        assertScanBlockedAndHistoryWorks()
+        Log.i("ShelfPulseStartupQA", "startup=$language backend_failure_history_accessible_scan_blocked")
+        retryAndCheck()
+        verifyPackagedFiles()
+        check(engine.modelReady.value && engine.modelEpoch() != retiredEpoch)
+        instrumentation.runOnMainSync {
+            val owners = ViewModelProvider(activity)
+            check(owners[SnapVerifyViewModel::class.java] === snap)
+            check(owners[LiveScanViewModel::class.java] === live)
+            check(owners[VideoAuditViewModel::class.java] === video)
+            val stale = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+            val state = snap.uiState.value
+            check(!snap.processCapturedBitmap(stale, retiredDetector))
+            check(snap.uiState.value == state)
+            stale.recycle()
+        }
+        var staleRan = false
+        check(engine.runForModelEpoch(retiredEpoch) { staleRan = true; engine.resetTracker() } == null)
+        check(!staleRan && !live.uiState.value.canSaveLiveResult)
+        Log.i("ShelfPulseStartupQA", "startup=$language stale_capture_and_tracker_epoch_rejected")
+
+        // Deterministically pause only the DAO save boundary, then delegate
+        // to the actual emulator Room DAO after a newer real draft exists.
+        class PausingDao(private val real: InventoryDao) : InventoryDao by real {
+            val entered = CompletableDeferred<Unit>()
+            val resume = CompletableDeferred<Unit>()
+            override suspend fun saveFullSession(session: InventorySessionEntity, records: List<ShelfScanRecordEntity>): Long {
+                entered.complete(Unit)
+                resume.await()
+                return real.saveFullSession(session, records)
+            }
+        }
+        fun awaitGate(gate: PausingDao) = runBlocking { withTimeout(10_000) { gate.entered.await() } }
+        val photoGate = PausingDao(dao)
+        lateinit var delayedSnap: SnapVerifyViewModel
+        val photoDone = CompletableDeferred<Long>()
+        instrumentation.runOnMainSync {
+            delayedSnap = SnapVerifyViewModel(engine, InventoryRepository(photoGate))
+            val a = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
+            check(delayedSnap.processImportedBitmap(a, delayedSnap.captureModelEpoch()))
+        }
+        await("photo A ready") { delayedSnap.uiState.value.canSaveResult }
+        try {
+            instrumentation.runOnMainSync {
+                delayedSnap.addManualMarker(0.5f, 0.5f)
+                check(delayedSnap.saveSession("QA delayed photo A $language", "") { photoDone.complete(it) })
+            }
+            awaitGate(photoGate)
+            instrumentation.runOnMainSync {
+                check(delayedSnap.uiState.value.generation in delayedSnap.savingDrafts.value)
+                delayedSnap.setDepthMultiplier(2)
+                check(!delayedSnap.saveSession("QA rejected duplicate photo", "") { error("duplicate persisted") })
+                delayedSnap.reset()
+                val b = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+                check(delayedSnap.processImportedBitmap(b, delayedSnap.captureModelEpoch()))
+            }
+            await("photo B ready") { delayedSnap.uiState.value.canSaveResult }
+            val b = delayedSnap.uiState.value
+            photoGate.resume.complete(Unit)
+            val aId = runBlocking { withTimeout(10_000) { photoDone.await() } }
+            check(sessions().any { it.id == aId && it.shelfLocation == "QA delayed photo A $language" })
+            check(delayedSnap.uiState.value == b)
+        } finally {
+            photoGate.resume.complete(Unit)
+            instrumentation.runOnMainSync { delayedSnap.reset() }
+        }
+        Log.i("ShelfPulseStartupQA", "startup=$language delayed_photo_save_preserved_new_draft")
+        val videoGate = PausingDao(dao)
+        lateinit var delayedVideo: VideoAuditViewModel
+        val videoDone = CompletableDeferred<Long>()
+        instrumentation.runOnMainSync {
+            delayedVideo = VideoAuditViewModel(engine, InventoryRepository(videoGate))
+            delayedVideo.setVideoUri(app, Uri.fromFile(shortVideo))
+        }
+        await("video A metadata") { delayedVideo.uiState.value.canStart }
+        instrumentation.runOnMainSync { delayedVideo.startAudit(app) }
+        await("video A ready", 45_000) { delayedVideo.uiState.value.canSave }
+        try {
+            instrumentation.runOnMainSync {
+                check(delayedVideo.saveSession("QA delayed video A $language", "") { videoDone.complete(it) })
+            }
+            awaitGate(videoGate)
+            instrumentation.runOnMainSync {
+                check(delayedVideo.uiState.value.generation in delayedVideo.savingDrafts.value)
+                delayedVideo.setDepthMultiplier(2)
+                check(!delayedVideo.saveSession("QA rejected duplicate video", "") { error("duplicate persisted") })
+                delayedVideo.setVideoUri(app, Uri.fromFile(longVideo))
+            }
+            await("video B metadata") { delayedVideo.uiState.value.canStart }
+            instrumentation.runOnMainSync {
+                delayedVideo.startAudit(app)
+                check(delayedVideo.uiState.value.isAuditing)
+            }
+            val bGeneration = delayedVideo.uiState.value.generation
+            videoGate.resume.complete(Unit)
+            val aId = runBlocking { withTimeout(10_000) { videoDone.await() } }
+            check(sessions().any { it.id == aId && it.shelfLocation == "QA delayed video A $language" })
+            check(delayedVideo.uiState.value.generation == bGeneration)
+            check(delayedVideo.uiState.value.videoUri == Uri.fromFile(longVideo))
+            check(delayedVideo.uiState.value.auditStatus in listOf(VideoAuditStatus.RUNNING, VideoAuditStatus.COMPLETE))
+        } finally {
+            videoGate.resume.complete(Unit)
+            instrumentation.runOnMainSync { delayedVideo.cancelAudit() }
+            runBlocking { withTimeout(10_000) { delayedVideo.awaitRetiredAudit() } }
+        }
+        Log.i("ShelfPulseStartupQA", "startup=$language delayed_video_save_preserved_new_audit")
+
+        // A picker opened while the exact draft is saving must survive its
+        // successful cleanup once, preserving the detector token.
+        val pendingPhotoGate = PausingDao(dao)
+        lateinit var pendingSnap: SnapVerifyViewModel
+        val pendingPhotoDone = CompletableDeferred<Long>()
+        instrumentation.runOnMainSync {
+            pendingSnap = SnapVerifyViewModel(engine, InventoryRepository(pendingPhotoGate))
+            val a = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
+            check(pendingSnap.processImportedBitmap(a, pendingSnap.captureModelEpoch()))
+        }
+        await("pending-picker photo ready") { pendingSnap.uiState.value.canSaveResult }
+        try {
+            val detector = checkNotNull(pendingSnap.captureModelEpoch())
+            instrumentation.runOnMainSync {
+                check(pendingSnap.saveSession("QA pending picker photo $language", "") { pendingPhotoDone.complete(it) })
+            }
+            awaitGate(pendingPhotoGate)
+            instrumentation.runOnMainSync { check(pendingSnap.beginPicker()) }
+            pendingPhotoGate.resume.complete(Unit)
+            val id = runBlocking { withTimeout(10_000) { pendingPhotoDone.await() } }
+            check(sessions().any { it.id == id && it.syncStatus == "LOCAL_ONLY" })
+            instrumentation.runOnMainSync {
+                check(pendingSnap.uiState.value.capturedBitmap == null)
+                val original = pendingSnap.consumePicker()
+                check(original == detector && pendingSnap.consumePicker() == null)
+                val imported = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+                check(pendingSnap.processImportedBitmap(imported, original))
+            }
+            await("photo result from retained picker") { pendingSnap.uiState.value.canSaveResult }
+        } finally { pendingPhotoGate.resume.complete(Unit) }
+
+        val pendingVideoGate = PausingDao(dao)
+        lateinit var pendingVideo: VideoAuditViewModel
+        val pendingVideoDone = CompletableDeferred<Long>()
+        instrumentation.runOnMainSync {
+            pendingVideo = VideoAuditViewModel(engine, InventoryRepository(pendingVideoGate))
+            pendingVideo.setVideoUri(app, Uri.fromFile(shortVideo))
+        }
+        await("pending-picker video metadata") { pendingVideo.uiState.value.canStart }
+        instrumentation.runOnMainSync { pendingVideo.startAudit(app) }
+        await("pending-picker video ready", 45_000) { pendingVideo.uiState.value.canSave }
+        try {
+            val detector = checkNotNull(pendingVideo.captureModelEpoch())
+            instrumentation.runOnMainSync {
+                check(pendingVideo.saveSession("QA pending picker video $language", "") { pendingVideoDone.complete(it) })
+            }
+            awaitGate(pendingVideoGate)
+            instrumentation.runOnMainSync { check(pendingVideo.beginPicker()) }
+            pendingVideoGate.resume.complete(Unit)
+            val id = runBlocking { withTimeout(10_000) { pendingVideoDone.await() } }
+            check(sessions().any { it.id == id && it.syncStatus == "LOCAL_ONLY" })
+            instrumentation.runOnMainSync {
+                check(pendingVideo.uiState.value.videoUri == null)
+                val original = pendingVideo.consumePicker()
+                check(original == detector && pendingVideo.consumePicker() == null)
+                pendingVideo.setVideoUri(app, Uri.fromFile(longVideo), original)
+            }
+            await("video metadata from retained picker") { pendingVideo.uiState.value.canStart }
+            check(pendingVideo.uiState.value.videoUri == Uri.fromFile(longVideo))
+        } finally { pendingVideoGate.resume.complete(Unit) }
+        Log.i("ShelfPulseStartupQA", "startup=$language picker_survives_exact_saved_draft_clear")
+
+        // A save can be committed while its Activity-scoped ViewModel is
+        // cleared. Pause after the actual Room transaction, then clear the
+        // ViewModelStore. Only the synthetic callback is observed; sync is off.
+        class CommittedDao(private val real: InventoryDao) : InventoryDao by real {
+            val committedSessionId = CompletableDeferred<Long>()
+            val resume = CompletableDeferred<Unit>()
+            override suspend fun saveFullSession(session: InventorySessionEntity, records: List<ShelfScanRecordEntity>): Long {
+                val id = real.saveFullSession(session, records)
+                this.committedSessionId.complete(id)
+                resume.await()
+                return id
+            }
+        }
+        fun newOwner(): ViewModelStoreOwner = object : ViewModelStoreOwner {
+            override val viewModelStore = ViewModelStore()
+        }
+        val photoOwner = newOwner()
+        val committedPhotoDao = CommittedDao(dao)
+        lateinit var clearSnap: SnapVerifyViewModel
+        val clearPhotoDone = CompletableDeferred<Long>()
+        instrumentation.runOnMainSync {
+            clearSnap = ViewModelProvider(photoOwner, viewModelFactory {
+                initializer { SnapVerifyViewModel(engine, InventoryRepository(committedPhotoDao)) }
+            })[SnapVerifyViewModel::class.java]
+            val bitmap = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
+            check(clearSnap.processImportedBitmap(bitmap, clearSnap.captureModelEpoch()))
+        }
+        await("clear-photo ready") { clearSnap.uiState.value.canSaveResult }
+        try {
+            instrumentation.runOnMainSync {
+                check(clearSnap.saveSession("QA committed photo $language", "") { clearPhotoDone.complete(it) })
+            }
+            val id = runBlocking { withTimeout(10_000) { committedPhotoDao.committedSessionId.await() } }
+            check(sessions().any { it.id == id && it.syncStatus == "LOCAL_ONLY" })
+            instrumentation.runOnMainSync { photoOwner.viewModelStore.clear() }
+            committedPhotoDao.resume.complete(Unit)
+            check(runBlocking { withTimeout(10_000) { clearPhotoDone.await() } } == id)
+        } finally { committedPhotoDao.resume.complete(Unit) }
+        val videoOwner = newOwner()
+        val committedVideoDao = CommittedDao(dao)
+        lateinit var clearVideo: VideoAuditViewModel
+        val clearVideoDone = CompletableDeferred<Long>()
+        instrumentation.runOnMainSync {
+            clearVideo = ViewModelProvider(videoOwner, viewModelFactory {
+                initializer { VideoAuditViewModel(engine, InventoryRepository(committedVideoDao)) }
+            })[VideoAuditViewModel::class.java]
+            clearVideo.setVideoUri(app, Uri.fromFile(shortVideo))
+        }
+        await("clear-video metadata") { clearVideo.uiState.value.canStart }
+        instrumentation.runOnMainSync { clearVideo.startAudit(app) }
+        await("clear-video ready", 45_000) { clearVideo.uiState.value.canSave }
+        try {
+            instrumentation.runOnMainSync {
+                check(clearVideo.saveSession("QA committed video $language", "") { clearVideoDone.complete(it) })
+            }
+            val id = runBlocking { withTimeout(10_000) { committedVideoDao.committedSessionId.await() } }
+            check(sessions().any { it.id == id && it.syncStatus == "LOCAL_ONLY" })
+            instrumentation.runOnMainSync { videoOwner.viewModelStore.clear() }
+            committedVideoDao.resume.complete(Unit)
+            check(runBlocking { withTimeout(10_000) { clearVideoDone.await() } } == id)
+        } finally { committedVideoDao.resume.complete(Unit) }
+        Log.i("ShelfPulseStartupQA", "startup=$language committed_save_callback_survives_owner_clear")
+
+        // A second actual native frame in the same epoch, even with no
+        // detection, must not be destructively reset by an older saved tally.
+        val liveGate = PausingDao(dao)
+        lateinit var delayedLive: LiveScanViewModel
+        val liveDone = CompletableDeferred<Long>()
+        instrumentation.runOnMainSync { delayedLive = LiveScanViewModel(engine, InventoryRepository(liveGate)) }
+        val pixels = ByteBuffer.allocateDirect(320 * 320 * 4).apply {
+            repeat(320 * 320) { put(0x70.toByte()); put(0x70.toByte()); put(0x70.toByte()); put(0xff.toByte()) }
+            rewind()
+        }
+        val sameEpoch = checkNotNull(delayedLive.captureModelEpoch())
+        delayedLive.processRgbaFrame(pixels, 320, 320, 1280, 0, sameEpoch)
+        check(delayedLive.uiState.value.canSaveLiveResult)
+        instrumentation.runOnMainSync {
+            delayedLive.togglePause()
+            val frozen = delayedLive.uiState.value
+            check(frozen.isPaused && frozen.canSaveLiveResult && !frozen.canSwitchBackend)
+            check(!delayedLive.toggleBackend())
+            check(engine.modelReady.value && delayedLive.captureModelEpoch() == sameEpoch)
+            check(delayedLive.uiState.value == frozen)
+            delayedLive.togglePause()
+        }
+        Log.i("ShelfPulseStartupQA", "startup=$language paused_valid_tally_blocks_backend_switch")
+        try {
+            instrumentation.runOnMainSync {
+                delayedLive.saveSession("QA delayed live A $language", "", resetAfterSave = true) { liveDone.complete(it) }
+            }
+            awaitGate(liveGate)
+            pixels.rewind()
+            delayedLive.processRgbaFrame(pixels, 320, 320, 1280, 0, sameEpoch)
+            val later = delayedLive.uiState.value
+            check(later.canSaveLiveResult && delayedLive.captureModelEpoch() == sameEpoch)
+            liveGate.resume.complete(Unit)
+            val id = runBlocking { withTimeout(10_000) { liveDone.await() } }
+            check(sessions().any { it.id == id && it.syncStatus == "LOCAL_ONLY" })
+            check(delayedLive.uiState.value == later)
+        } finally { liveGate.resume.complete(Unit) }
+        Log.i("ShelfPulseStartupQA", "startup=$language delayed_live_save_preserved_later_native_frame")
+
+        // A real active Video Audit must become non-saveable when a new reload
+        // fails. Retry is never allowed to re-enter using its previous epoch.
+        instrumentation.runOnMainSync { video.setVideoUri(app, Uri.fromFile(longVideo)) }
+        await("long video metadata") { video.uiState.value.canStart }
+        instrumentation.runOnMainSync {
+            video.startAudit(app)
+            check(video.uiState.value.isAuditing)
+        }
+        param.writeText("0\n")
+        check(!engine.setBackend(false))
+        check(!engine.modelReady.value)
+        await("old video cancelled or failed") { !video.uiState.value.isAuditing && !video.uiState.value.canSave }
+        assertScanBlockedAndHistoryWorks()
+        check(!video.uiState.value.canSave)
+        Log.i("ShelfPulseStartupQA", "startup=$language active_video_retired_no_save")
+
+        // Same-process Activity recreation must reattempt loading rather than
+        // interpreting cached readiness as current. The corrupt file remains.
+        launchFreshActivity()
+        check(device.wait(Until.hasObject(text(R.string.model_init_failed_title)), 30_000))
+        check(!engine.modelReady.value)
+        assertScanBlockedAndHistoryWorks()
+        Log.i("ShelfPulseStartupQA", "startup=$language recreated_after_backend_failure")
+        check(param.readText() == "0\n")
+        retryAndCheck()
+        verifyPackagedFiles()
+        check(engine.modelReady.value)
+        Log.i("ShelfPulseStartupQA", "startup=$language backend_retry_restored_model")
+
+        // Finish and create a genuinely new Activity with the same ready
+        // process. Unlike configuration recreation this gets a fresh owner.
+        val warmActivity = launchFreshActivity()
+        check(device.wait(Until.hasObject(desc(R.string.btn_import_photo)), 45_000))
+        lateinit var warmOwner: LiveScanViewModel
+        instrumentation.runOnMainSync { warmOwner = ViewModelProvider(warmActivity)[LiveScanViewModel::class.java] }
+        val warmEpoch = warmOwner.captureModelEpoch() ?: error("Missing warm epoch")
+        Log.i("ShelfPulseStartupQA", "startup=$language warm_owner_replacement_start")
+        val nextActivity = launchFreshActivity()
+        check(device.wait(Until.hasObject(desc(R.string.btn_import_photo)), 45_000))
+        lateinit var nextOwner: LiveScanViewModel
+        instrumentation.runOnMainSync { nextOwner = ViewModelProvider(nextActivity)[LiveScanViewModel::class.java] }
+        check(nextOwner !== warmOwner && engine.modelReady.value)
+        val nextEpoch = nextOwner.captureModelEpoch() ?: error("Missing replacement epoch")
+        check(warmOwner.captureModelEpoch() == null && nextEpoch != warmEpoch)
+        check(engine.runForModelEpoch(warmEpoch) { error("retired owner still mutates tracker") } == null)
+        check(!nextOwner.uiState.value.canSaveLiveResult)
+        Log.i("ShelfPulseStartupQA", "startup=$language warm_new_activity_retires_old_tracker_owner")
+
+        // Same-process recreation must preserve one-shot picker admission in
+        // the retained ViewModel, never grant such a ticket to a new owner.
+        val application = app.applicationContext as ShelfPulseApplication
+        lateinit var retainedSnap: SnapVerifyViewModel
+        val recreated = CompletableDeferred<MainActivity>()
+        val callbacks = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(a: Activity, state: Bundle?) {}
+            override fun onActivityStarted(a: Activity) {}
+            override fun onActivityResumed(a: Activity) {
+                if (a is MainActivity && a !== nextActivity) recreated.complete(a)
+            }
+            override fun onActivityPaused(a: Activity) {}
+            override fun onActivityStopped(a: Activity) {}
+            override fun onActivitySaveInstanceState(a: Activity, state: Bundle) {}
+            override fun onActivityDestroyed(a: Activity) {}
+        }
+        instrumentation.runOnMainSync {
+            retainedSnap = ViewModelProvider(nextActivity)[SnapVerifyViewModel::class.java]
+            check(retainedSnap.beginPicker())
+            application.registerActivityLifecycleCallbacks(callbacks)
+            nextActivity.recreate()
+        }
+        val recreatedActivity = try { runBlocking { withTimeout(15_000) { recreated.await() } } }
+            finally { instrumentation.runOnMainSync { application.unregisterActivityLifecycleCallbacks(callbacks) } }
+        check(device.wait(Until.hasObject(desc(R.string.btn_import_photo)), 45_000))
+        instrumentation.runOnMainSync {
+            val owners = ViewModelProvider(recreatedActivity)
+            check(owners[SnapVerifyViewModel::class.java] === retainedSnap)
+            check(owners[LiveScanViewModel::class.java] === nextOwner)
+            check(retainedSnap.consumePicker() == engine.detectorEpoch())
+            check(retainedSnap.consumePicker() == null)
+        }
+        Log.i("ShelfPulseStartupQA", "startup=$language picker_ticket_retained_across_activity_recreation")
+
+        // A complete paused tally remains a valid local-only review if a
+        // separate live owner resets the tracker. Its photo/video picker tokens
+        // stay bound to the detector, not to the previous tracking session.
+        pixels.rewind()
+        nextOwner.processRgbaFrame(pixels, 320, 320, 1280, 0, nextEpoch)
+        check(nextOwner.uiState.value.canSaveLiveResult)
+        lateinit var retainedVideo: VideoAuditViewModel
+        val detector = checkNotNull(retainedSnap.captureModelEpoch())
+        instrumentation.runOnMainSync {
+            nextOwner.togglePause()
+            check(nextOwner.uiState.value.isPaused)
+            retainedVideo = ViewModelProvider(recreatedActivity)[VideoAuditViewModel::class.java]
+            check(retainedSnap.beginPicker())
+            check(retainedVideo.beginPicker())
+        }
+        val frozen = nextOwner.uiState.value
+        lateinit var competitor: LiveScanViewModel
+        instrumentation.runOnMainSync { competitor = LiveScanViewModel(engine, InventoryRepository(dao)) }
+        val competitorEpoch = checkNotNull(competitor.captureModelEpoch())
+        await("first owner retired") { !nextOwner.ownsTracker.value && nextOwner.captureModelEpoch() == null }
+        check(engine.detectorEpoch() == detector && engine.modelEpoch() != nextEpoch)
+        check(engine.runForModelEpoch(nextEpoch) { error("retired live epoch entered tracker") } == null)
+        check(nextOwner.uiState.value == frozen && nextOwner.canSaveRetiredTally())
+        instrumentation.runOnMainSync {
+            val photoToken = retainedSnap.consumePicker()
+            val videoToken = retainedVideo.consumePicker()
+            check(photoToken == detector && videoToken == detector)
+            check(retainedSnap.consumePicker() == null && retainedVideo.consumePicker() == null)
+            val bitmap = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
+            check(retainedSnap.processImportedBitmap(bitmap, photoToken))
+            retainedVideo.setVideoUri(app, Uri.fromFile(shortVideo), videoToken)
+        }
+        await("retained photo inference after tracker reset") { retainedSnap.uiState.value.canSaveResult }
+        await("retained video metadata after tracker reset") { retainedVideo.uiState.value.canStart }
+        Log.i("ShelfPulseStartupQA", "startup=$language detector_picker_survives_other_tracker_owner")
+
+        pixels.rewind()
+        competitor.processRgbaFrame(pixels, 320, 320, 1280, 0, competitorEpoch)
+        val competing = competitor.uiState.value
+        check(competing.canSaveLiveResult)
+        clickTab(R.string.tab_live_scan)
+        check(device.wait(Until.hasObject(text(R.string.live_owner_retired)), 15_000))
+        val beforeRetiredSave = sessions().map { it.id }.toSet()
+        checkNotNull(device.wait(Until.findObject(text(R.string.live_save_local).enabled(true)), 10_000)).click()
+        checkNotNull(device.wait(Until.findObject(text(R.string.btn_save).enabled(true)), 10_000)).click()
+        await("retired paused tally committed") { nextOwner.uiState.value.isSaved && !nextOwner.saving.value }
+        val committedRetired = sessions().filter { it.id !in beforeRetiredSave }
+        check(committedRetired.size == 1 && committedRetired.single().syncStatus == "LOCAL_ONLY")
+        check(committedRetired.single().totalCount == frozen.totalCountWithDepth)
+        check(competitor.uiState.value == competing && competitor.captureModelEpoch() == competitorEpoch)
+        instrumentation.runOnMainSync { check(!nextOwner.saveRetiredPausedSession("QA duplicate retired", "")) }
+        check(!nextOwner.canSaveRetiredTally())
+        Log.i("ShelfPulseStartupQA", "startup=$language retired_paused_tally_saved_once_no_new_owner_mutation")
+        checkNotNull(device.wait(Until.findObject(text(R.string.btn_reset_counter)), 10_000)).click()
+        await("explicit owner recovery") {
+            nextOwner.ownsTracker.value && nextOwner.captureModelEpoch()?.let { it != competitorEpoch } == true &&
+                competitor.captureModelEpoch() == null
+        }
+        check(engine.runForModelEpoch(competitorEpoch) { error("retired competing owner reached native") } == null)
+        Log.i("ShelfPulseStartupQA", "startup=$language explicit_live_owner_recovery")
+    }
+}
