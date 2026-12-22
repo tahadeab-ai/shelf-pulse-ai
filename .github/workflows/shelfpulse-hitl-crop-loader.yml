@@ -1,0 +1,38 @@
+name: ShelfPulse public crop loader smoke
+on:
+  push:
+    branches: ["test/cloud-hitl-crop-loader"]
+permissions:
+  contents: read
+jobs:
+  crop-loader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      MODEL_REV: 9f201577d9415f0378084748d27e68586e6b3600
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Reconstruct licensed public crops
+        shell: bash
+        run: |
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 180 --max-filesize 200000000 --retry 1 \
+            'https://www.kaggle.com/api/v1/datasets/download/humansintheloop/supermarket-shelves-dataset?datasetVersionNumber=2' -o "$RUNNER_TEMP/hitl-v2.zip"
+          python3 -m venv "$RUNNER_TEMP/hitl-prep"
+          prep="$RUNNER_TEMP/hitl-prep/bin/python"
+          "$prep" -m pip install --only-binary=:all: 'Pillow==13.0.0'
+          "$prep" scripts/hitl_crop_loader_smoke.py prepare "$RUNNER_TEMP/hitl-assets" "$RUNNER_TEMP/hitl-v2.zip"
+      - name: Verify actual pinned RF-DETR crop processing
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/shelf-rf"
+          py="$RUNNER_TEMP/shelf-rf/bin/python"
+          "$py" -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu 'torch==2.10.0' 'torchvision==0.25.0'
+          "$py" -m pip install --only-binary=:all: 'transformers==5.9.0' 'safetensors==0.8.0' 'Pillow==12.1.1' 'scipy==1.17.0'
+          mkdir -p "$RUNNER_TEMP/processor"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize 1000000 --retry 1 \
+            "https://huggingface.co/Roboflow/rf-detr-nano/resolve/$MODEL_REV/preprocessor_config.json" -o "$RUNNER_TEMP/processor/preprocessor_config.json"
+          HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 "$py" scripts/hitl_crop_loader_smoke.py check "$RUNNER_TEMP/hitl-assets" "$RUNNER_TEMP/processor"
