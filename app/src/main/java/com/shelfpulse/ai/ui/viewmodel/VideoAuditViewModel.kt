@@ -101,7 +101,7 @@ class VideoAuditViewModel(
     private val _savingDrafts = MutableStateFlow<Set<Long>>(emptySet())
     val savingDrafts: StateFlow<Set<Long>> = _savingDrafts.asStateFlow()
 
-    internal fun captureModelEpoch(): Long? = nativeEngine.modelEpoch()
+    internal fun captureModelEpoch(): Long? = nativeEngine.detectorEpoch()
     private val pickerAdmission = PickerAdmission()
 
     @MainThread
@@ -122,7 +122,7 @@ class VideoAuditViewModel(
 
     @MainThread
     fun setVideoUri(context: Context, uri: Uri, epoch: Long? = captureModelEpoch()) {
-        nativeEngine.admitForModelEpoch(epoch) {
+        nativeEngine.admitForDetectorEpoch(epoch) {
             cancelAudit()
             metadataJob?.cancel()
             val selection = _uiState.value.generation + 1

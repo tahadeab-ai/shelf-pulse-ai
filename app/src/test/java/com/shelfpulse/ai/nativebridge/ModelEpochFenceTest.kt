@@ -167,4 +167,64 @@ class ModelEpochFenceTest {
             pool.shutdownNow()
         }
     }
+
+    @Test
+    fun trackerOnlyClaimPreservesUntrackedDetectorButReloadAndFailureRetireIt() {
+        val fence = ModelEpochFence()
+        fence.transition(true, { true }, {})
+        val detector = fence.detectorCurrent!!
+        val tracked = fence.current!!
+        assertNotEquals(detector, tracked)
+        fence.claimFreshOwner({ true }, {})
+        assertEquals(detector, fence.detectorCurrent)
+        assertNotEquals(tracked, fence.current)
+        assertNull(fence.runIfCurrent(tracked) { error("retired tracker mutated") })
+        assertNull(fence.runIfCurrent(detector) { error("detector token accepted for tracker") })
+        assertEquals(7, fence.runIfDetectorCurrent(detector) { 7 })
+        assertEquals(true, fence.admitIfDetectorCurrent(detector) { true })
+        fence.transition(false, { true }, {})
+        assertEquals(detector, fence.detectorCurrent)
+        fence.transition(true, { true }, {})
+        assertNotEquals(detector, fence.detectorCurrent)
+        assertNull(fence.runIfDetectorCurrent(detector) { error("retired detector used") })
+        val replacement = fence.detectorCurrent!!
+        fence.claimFreshOwner({ false }, {})
+        assertNull(fence.detectorCurrent)
+        assertNull(fence.current)
+        assertNull(fence.admitIfDetectorCurrent(replacement) { error("failed reset admitted work") })
+    }
+
+    @Test
+    fun mediaAdmissionRemainsAvailableDuringTrackerOnlyResetButNotModelLoad() {
+        val fence = ModelEpochFence()
+        fence.transition(true, { true }, {})
+        val detector = fence.detectorCurrent!!
+        val tracked = fence.current!!
+        val entered = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val claim = pool.submit<Long> {
+                fence.claimFreshOwner({
+                    entered.countDown()
+                    check(unblock.await(5, TimeUnit.SECONDS))
+                    true
+                }, {})
+            }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            val detectorAdmission = pool.submit<Boolean?> { fence.admitIfDetectorCurrent(detector) { true } }
+            assertEquals(true, detectorAdmission.get(1, TimeUnit.SECONDS))
+            assertNull(fence.admitIfCurrent(tracked) { error("retired tracker admitted") })
+            unblock.countDown()
+            claim.get(3, TimeUnit.SECONDS)
+            assertEquals(detector, fence.detectorCurrent)
+            fence.transition(true, {
+                assertNull(fence.admitIfDetectorCurrent(detector) { error("model load admitted media") })
+                true
+            }, {})
+        } finally {
+            unblock.countDown()
+            pool.shutdownNow()
+        }
+    }
 }

@@ -104,7 +104,7 @@ class SnapVerifyViewModel(
     private val _savingDrafts = MutableStateFlow<Set<Long>>(emptySet())
     val savingDrafts: StateFlow<Set<Long>> = _savingDrafts.asStateFlow()
 
-    internal fun captureModelEpoch(): Long? = nativeEngine.modelEpoch()
+    internal fun captureModelEpoch(): Long? = nativeEngine.detectorEpoch()
     private val pickerAdmission = PickerAdmission()
 
     @MainThread
@@ -198,8 +198,8 @@ class SnapVerifyViewModel(
         mode: ScanMode,
         epoch: Long? = captureModelEpoch(),
         requireEmpty: Boolean = false
-    ): Boolean = nativeEngine.admitForModelEpoch(epoch) {
-        if (requireEmpty && _uiState.value.capturedBitmap != null) return@admitForModelEpoch false
+    ): Boolean = nativeEngine.admitForDetectorEpoch(epoch) {
+        if (requireEmpty && _uiState.value.capturedBitmap != null) return@admitForDetectorEpoch false
         inferenceJob?.cancel()
         val nms = _uiState.value.nmsThresh
         _uiState.update {
@@ -221,7 +221,7 @@ class SnapVerifyViewModel(
         inferenceJob = viewModelScope.launch {
             val result = try {
                 withContext(Dispatchers.Default) {
-                    nativeEngine.runForModelEpoch(epoch) {
+                    nativeEngine.runForDetectorEpoch(epoch) {
                         when (mode) {
                             ScanMode.SINGLE_640 -> nativeEngine.detectBitmapOrNull(bitmap, SINGLE_PHOTO_NATIVE_CONFIDENCE, nms)
                             ScanMode.SAHI_2X2 -> nativeEngine.detectBitmapTiled(bitmap, confThresh = 0.25f, gridSize = 2)
@@ -240,10 +240,13 @@ class SnapVerifyViewModel(
             }
 
             ensureActive()
-            _uiState.update {
-                if (result == null || epoch != nativeEngine.modelEpoch()) it.copy(scanStatus = PhotoScanStatus.FAILED)
-                else it.copy(detections = result.first, telemetry = result.second, scanStatus = PhotoScanStatus.READY)
-            }
+            val accepted = result != null && nativeEngine.admitForDetectorEpoch(epoch) {
+                _uiState.update {
+                    it.copy(detections = result.first, telemetry = result.second, scanStatus = PhotoScanStatus.READY)
+                }
+                true
+            } == true
+            if (!accepted) _uiState.update { it.copy(scanStatus = PhotoScanStatus.FAILED) }
         }
         true
     } == true

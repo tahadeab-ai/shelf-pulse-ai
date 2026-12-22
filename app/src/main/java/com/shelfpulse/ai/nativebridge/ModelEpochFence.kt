@@ -4,7 +4,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Native inference and tracker mutations belong to one loaded model epoch.
+ * Detector epochs fence untracked inference and media selection; tracked epochs
+ * additionally fence shared tracker ownership. A tracker-only reset must not
+ * discard a photo or a media picker admitted against the same detector.
  * Retry replaces the JNI detector/tracker; a late call from the old epoch must
  * not run against the replacement, even if it was queued before the failure.
  */
@@ -15,15 +17,27 @@ internal class ModelEpochFence {
     // Short admission lock is never held across native inference or model loading.
     private val admissionLock = Any()
     private var transitioning = false
+    private var detectorTransitioning = false
+
+    @Volatile
+    var detectorCurrent: Long? = null
+        private set
 
     @Volatile
     var current: Long? = null
         private set
 
     @Synchronized
-    fun transition(replacesTracker: Boolean, operation: () -> Boolean, publish: (Boolean) -> Unit): Boolean {
+    fun transition(
+        replacesTracker: Boolean,
+        operation: () -> Boolean,
+        publish: (Boolean) -> Unit,
+        trackerOnly: Boolean = false
+    ): Boolean {
+        require(!trackerOnly || replacesTracker)
         val previous = synchronized(admissionLock) {
             transitioning = true
+            detectorTransitioning = !trackerOnly
             current
         }
         val loaded = try {
@@ -31,7 +45,9 @@ internal class ModelEpochFence {
         } catch (failure: Throwable) {
             synchronized(admissionLock) {
                 current = null
+                detectorCurrent = null
                 transitioning = false
+                detectorTransitioning = false
             }
             publish(false)
             throw failure
@@ -40,7 +56,11 @@ internal class ModelEpochFence {
             current = if (loaded) {
                 if (replacesTracker || previous == null) ++nextEpoch else previous
             } else null
+            detectorCurrent = if (loaded) {
+                if ((!trackerOnly && replacesTracker) || detectorCurrent == null) ++nextEpoch else detectorCurrent
+            } else null
             transitioning = false
+            detectorTransitioning = false
         }
         publish(loaded)
         return loaded
@@ -52,10 +72,13 @@ internal class ModelEpochFence {
     @Synchronized
     fun claimFreshOwner(resetTracker: () -> Boolean, publish: (Boolean) -> Unit): Long {
         val owner = synchronized(admissionLock) {
+            // Close tracked admission atomically with retirement. Native calls
+            // are serialized by the enclosing monitor.
+            if (current != null) transitioning = true
             (_liveOwner.value + 1).also { _liveOwner.value = it }
         }
         // If already unavailable, subsequent initialization creates a fresh tracker.
-        if (current != null) transition(replacesTracker = true, operation = resetTracker, publish = publish)
+        if (current != null) transition(replacesTracker = true, operation = resetTracker, publish = publish, trackerOnly = true)
         return owner
     }
 
@@ -68,6 +91,16 @@ internal class ModelEpochFence {
      */
     fun <T> admitIfCurrent(epoch: Long?, operation: () -> T): T? = synchronized(admissionLock) {
         if (transitioning || epoch == null || current != epoch) null else operation()
+    }
+
+    fun <T> admitIfDetectorCurrent(epoch: Long?, operation: () -> T): T? = synchronized(admissionLock) {
+        if (detectorTransitioning || epoch == null || detectorCurrent != epoch) null else operation()
+    }
+
+    @Synchronized
+    fun <T> runIfDetectorCurrent(epoch: Long?, operation: () -> T): T? {
+        if (epoch == null || detectorCurrent != epoch) return null
+        return operation()
     }
 
     @Synchronized
