@@ -2,7 +2,7 @@ name: ShelfPulse Model Startup Smoke
 
 on:
   push:
-    branches: [test/cloud-retired-tally-detector-picker]
+    branches: [test/cloud-retired-unpaused-tally]
 
 permissions:
   contents: read
