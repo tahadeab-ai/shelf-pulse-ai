@@ -50,9 +50,10 @@ internal fun RetiredLiveScanScreen(viewModel: LiveScanViewModel, recovering: Boo
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.live_retired_tally, state.frontFacings, state.totalCountWithDepth))
-                    if (state.linkedBarcode != null && state.linkedProductName != null) {
-                        Text(stringResource(R.string.live_retired_historical_sku,
-                            state.linkedProductName, state.linkedBarcode))
+                    val productName = state.linkedProductName
+                    val barcode = state.linkedBarcode
+                    if (productName != null && barcode != null) {
+                        Text(stringResource(R.string.live_retired_historical_sku, productName, barcode))
                     }
                     OutlinedTextField(shelf, { shelf = it }, label = { Text(stringResource(R.string.lbl_shelf_aisle)) }, singleLine = true)
                     OutlinedTextField(notes, { notes = it }, label = { Text(stringResource(R.string.lbl_notes)) })
