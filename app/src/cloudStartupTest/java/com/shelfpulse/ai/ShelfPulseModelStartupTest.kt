@@ -374,11 +374,11 @@ class ShelfPulseModelStartupTest {
         // cleared. Pause after the actual Room transaction, then clear the
         // ViewModelStore. Only the synthetic callback is observed; sync is off.
         class CommittedDao(private val real: InventoryDao) : InventoryDao by real {
-            val committed = CompletableDeferred<Long>()
+            val committedSessionId = CompletableDeferred<Long>()
             val resume = CompletableDeferred<Unit>()
             override suspend fun saveFullSession(session: InventorySessionEntity, records: List<ShelfScanRecordEntity>): Long {
                 val id = real.saveFullSession(session, records)
-                committed.complete(id)
+                this.committedSessionId.complete(id)
                 resume.await()
                 return id
             }
@@ -402,7 +402,7 @@ class ShelfPulseModelStartupTest {
             instrumentation.runOnMainSync {
                 check(clearSnap.saveSession("QA committed photo $language", "") { clearPhotoDone.complete(it) })
             }
-            val id = runBlocking { withTimeout(10_000) { committedPhotoDao.committed.await() } }
+            val id = runBlocking { withTimeout(10_000) { committedPhotoDao.committedSessionId.await() } }
             check(sessions().any { it.id == id && it.syncStatus == "LOCAL_ONLY" })
             instrumentation.runOnMainSync { photoOwner.viewModelStore.clear() }
             committedPhotoDao.resume.complete(Unit)
@@ -425,7 +425,7 @@ class ShelfPulseModelStartupTest {
             instrumentation.runOnMainSync {
                 check(clearVideo.saveSession("QA committed video $language", "") { clearVideoDone.complete(it) })
             }
-            val id = runBlocking { withTimeout(10_000) { committedVideoDao.committed.await() } }
+            val id = runBlocking { withTimeout(10_000) { committedVideoDao.committedSessionId.await() } }
             check(sessions().any { it.id == id && it.syncStatus == "LOCAL_ONLY" })
             instrumentation.runOnMainSync { videoOwner.viewModelStore.clear() }
             committedVideoDao.resume.complete(Unit)
