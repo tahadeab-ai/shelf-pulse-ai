@@ -153,6 +153,49 @@ class ShelfPulseModelStartupTest {
         assertScanBlockedAndHistoryWorks()
         Log.i("ShelfPulseStartupQA", "startup=$language native_failure_history_accessible_scan_blocked")
 
+        // Real bilingual settings UI on the disposable emulator only. Use an
+        // invented HTTPS recipient, disable autosync, and make no network call.
+        val syncPrefs = com.shelfpulse.ai.data.sync.SyncPreferences(app)
+        val denial = app.getSharedPreferences(com.shelfpulse.ai.data.sync.SyncPreferences.BLOCK_NAME, 0)
+        val encrypted = File(app.applicationInfo.dataDir,
+            "shared_prefs/${com.shelfpulse.ai.data.sync.SyncPreferences.SECURE_NAME}.xml")
+        try {
+            check(syncPrefs.saveSyncConfig(com.shelfpulse.ai.data.sync.SyncConfig(
+                enabled = true, endpointUrl = "https://fixture.example.invalid/sync",
+                bearerToken = "synthetic-ui-only-$language", autoSyncOnSave = false)).isSuccess)
+            val binding = requireNotNull(syncPrefs.readState().binding())
+            val original = encrypted.readBytes()
+            check(denial.edit().putBoolean(com.shelfpulse.ai.data.sync.SyncPreferences.KEY_BLOCKED, true).commit())
+            check(syncPrefs.readState().issue == com.shelfpulse.ai.data.sync.SyncStorageIssue.UNAVAILABLE)
+            clickTab(R.string.tab_history)
+            checkNotNull(device.wait(Until.findObject(desc(R.string.sheet_integrations_title)), 10_000)).click()
+            check(device.wait(Until.hasObject(text(R.string.sync_storage_error)), 10_000))
+            check(device.wait(Until.hasObject(text(R.string.btn_save_config).enabled(false)), 10_000))
+            check(!device.hasObject(text(R.string.btn_save_config).enabled(true)))
+            checkNotNull(device.wait(Until.findObject(text(R.string.sync_disconnect).enabled(true)), 10_000)).click()
+            check(device.wait(Until.hasObject(text(R.string.sync_disconnect_confirm)), 10_000))
+            checkNotNull(device.wait(Until.findObject(By.text(localized.getString(android.R.string.cancel)).enabled(true)), 10_000)).click()
+            check(device.wait(Until.gone(text(R.string.sync_disconnect_confirm)), 10_000))
+            check(encrypted.readBytes().contentEquals(original))
+            check(denial.getBoolean(com.shelfpulse.ai.data.sync.SyncPreferences.KEY_BLOCKED, false))
+            checkNotNull(device.wait(Until.findObject(text(R.string.sync_disconnect).enabled(true)), 10_000)).click()
+            check(device.wait(Until.hasObject(text(R.string.sync_disconnect_confirm)), 10_000))
+            val confirm = checkNotNull(device.wait(Until.findObject(text(R.string.sync_disconnect).clickable(true).enabled(true)), 10_000))
+            confirm.click()
+            await("confirmed disconnect clears credentials") {
+                val state = syncPrefs.readState()
+                state.issue == null && state.binding() == null && state.config.bearerToken.isEmpty()
+            }
+            check(!denial.getBoolean(com.shelfpulse.ai.data.sync.SyncPreferences.KEY_BLOCKED, false))
+            check(!encrypted.exists() || !encrypted.readBytes().contentEquals(original))
+            check(device.wait(Until.gone(text(R.string.sync_storage_error)), 10_000))
+            check(binding.connectionId.isNotBlank())
+            Log.i("ShelfPulseStartupQA", "startup=$language unavailable_save_disabled_disconnect_confirmed")
+        } finally {
+            check(syncPrefs.clearSyncCredentials().isSuccess)
+        }
+        clickTab(R.string.tab_snap_verify)
+
         // Leave both nonempty corrupt fixture files in place. Retry must restore
         // the bundled files itself, not depend on the test deleting them.
         check(param.readText() == "0\n")

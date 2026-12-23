@@ -191,6 +191,7 @@ jobs:
           expected = [
               "Native engine init result: FAILED (GPU: FALSE)",
               f"startup={lang} native_failure_history_accessible_scan_blocked",
+              f"startup={lang} unavailable_save_disabled_disconnect_confirmed",
               "Native engine init result: SUCCESS (GPU: FALSE)",
               f"startup={lang} retry_restored_model_audit_visible",
               "nativeSetBackend toggled: use_gpu=0, success=0 (GPU active: NO)",
