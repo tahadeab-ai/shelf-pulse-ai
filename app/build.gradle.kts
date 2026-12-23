@@ -95,6 +95,9 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.security.crypto)
+    // Supply Tink 1.8.0 annotation classes to R8; do not suppress missing-class errors.
+    runtimeOnly(libs.tink.error.prone.annotations)
+    runtimeOnly(libs.tink.jsr305)
 
     // Jetpack Compose & Material 3
     implementation(platform(libs.compose.bom))
