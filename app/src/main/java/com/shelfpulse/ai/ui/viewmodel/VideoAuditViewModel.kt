@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import androidx.annotation.MainThread
 import androidx.lifecycle.ViewModel
@@ -275,9 +276,13 @@ class VideoAuditViewModel(
     }
 
     private fun readFrame(retriever: MediaMetadataRetriever, timeUs: Long, size: Int): Bitmap? {
-        val scaled = try {
-            retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, size, size)
-        } catch (_: RuntimeException) {
+        val scaled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            try {
+                retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, size, size)
+            } catch (_: RuntimeException) {
+                null
+            }
+        } else {
             null
         }
         val raw = scaled ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST) ?: return null
