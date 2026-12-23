@@ -835,7 +835,12 @@ private fun IntegrationsSettingsSheet(
                 fontSize = 12.sp
             )
 
-            if (!draftCurrent) Text(stringResource(R.string.sync_settings_changed), color = Amber400)
+            if (!draftCurrent) {
+                Text(stringResource(R.string.sync_settings_changed), color = Amber400)
+                TextButton(onClick = onDismiss, enabled = !isSaving && !isTesting) {
+                    Text(stringResource(R.string.btn_close))
+                }
+            }
             when (currentIssue) {
                 SyncStorageIssue.REAUTH_REQUIRED -> Text(stringResource(R.string.sync_reauthenticate), color = Amber400)
                 SyncStorageIssue.UNAVAILABLE -> Text(stringResource(R.string.sync_storage_error), color = Rose500)
