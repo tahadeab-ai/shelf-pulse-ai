@@ -170,18 +170,61 @@ class ShelfPulseModelStartupTest {
             clickTab(R.string.tab_history)
             checkNotNull(device.wait(Until.findObject(desc(R.string.sheet_integrations_title)), 10_000)).click()
             check(device.wait(Until.hasObject(text(R.string.sync_storage_error)), 10_000))
-            check(device.wait(Until.hasObject(text(R.string.btn_save_config).enabled(false)), 10_000))
-            check(!device.hasObject(text(R.string.btn_save_config).enabled(true)))
-            checkNotNull(device.wait(Until.findObject(text(R.string.sync_disconnect).enabled(true)), 10_000)).click()
-            check(device.wait(Until.hasObject(text(R.string.sync_disconnect_confirm)), 10_000))
+
+            // The modal sheet is scrollable and may initially be partially
+            // expanded. A visible error near its top does not imply that the
+            // Save/Disconnect controls at the bottom are exposed to UIAutomator.
+            // Resolve the actual button semantics rather than a Text child.
+            fun buttonForLabel(label: androidx.test.uiautomator.UiObject2): androidx.test.uiautomator.UiObject2? {
+                var node: androidx.test.uiautomator.UiObject2? = label
+                while (node != null) {
+                    if (node.className == "android.widget.Button" || node.isClickable) return node
+                    node = node.parent
+                }
+                return null
+            }
+            fun findSheetButton(resource: Int): androidx.test.uiautomator.UiObject2 {
+                repeat(6) { attempt ->
+                    val label = device.wait(Until.findObject(text(resource)), 1_500)
+                    val button = label?.let(::buttonForLabel)
+                    if (button != null && !button.visibleBounds.isEmpty) return button
+                    if (attempt < 5) {
+                        val x = device.displayWidth / 2
+                        check(device.swipe(x, device.displayHeight * 78 / 100,
+                            x, device.displayHeight * 32 / 100, 25))
+                        SystemClock.sleep(350)
+                    }
+                }
+                error("Settings button not visible: " + localized.getString(resource))
+            }
+            val save = findSheetButton(R.string.btn_save_config)
+            check(!save.isEnabled) { "Ordinary Save remained enabled with unavailable credentials" }
+            Log.i("ShelfPulseStartupQA", "startup=$language unavailable_save_button_disabled")
+
+            fun openDisconnectDialog() {
+                val disconnect = findSheetButton(R.string.sync_disconnect)
+                check(disconnect.isEnabled && disconnect.isClickable)
+                disconnect.click()
+                check(device.wait(Until.hasObject(text(R.string.sync_disconnect_confirm)), 10_000))
+            }
+            openDisconnectDialog()
             checkNotNull(device.wait(Until.findObject(By.text(localized.getString(android.R.string.cancel)).enabled(true)), 10_000)).click()
             check(device.wait(Until.gone(text(R.string.sync_disconnect_confirm)), 10_000))
             check(encrypted.readBytes().contentEquals(original))
             check(denial.getBoolean(com.shelfpulse.ai.data.sync.SyncPreferences.KEY_BLOCKED, false))
-            checkNotNull(device.wait(Until.findObject(text(R.string.sync_disconnect).enabled(true)), 10_000)).click()
-            check(device.wait(Until.hasObject(text(R.string.sync_disconnect_confirm)), 10_000))
-            val confirm = checkNotNull(device.wait(Until.findObject(text(R.string.sync_disconnect).clickable(true).enabled(true)), 10_000))
-            confirm.click()
+            openDisconnectDialog()
+            // Anchor to the confirmation dialog's message, not the matching
+            // underlying sheet label or the dialog's non-clickable title.
+            val message = checkNotNull(device.findObject(text(R.string.sync_disconnect_confirm)))
+            var dialog: androidx.test.uiautomator.UiObject2? = message.parent
+            var confirm: androidx.test.uiautomator.UiObject2? = null
+            while (dialog != null && confirm == null) {
+                confirm = dialog.findObjects(text(R.string.sync_disconnect))
+                    .mapNotNull(::buttonForLabel)
+                    .firstOrNull { it.isEnabled && it.isClickable }
+                dialog = dialog.parent
+            }
+            checkNotNull(confirm) { "No actionable confirmation button in Disconnect dialog" }.click()
             await("confirmed disconnect clears credentials") {
                 val state = syncPrefs.readState()
                 state.issue == null && state.binding() == null && state.config.bearerToken.isEmpty()
