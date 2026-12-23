@@ -2,7 +2,7 @@ name: ShelfPulse Model Startup Smoke
 
 on:
   push:
-    branches: [test/cloud-retired-unpaused-tally]
+    branches: [test/cloud-picker-registry-recreation]
 
 permissions:
   contents: read
@@ -100,7 +100,7 @@ jobs:
             test "${built_hash%% *}" = "${source_hash%% *}"
           done
           sha256sum "$apk" "$tests"
-      - name: Verify native startup failure and recovery on an offline emulator
+      - name: Verify retained picker result through AndroidX registry recreation
         shell: bash
         run: |
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -159,7 +159,7 @@ jobs:
             report="$RUNNER_TEMP/shelfpulse-startup-$language.log"
             proof="$RUNNER_TEMP/shelfpulse-startup-proof-$language.log"
             if timeout 420 "$adb_bin" -s "$serial" shell am instrument -w -r -e startupLocale "$language" \
-              -e class com.shelfpulse.ai.ShelfPulseModelStartupTest \
+              -e class com.shelfpulse.ai.PickerRegistryRecreationTest \
               "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$report"; then
               :
             else
@@ -176,42 +176,13 @@ jobs:
           import sys
           p, lang = sys.argv[1:]
           lines = open(p).read().splitlines()
+          actual = [line.split("ShelfPulseStartupQA: ", 1)[1]
+                    for line in lines if "ShelfPulseStartupQA: " in line]
           expected = [
-              "Native engine init result: FAILED (GPU: FALSE)",
-              f"startup={lang} native_failure_history_accessible_scan_blocked",
-              "Native engine init result: SUCCESS (GPU: FALSE)",
-              f"startup={lang} retry_restored_model_audit_visible",
-              "nativeSetBackend toggled: use_gpu=0, success=0 (GPU active: NO)",
-              f"startup={lang} camera_released_while_activity_alive",
-              f"startup={lang} completed_drafts_saved_while_engine_failed",
-              f"startup={lang} backend_failure_history_accessible_scan_blocked",
-              "Native engine init result: SUCCESS (GPU: FALSE)",
-              f"startup={lang} stale_capture_and_tracker_epoch_rejected",
-              f"startup={lang} delayed_photo_save_preserved_new_draft",
-              f"startup={lang} delayed_video_save_preserved_new_audit",
-              f"startup={lang} picker_survives_exact_saved_draft_clear",
-              f"startup={lang} committed_save_callback_survives_owner_clear",
-              f"startup={lang} paused_valid_tally_blocks_backend_switch",
-              f"startup={lang} delayed_live_save_preserved_later_native_frame",
-              f"startup={lang} committed_live_tally_acknowledged_after_torch_change",
-              "nativeSetBackend toggled: use_gpu=0, success=0 (GPU active: NO)",
-              f"startup={lang} active_video_retired_no_save",
-              "Native engine init result: FAILED (GPU: FALSE)",
-              f"startup={lang} recreated_after_backend_failure",
-              "Native engine init result: SUCCESS (GPU: FALSE)",
-              f"startup={lang} backend_retry_restored_model",
-              f"startup={lang} warm_owner_replacement_start",
-              f"startup={lang} warm_new_activity_retires_old_tracker_owner",
-              f"startup={lang} picker_ticket_retained_across_activity_recreation",
-              f"startup={lang} detector_picker_survives_other_tracker_owner",
-              f"startup={lang} retired_unpaused_tally_saved_once_catalog_unchanged",
-              f"startup={lang} explicit_live_owner_recovery",
+              f"startup={lang} registry_result_dispatched_while_warm_startup_pending",
+              f"startup={lang} retained_picker_result_processed_after_ready",
           ]
-          actual = [marker for line in lines for marker in set(expected) if line.endswith(marker)]
-          assert actual == expected, f"Unexpected native/UI sequence: {actual}"
-          start = next(i for i, line in enumerate(lines) if line.endswith(f"startup={lang} warm_owner_replacement_start"))
-          stop = next(i for i, line in enumerate(lines) if line.endswith(f"startup={lang} warm_new_activity_retires_old_tracker_owner"))
-          assert any(line.endswith("ByteTrack tracker reset.") for line in lines[start+1:stop]), "Missing actual warm owner JNI tracker reset"
-          print(f"{lang}: verified recovery, actual camera release, offline draft saves, delayed save isolation, duplicate admission, owner-clear callback, newer live frame, paused tally guard, retained picker ticket and owner recovery")
+          assert actual == expected, actual
+          print(f"{lang}: verified registry delivery across recreation and real imported bitmap inference")
           PYTHON
           done
