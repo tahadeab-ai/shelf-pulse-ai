@@ -111,16 +111,20 @@ class SyncPreferences(context: Context) {
     internal fun captureManualBinding(): SyncBinding? = cachedState?.binding()
 
     fun saveSyncConfig(config: SyncConfig): Result<Unit> = synchronized(lock) {
-        if (!config.enabled) return@synchronized clearSyncCredentials()
         // Do not erase a valid connection for an invalid new draft.
         val normalized = config.copy(endpointUrl = config.endpointUrl.trim(), bearerToken = config.bearerToken.trim())
-        if (runCatching { checkedSyncUrl(normalized.endpointUrl, debugLoopback = false) }.isFailure) {
+        if (normalized.enabled && runCatching { checkedSyncUrl(normalized.endpointUrl, debugLoopback = false) }.isFailure) {
             return@synchronized Result.failure(IllegalArgumentException("A valid HTTPS sync endpoint is required"))
         }
+        // Refresh under the same lock as the write. An unavailable read
+        // supplies a default disabled config, not permission to erase it.
+        val previous = readState()
+        if (previous.issue == SyncStorageIssue.UNAVAILABLE) {
+            return@synchronized Result.failure(IllegalStateException("Secure sync storage is unavailable"))
+        }
+        if (!normalized.enabled) return@synchronized clearSyncCredentials()
         try {
-            val legacy = discardLegacy()
             val prefs = securePrefs()
-            val previous = if (legacy || blockPersisted() || secureWriteFailed) SyncPreferenceState() else readLocked(prefs)
             val id = connectionIdForSave(previous, normalized)
             // Fail closed while configuration is being replaced. Workers read a
             // coherent immutable state; a previous in-flight call cannot adopt the new config.
@@ -133,7 +137,6 @@ class SyncPreferences(context: Context) {
                 .putString(KEY_TOKEN, normalized.bearerToken)
                 .putBoolean(KEY_AUTO_SYNC, normalized.autoSyncOnSave)
                 .putString(KEY_CONNECTION, id).commit()) { "Encrypted sync write failed" }
-            if (legacy) check(app.getSharedPreferences(LEGACY_NAME, Context.MODE_PRIVATE).edit().remove(KEY_REAUTH).commit())
             check(clearBlock()) { "Sync safety marker could not be removed" }
             secureWriteFailed = false
             cachedState = SyncPreferenceState(normalized, id)

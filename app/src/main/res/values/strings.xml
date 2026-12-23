@@ -197,7 +197,7 @@
     <string name="sync_status_uncertain">Delivery unverified</string>
     <string name="sync_disconnect">Disconnect Sync / clear token</string>
     <string name="sync_disconnect_confirm">Clear the saved sync configuration and token? Inventory remains on this device. Unsent sessions will be held for review.</string>
-    <string name="sync_storage_error">Secure sync storage is unavailable. Sync is blocked for this session; retry or revoke the provider token if storage remains unavailable.</string>
+    <string name="sync_storage_error">Secure sync storage is unavailable. Reopen settings to retry. Save is blocked while credentials cannot be read; only confirmed Disconnect clears them. Revoke the provider token if the issue persists.</string>
     <string name="sync_reauthenticate">Legacy sync credentials were removed. Re-enter the connection settings to enable sync.</string>
     <string name="sync_https_required">Enter a valid HTTPS endpoint without embedded login information.</string>
     <string name="sync_saved_followup_pending">Sync settings were saved or removed, but queue maintenance or scheduling could not finish. Check History and retry when available.</string>

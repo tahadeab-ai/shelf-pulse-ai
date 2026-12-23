@@ -156,12 +156,26 @@ class HistoryViewModel(
 
     /** true = persistence and follow-up succeeded; false = persistence
      * succeeded, but queue maintenance or dispatch requires a later retry. */
-    fun saveSyncConfig(context: Context, config: SyncConfig, onResult: (Result<Boolean>) -> Unit) {
+    fun saveSyncConfig(context: Context, config: SyncConfig, onResult: (Result<Boolean>) -> Unit) =
+        updateSyncConfig(context, config, explicitDisconnect = false, onResult = onResult)
+
+    private fun updateSyncConfig(
+        context: Context,
+        config: SyncConfig,
+        explicitDisconnect: Boolean,
+        onResult: (Result<Boolean>) -> Unit
+    ) {
         val app = context.applicationContext
         viewModelScope.launch(Dispatchers.IO) {
             val prefs = SyncPreferences(app)
-            val previousConnection = prefs.readState().binding()?.connectionId
-            val saved = prefs.saveSyncConfig(config)
+            val previous = prefs.readState()
+            val previousConnection = previous.binding()?.connectionId
+            val saved = when {
+                explicitDisconnect -> prefs.clearSyncCredentials()
+                previous.issue == SyncStorageIssue.UNAVAILABLE ->
+                    Result.failure(IllegalStateException("Secure sync storage is unavailable"))
+                else -> prefs.saveSyncConfig(config)
+            }
             val result = if (saved.isFailure) Result.failure(checkNotNull(saved.exceptionOrNull())) else {
                 val after = prefs.readState()
                 val bound = after.binding()
@@ -188,6 +202,6 @@ class HistoryViewModel(
     }
 
     fun clearSyncCredentials(context: Context, onResult: (Result<Boolean>) -> Unit) =
-        saveSyncConfig(context, SyncConfig(enabled = false), onResult)
+        updateSyncConfig(context, SyncConfig(enabled = false), explicitDisconnect = true, onResult = onResult)
 
 }

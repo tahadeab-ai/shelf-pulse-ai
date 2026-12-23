@@ -995,11 +995,11 @@ private fun IntegrationsSettingsSheet(
                         onSave(config) { result ->
                             isSaving = false
                             if (result.isSuccess) { onDismiss(); if (result.getOrNull() == false) onFollowUpIssue() }
-                            else saveError = if (config.enabled) R.string.sync_storage_error else R.string.sync_disconnect_failed
+                            else saveError = R.string.sync_storage_error
                         }
                     }
                 },
-                enabled = !isSaving,
+                enabled = !isSaving && storageIssue != SyncStorageIssue.UNAVAILABLE,
                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.fillMaxWidth()
