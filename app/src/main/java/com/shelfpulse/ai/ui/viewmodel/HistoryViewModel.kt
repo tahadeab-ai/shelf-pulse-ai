@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 internal enum class SessionSyncAdmissionOutcome { REJECTED, QUEUED, QUEUED_DISPATCH_PENDING }
+internal enum class SyncSettingsOutcome { COMPLETE, FOLLOW_UP_PENDING, RECONNECT_BLOCKED }
 
 enum class ExportFormat {
     PDF,
@@ -144,46 +145,43 @@ class HistoryViewModel(
         }
     }
 
-    fun testConnection(config: SyncConfig, onResult: (Result<String>) -> Unit) {
+    internal fun testConnection(context: Context, generation: Long, config: SyncConfig, onResult: (Result<String>) -> Unit) {
+        val app = context.applicationContext
         viewModelScope.launch(Dispatchers.IO) {
             val connector = HttpSyncConnector()
-            val result = connector.testConnection(config)
+            val result = connector.testConnection(config) {
+                SyncPreferences(app).admitSettingsTest(generation)
+            }
             withContext(Dispatchers.Main) {
                 onResult(result)
             }
         }
     }
 
-    /** true = persistence and follow-up succeeded; false = persistence
-     * succeeded, but queue maintenance or dispatch requires a later retry. */
-    fun saveSyncConfig(context: Context, config: SyncConfig, onResult: (Result<Boolean>) -> Unit) =
-        updateSyncConfig(context, config, explicitDisconnect = false, onResult = onResult)
+    /** Persistence and post-persistence recovery have distinct outcomes. */
+    internal fun saveSyncConfig(context: Context, generation: Long, config: SyncConfig, onResult: (Result<SyncSettingsOutcome>) -> Unit) =
+        updateSyncConfig(context, generation, config, explicitDisconnect = false, onResult = onResult)
 
     private fun updateSyncConfig(
         context: Context,
+        generation: Long,
         config: SyncConfig,
         explicitDisconnect: Boolean,
-        onResult: (Result<Boolean>) -> Unit
+        onResult: (Result<SyncSettingsOutcome>) -> Unit
     ) {
         val app = context.applicationContext
         viewModelScope.launch(Dispatchers.IO) {
             val prefs = SyncPreferences(app)
-            val previous = prefs.readState()
-            val previousConnection = previous.binding()?.connectionId
-            val saved = when {
-                explicitDisconnect -> prefs.clearSyncCredentials()
-                previous.issue == SyncStorageIssue.UNAVAILABLE ->
-                    Result.failure(IllegalStateException("Secure sync storage is unavailable"))
-                else -> prefs.saveSyncConfig(config)
-            }
+            val saved = prefs.updateSettingsDraft(generation, config, explicitDisconnect)
             val result = if (saved.isFailure) Result.failure(checkNotNull(saved.exceptionOrNull())) else {
-                val after = prefs.readState()
-                val bound = after.binding()
+                val mutation = saved.getOrThrow()
+                val previousConnection = mutation.previousConnection
+                val bound = mutation.binding
                 var followUpSucceeded = !config.enabled || bound != null
                 // Old IDs are never reused. A concurrent settings update can
                 // only retire this exact old connection, not new admissions.
                 if (previousConnection != null && previousConnection != bound?.connectionId &&
-                    (!config.enabled || after.issue != SyncStorageIssue.UNAVAILABLE)) {
+                    (!config.enabled || mutation.issue != SyncStorageIssue.UNAVAILABLE)) {
                     try { repository.holdRetiredConnectionRows(previousConnection) }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (_: Exception) { followUpSucceeded = false }
@@ -195,13 +193,17 @@ class HistoryViewModel(
                     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (_: Exception) { followUpSucceeded = false }
                 }
-                Result.success(followUpSucceeded)
+                Result.success(when {
+                    !config.enabled && mutation.issue == SyncStorageIssue.UNAVAILABLE -> SyncSettingsOutcome.RECONNECT_BLOCKED
+                    !followUpSucceeded -> SyncSettingsOutcome.FOLLOW_UP_PENDING
+                    else -> SyncSettingsOutcome.COMPLETE
+                })
             }
             withContext(Dispatchers.Main) { onResult(result) }
         }
     }
 
-    fun clearSyncCredentials(context: Context, onResult: (Result<Boolean>) -> Unit) =
-        updateSyncConfig(context, SyncConfig(enabled = false), explicitDisconnect = true, onResult = onResult)
+    internal fun clearSyncCredentials(context: Context, generation: Long, onResult: (Result<SyncSettingsOutcome>) -> Unit) =
+        updateSyncConfig(context, generation, SyncConfig(enabled = false), explicitDisconnect = true, onResult = onResult)
 
 }

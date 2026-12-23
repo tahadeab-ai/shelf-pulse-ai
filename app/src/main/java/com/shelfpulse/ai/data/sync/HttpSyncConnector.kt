@@ -40,9 +40,21 @@ class HttpSyncConnector : InventorySyncConnector {
         send(config) { "{\"test\":true,\"source\":\"ShelfPulseAI/2.3 (Android)\",\"ping\":${System.currentTimeMillis()}}" }
             .map { code -> "Connected successfully (HTTP $code)" }
 
-    private suspend fun send(config: SyncConfig, payload: () -> String): Result<Int> = withContext(Dispatchers.IO) {
+    // The draft check runs on the actual I/O worker immediately before request
+    // admission. Revocation cannot retract a request already admitted to transport.
+    internal suspend fun testConnection(config: SyncConfig, admit: () -> Result<Unit>): Result<String> =
+        send(config, admit) { "{\"test\":true,\"source\":\"ShelfPulseAI/2.3 (Android)\",\"ping\":${System.currentTimeMillis()}}" }
+            .map { code -> "Connected successfully (HTTP $code)" }
+
+    private suspend fun send(
+        config: SyncConfig, admit: (() -> Result<Unit>)? = null, payload: () -> String
+    ): Result<Int> = withContext(Dispatchers.IO) {
         val url = try { checkedSyncUrl(config.endpointUrl) } catch (_: IllegalArgumentException) {
             return@withContext Result.failure(IllegalArgumentException("A valid HTTPS sync endpoint is required"))
+        }
+        val admission = admit?.invoke()
+        if (admission?.isFailure == true) {
+            return@withContext Result.failure(checkNotNull(admission.exceptionOrNull()))
         }
         var connection: HttpURLConnection? = null
         try {

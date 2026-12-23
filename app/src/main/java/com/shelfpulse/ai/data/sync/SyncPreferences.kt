@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 internal enum class SyncStorageIssue { REAUTH_REQUIRED, UNAVAILABLE }
 internal data class SyncPreferenceState(
@@ -26,6 +28,18 @@ internal data class SyncBinding(val connectionId: String, val destination: Strin
     // path, query, token, or a hash derived from the credential.
     val recipientLabel: String get() = "$destination (${preset.name}) #${connectionId.takeLast(8)}"
 }
+// A process-local generation is deliberately nonsecret and shared by Activity
+// instances. Drafts cannot outlive a credential mutation, including a failed
+// write or a disconnect/reconnect to an apparently identical configuration.
+internal data class SyncSettingsDraft(val generation: Long, val state: SyncPreferenceState)
+internal data class SyncSettingsMutation(
+    val previousConnection: String?,
+    val binding: SyncBinding?,
+    val issue: SyncStorageIssue?
+)
+internal class SyncSettingsChangedException : IllegalStateException("Sync settings changed; reopen settings")
+internal class SyncStorageUnavailableException : IllegalStateException("Secure sync storage is unavailable")
+
 internal data class SyncSaveAdmission(val status: String, val connectionId: String? = null, val recipientLabel: String? = null)
 
 /** A config and its opaque connection ID are committed atomically in one
@@ -110,6 +124,34 @@ class SyncPreferences(context: Context) {
 
     internal fun captureManualBinding(): SyncBinding? = cachedState?.binding()
 
+    internal fun openSettingsDraft(): SyncSettingsDraft = synchronized(lock) {
+        SyncSettingsDraft(mutableSettingsGeneration.value, readState())
+    }
+
+    internal fun admitSettingsTest(generation: Long): Result<Unit> = synchronized(lock) {
+        if (generation != mutableSettingsGeneration.value) {
+            return@synchronized Result.failure(SyncSettingsChangedException())
+        }
+        if (readState().issue == SyncStorageIssue.UNAVAILABLE) {
+            return@synchronized Result.failure(SyncStorageUnavailableException())
+        }
+        Result.success(Unit)
+    }
+
+    internal fun updateSettingsDraft(
+        generation: Long, config: SyncConfig, explicitDisconnect: Boolean = false
+    ): Result<SyncSettingsMutation> = synchronized(lock) {
+        if (generation != mutableSettingsGeneration.value) {
+            return@synchronized Result.failure(SyncSettingsChangedException())
+        }
+        val previousConnection = readState().binding()?.connectionId
+        val result = if (explicitDisconnect) clearSyncCredentials() else saveSyncConfig(config)
+        result.map {
+            val after = readState()
+            SyncSettingsMutation(previousConnection, after.binding(), after.issue)
+        }
+    }
+
     fun saveSyncConfig(config: SyncConfig): Result<Unit> = synchronized(lock) {
         // Do not erase a valid connection for an invalid new draft.
         val normalized = config.copy(endpointUrl = config.endpointUrl.trim(), bearerToken = config.bearerToken.trim())
@@ -120,9 +162,10 @@ class SyncPreferences(context: Context) {
         // supplies a default disabled config, not permission to erase it.
         val previous = readState()
         if (previous.issue == SyncStorageIssue.UNAVAILABLE) {
-            return@synchronized Result.failure(IllegalStateException("Secure sync storage is unavailable"))
+            return@synchronized Result.failure(SyncStorageUnavailableException())
         }
         if (!normalized.enabled) return@synchronized clearSyncCredentials()
+        advanceSettingsGeneration()
         try {
             val prefs = securePrefs()
             val id = connectionIdForSave(previous, normalized)
@@ -145,12 +188,17 @@ class SyncPreferences(context: Context) {
             cachedState = SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
             cachedPrefs = null
             secureWriteFailed = true
-            Result.failure(IllegalStateException("Secure sync settings could not be saved"))
+            Result.failure(SyncStorageUnavailableException())
         }
     }
 
     /** Explicit Disconnect / Revoke clears the encrypted sync configuration, not inventory. */
-    fun clearSyncCredentials(): Result<Unit> = synchronized(lock) {
+    fun clearSyncCredentials(): Result<Unit> = clearSyncCredentialsWithMarkerCleanup(::clearBlock)
+
+    // The cleanup boundary is injectable for the offline instrumented fixture;
+    // production always uses the durable SharedPreferences marker removal.
+    internal fun clearSyncCredentialsWithMarkerCleanup(clearMarker: () -> Boolean): Result<Unit> = synchronized(lock) {
+        advanceSettingsGeneration()
         cachedState = SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
         try {
             // Persist the denial before deleting credentials. If this marker
@@ -163,7 +211,7 @@ class SyncPreferences(context: Context) {
             cachedPrefs = null
             check(app.deleteSharedPreferences(SECURE_NAME)) { "Sync credentials could not be removed" }
             check(app.getSharedPreferences(LEGACY_NAME, Context.MODE_PRIVATE).edit().clear().commit())
-            val markerCleared = runCatching { clearBlock() }.getOrDefault(false)
+            val markerCleared = runCatching { clearMarker() }.getOrDefault(false)
             secureWriteFailed = !markerCleared
             cachedState = if (markerCleared) SyncPreferenceState() else SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
             Result.success(Unit)
@@ -176,6 +224,9 @@ class SyncPreferences(context: Context) {
 
     companion object {
         private val lock = Any()
+        private val mutableSettingsGeneration = MutableStateFlow(0L)
+        internal val settingsGeneration: StateFlow<Long> get() = mutableSettingsGeneration
+        private fun advanceSettingsGeneration() { mutableSettingsGeneration.value += 1L }
         private var cachedPrefs: SharedPreferences? = null
         private var secureWriteFailed = false
         @Volatile private var cachedState: SyncPreferenceState? = null

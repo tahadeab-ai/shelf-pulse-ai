@@ -34,6 +34,9 @@ import com.shelfpulse.ai.data.sync.SyncConfig
 import com.shelfpulse.ai.data.sync.SyncPreferences
 import com.shelfpulse.ai.data.sync.SyncBinding
 import com.shelfpulse.ai.data.sync.SyncPreferenceState
+import com.shelfpulse.ai.data.sync.SyncSettingsDraft
+import com.shelfpulse.ai.data.sync.SyncSettingsChangedException
+import com.shelfpulse.ai.data.sync.SyncStorageUnavailableException
 import com.shelfpulse.ai.data.sync.SyncStorageIssue
 import com.shelfpulse.ai.data.sync.checkedSyncUrl
 import com.shelfpulse.ai.domain.model.InventorySession
@@ -44,6 +47,7 @@ import com.shelfpulse.ai.ui.theme.*
 import com.shelfpulse.ai.ui.viewmodel.ExportFormat
 import com.shelfpulse.ai.ui.viewmodel.HistoryViewModel
 import com.shelfpulse.ai.ui.viewmodel.SessionSyncAdmissionOutcome
+import com.shelfpulse.ai.ui.viewmodel.SyncSettingsOutcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -332,20 +336,32 @@ fun HistoryScreen(
 
     // ERP & Webhook Integrations Settings Sheet
     if (showIntegrationsSheet) {
-        var loaded by remember { mutableStateOf<SyncPreferenceState?>(null) }
-        LaunchedEffect(Unit) { loaded = withContext(Dispatchers.IO) { SyncPreferences(context).readState() } }
-        val state = loaded
-        if (state == null) {
+        var loaded by remember { mutableStateOf<SyncSettingsDraft?>(null) }
+        val generation by SyncPreferences.settingsGeneration.collectAsState()
+        LaunchedEffect(Unit) { loaded = withContext(Dispatchers.IO) { SyncPreferences(context).openSettingsDraft() } }
+        val draft = loaded
+        // Drop the parent's retained credential copy as soon as a different
+        // settings operation changes generation. Do not silently reload it.
+        LaunchedEffect(generation, draft?.generation) {
+            if (draft != null && draft.generation != generation) {
+                loaded = draft.copy(state = SyncPreferenceState(issue = draft.state.issue))
+            }
+        }
+        if (draft == null) {
             AlertDialog(onDismissRequest = { showIntegrationsSheet = false }, title = { Text(stringResource(R.string.sheet_integrations_title)) },
                 text = { CircularProgressIndicator() }, confirmButton = {})
         } else IntegrationsSettingsSheet(
-            initialConfig = state.config,
-            storageIssue = state.issue,
+            initialConfig = draft.state.config,
+            storageIssue = draft.state.issue,
+            draftCurrent = draft.generation == generation,
             onDismiss = { showIntegrationsSheet = false },
-            onSave = { config, callback -> viewModel.saveSyncConfig(context, config, callback) },
-            onDisconnect = { callback -> viewModel.clearSyncCredentials(context, callback) },
-            onFollowUpIssue = { syncNotice = R.string.sync_saved_followup_pending },
-            onTestConnection = { config, callback -> viewModel.testConnection(config, callback) }
+            onSave = { config, callback -> viewModel.saveSyncConfig(context, draft.generation, config, callback) },
+            onDisconnect = { callback -> viewModel.clearSyncCredentials(context, draft.generation, callback) },
+            onFollowUpIssue = { outcome ->
+                syncNotice = if (outcome == SyncSettingsOutcome.RECONNECT_BLOCKED) R.string.sync_reconnect_blocked
+                else R.string.sync_saved_followup_pending
+            },
+            onTestConnection = { config, callback -> viewModel.testConnection(context, draft.generation, config, callback) }
         )
     }
 }
@@ -735,10 +751,11 @@ private fun SessionCard(
 private fun IntegrationsSettingsSheet(
     initialConfig: SyncConfig,
     storageIssue: SyncStorageIssue?,
+    draftCurrent: Boolean,
     onDismiss: () -> Unit,
-    onSave: (SyncConfig, (Result<Boolean>) -> Unit) -> Unit,
-    onDisconnect: ((Result<Boolean>) -> Unit) -> Unit,
-    onFollowUpIssue: () -> Unit,
+    onSave: (SyncConfig, (Result<SyncSettingsOutcome>) -> Unit) -> Unit,
+    onDisconnect: ((Result<SyncSettingsOutcome>) -> Unit) -> Unit,
+    onFollowUpIssue: (SyncSettingsOutcome) -> Unit,
     onTestConnection: (SyncConfig, (Result<String>) -> Unit) -> Unit
 ) {
     var enabled by remember { mutableStateOf(initialConfig.enabled) }
@@ -753,18 +770,39 @@ private fun IntegrationsSettingsSheet(
     var isSaving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<Int?>(null) }
     var confirmDisconnect by remember { mutableStateOf(false) }
+    var currentIssue by remember(storageIssue) { mutableStateOf(storageIssue) }
 
-    if (confirmDisconnect) {
+    LaunchedEffect(draftCurrent) {
+        if (!draftCurrent) {
+            bearerToken = ""
+            endpointUrl = ""
+            enabled = false
+            confirmDisconnect = false
+            testResultMsg = null
+        }
+    }
+
+    fun completeMutation(result: Result<SyncSettingsOutcome>, failureMessage: Int) {
+        isSaving = false
+        result.fold(
+            onSuccess = { outcome ->
+                onDismiss()
+                if (outcome != SyncSettingsOutcome.COMPLETE) onFollowUpIssue(outcome)
+            },
+            onFailure = { error ->
+                if (error is SyncStorageUnavailableException) currentIssue = SyncStorageIssue.UNAVAILABLE
+                saveError = if (error is SyncSettingsChangedException) R.string.sync_settings_changed else failureMessage
+            }
+        )
+    }
+
+    if (confirmDisconnect && draftCurrent) {
         AlertDialog(onDismissRequest = { confirmDisconnect = false },
             title = { Text(stringResource(R.string.sync_disconnect)) },
             text = { Text(stringResource(R.string.sync_disconnect_confirm)) },
             confirmButton = { TextButton(onClick = {
                 confirmDisconnect = false; isSaving = true; saveError = null
-                onDisconnect { result ->
-                    isSaving = false
-                    if (result.isSuccess) { onDismiss(); if (result.getOrNull() == false) onFollowUpIssue() }
-                    else saveError = R.string.sync_disconnect_failed
-                }
+                onDisconnect { result -> completeMutation(result, R.string.sync_disconnect_failed) }
             }) { Text(stringResource(R.string.sync_disconnect)) } },
             dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text(stringResource(android.R.string.cancel)) } })
     }
@@ -797,7 +835,8 @@ private fun IntegrationsSettingsSheet(
                 fontSize = 12.sp
             )
 
-            when (storageIssue) {
+            if (!draftCurrent) Text(stringResource(R.string.sync_settings_changed), color = Amber400)
+            when (currentIssue) {
                 SyncStorageIssue.REAUTH_REQUIRED -> Text(stringResource(R.string.sync_reauthenticate), color = Amber400)
                 SyncStorageIssue.UNAVAILABLE -> Text(stringResource(R.string.sync_storage_error), color = Rose500)
                 null -> Unit
@@ -823,6 +862,7 @@ private fun IntegrationsSettingsSheet(
                 Switch(
                     checked = enabled,
                     onCheckedChange = { enabled = it },
+                    enabled = draftCurrent && currentIssue != SyncStorageIssue.UNAVAILABLE && !isSaving,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Emerald400,
                         checkedTrackColor = Emerald500.copy(alpha = 0.5f)
@@ -830,7 +870,7 @@ private fun IntegrationsSettingsSheet(
                 )
             }
 
-            if (enabled) {
+            if (enabled && draftCurrent) {
                 // Preset Selector
                 Text(
                     text = stringResource(R.string.lbl_preset),
@@ -946,6 +986,7 @@ private fun IntegrationsSettingsSheet(
                             )
                             onTestConnection(currentConfig) { res ->
                                 isTesting = false
+                                if (res.exceptionOrNull() is SyncStorageUnavailableException) currentIssue = SyncStorageIssue.UNAVAILABLE
                                 testResultIsSuccess = res.isSuccess
                                 testResultMsg = if (res.isSuccess) {
                                     res.getOrNull() ?: "Success"
@@ -954,6 +995,7 @@ private fun IntegrationsSettingsSheet(
                                 }
                             }
                         },
+                        enabled = draftCurrent && currentIssue != SyncStorageIssue.UNAVAILABLE && !isTesting && !isSaving,
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Emerald400),
                         shape = RoundedCornerShape(8.dp)
                     ) {
@@ -992,14 +1034,10 @@ private fun IntegrationsSettingsSheet(
                         saveError = R.string.sync_https_required
                     } else {
                         isSaving = true; saveError = null
-                        onSave(config) { result ->
-                            isSaving = false
-                            if (result.isSuccess) { onDismiss(); if (result.getOrNull() == false) onFollowUpIssue() }
-                            else saveError = R.string.sync_storage_error
-                        }
+                        onSave(config) { result -> completeMutation(result, R.string.sync_storage_error) }
                     }
                 },
-                enabled = !isSaving && storageIssue != SyncStorageIssue.UNAVAILABLE,
+                enabled = draftCurrent && !isSaving && !isTesting && currentIssue != SyncStorageIssue.UNAVAILABLE,
                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -1011,7 +1049,7 @@ private fun IntegrationsSettingsSheet(
                     fontSize = 13.sp
                 )
             }
-            OutlinedButton(onClick = { confirmDisconnect = true }, enabled = !isSaving, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { confirmDisconnect = true }, enabled = draftCurrent && !isSaving && !isTesting, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.sync_disconnect))
             }
         }
