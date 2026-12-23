@@ -108,12 +108,31 @@ jobs:
           test -x "$build_tools/apksigner"
           test -x "$build_tools/aapt"
           for pair in "$seed" "$recovery"; do
-            "$build_tools/apksigner" verify --print-certs "$pair/target.apk" > "$pair/signing.txt"
+            # Public debug certificate metadata only. Strictly verify the APK
+            # before parsing; AOSP uses numbered or SDK-range signer labels.
+            "$build_tools/apksigner" verify --verbose --print-certs "$pair/target.apk" | tee "$pair/signing.txt"
             "$build_tools/apksigner" verify "$pair/test.apk"
             "$build_tools/aapt" dump badging "$pair/target.apk" > "$pair/badging.txt"
             grep -F "package: name='com.shelfpulse.ai.emulator'" "$pair/badging.txt"
-            grep -F 'Signer #1 certificate SHA-256 digest:' "$pair/signing.txt" > "$pair/certificate.txt"
-            test "$(wc -l < "$pair/certificate.txt")" = 1
+            python3 - "$pair/signing.txt" "$pair/certificate.txt" <<'PYTHON'
+          import pathlib
+          import re
+          import sys
+          source, destination = map(pathlib.Path, sys.argv[1:])
+          digests = set()
+          for line in source.read_text().splitlines():
+              line = line.strip()
+              if not line.startswith("Signer ") or " certificate SHA-256 digest:" not in line:
+                  continue
+              match = re.fullmatch(r"Signer (?:#[0-9]+|\(.*\)) certificate SHA-256 digest:\s*([0-9a-fA-F]{64})", line)
+              if not match:
+                  raise SystemExit(f"Unrecognized signer certificate metadata: {line}")
+              digests.add(match.group(1).lower())
+          if len(digests) != 1:
+              raise SystemExit(f"Expected exactly one unique signing certificate, got {len(digests)}")
+          destination.write_text(next(iter(digests)) + "\n")
+          print("Verified one SHA-256 signing certificate digest")
+          PYTHON
           done
           cmp "$seed/certificate.txt" "$recovery/certificate.txt"
           grep -F "versionCode='13'" "$seed/badging.txt"
