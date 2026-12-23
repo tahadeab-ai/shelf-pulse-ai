@@ -623,6 +623,7 @@ class ShelfPulseModelStartupTest {
         instrumentation.runOnMainSync { nextOwner = ViewModelProvider(nextActivity)[LiveScanViewModel::class.java] }
         check(nextOwner !== warmOwner && engine.modelReady.value)
         check(!warmActivity.isDestroyed && warmOwner.captureModelEpoch() == warmEpoch && nextOwner.captureModelEpoch() == null)
+        check(!nextOwner.uiState.value.hasCertifiedTally && !nextOwner.uiState.value.canSaveLiveResult)
         clickTab(R.string.tab_history)
         check(device.wait(Until.hasObject(text(R.string.history_title)), 15_000))
         check(warmOwner.captureModelEpoch() == warmEpoch && engine.modelEpoch() == warmEpoch)
@@ -633,6 +634,11 @@ class ShelfPulseModelStartupTest {
         clickTab(R.string.tab_snap_verify)
         check(warmOwner.captureModelEpoch() == null && nextEpoch != warmEpoch)
         check(engine.runForModelEpoch(warmEpoch) { error("retired owner still mutates tracker") } == null)
+        // Explicit Live now really opens CameraX; it may already have produced
+        // a fresh frame. Verify the no-inherited-tally invariant before admission,
+        // and reset any new real-camera tally after leaving Live for synthetic tests.
+        device.waitForIdle()
+        instrumentation.runOnMainSync { nextOwner.resetCounter() }
         check(!nextOwner.uiState.value.canSaveLiveResult)
         Log.i("ShelfPulseStartupQA", "startup=$language warm_new_activity_retires_old_tracker_owner")
 
