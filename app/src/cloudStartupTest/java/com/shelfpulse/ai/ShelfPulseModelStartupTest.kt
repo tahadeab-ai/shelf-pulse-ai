@@ -731,7 +731,7 @@ class ShelfPulseModelStartupTest {
         try {
             instrumentation.runOnMainSync {
                 editedPhoto.addManualMarker(0.5f, 0.5f)
-                check(editedPhoto.saveSession("QA committed photo $language", "") { editedPhotoDone.complete(it) })
+                check(editedPhoto.saveSession("QA edit-revert committed photo $language", "") { editedPhotoDone.complete(it) })
             }
             val id = runBlocking { withTimeout(10_000) { editedPhotoDao.committedSessionId.await() } }
             instrumentation.runOnMainSync { editedPhoto.setDepthMultiplier(2) }
@@ -745,7 +745,7 @@ class ShelfPulseModelStartupTest {
                 check(!editedPhoto.saveSession("QA duplicate committed photo $language", ""))
                 check(!editedPhoto.uiState.value.canCommitReview)
             }
-            check(sessions().count { it.shelfLocation == "QA committed photo $language" } == 1)
+            check(sessions().filter { it.shelfLocation == "QA edit-revert committed photo $language" }.map { it.id } == listOf(id))
             check(sessions().none { it.shelfLocation == "QA duplicate committed photo $language" })
         } finally { editedPhotoDao.resume.complete(Unit) }
         Log.i("ShelfPulseStartupQA", "startup=$language committed_photo_generation_rejects_duplicate_after_edit")
@@ -762,7 +762,7 @@ class ShelfPulseModelStartupTest {
         await("edited video ready", 45_000) { editedVideo.uiState.value.canCommitReview }
         try {
             instrumentation.runOnMainSync {
-                check(editedVideo.saveSession("QA committed video $language", "") { editedVideoDone.complete(it) })
+                check(editedVideo.saveSession("QA edit-revert committed video $language", "") { editedVideoDone.complete(it) })
             }
             val id = runBlocking { withTimeout(10_000) { editedVideoDao.committedSessionId.await() } }
             instrumentation.runOnMainSync { editedVideo.setDepthMultiplier(2) }
@@ -776,7 +776,7 @@ class ShelfPulseModelStartupTest {
                 check(!editedVideo.saveSession("QA duplicate committed video $language", ""))
                 check(!editedVideo.uiState.value.canCommitReview)
             }
-            check(sessions().count { it.shelfLocation == "QA committed video $language" } == 1)
+            check(sessions().filter { it.shelfLocation == "QA edit-revert committed video $language" }.map { it.id } == listOf(id))
             check(sessions().none { it.shelfLocation == "QA duplicate committed video $language" })
         } finally { editedVideoDao.resume.complete(Unit) }
         Log.i("ShelfPulseStartupQA", "startup=$language committed_video_generation_rejects_duplicate_after_edit")
