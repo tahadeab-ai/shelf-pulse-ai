@@ -390,6 +390,15 @@ fun VideoAuditScreen(
                     }
                 }
 
+                if (uiState.committedEarlierSnapshot || uiState.saveFailed) {
+                    Text(
+                        text = stringResource(if (uiState.saveFailed) R.string.review_save_failed else R.string.review_previous_snapshot_warning),
+                        color = if (uiState.saveFailed) MaterialTheme.colorScheme.error else Slate200,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        fontSize = 12.sp
+                    )
+                }
+
                 // Bottom Action Bar
                 Row(
                     modifier = Modifier
@@ -458,7 +467,11 @@ fun VideoAuditScreen(
                                 Icon(Icons.Default.Save, contentDescription = null, tint = Slate900, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = stringResource(if (uiState.lastSavedSessionId != null) R.string.review_already_saved else R.string.btn_save_session),
+                                    text = stringResource(when {
+                                    uiState.committedEarlierSnapshot -> R.string.review_previous_snapshot_saved
+                                    uiState.lastSavedSessionId != null -> R.string.review_already_saved
+                                    else -> R.string.btn_save_session
+                                }),
                                     color = Slate900,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp

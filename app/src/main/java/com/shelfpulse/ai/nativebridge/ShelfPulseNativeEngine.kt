@@ -78,6 +78,7 @@ class ShelfPulseNativeEngine {
     internal fun modelEpoch(): Long? = epochFence.current
 
     internal fun detectorEpoch(): Long? = epochFence.detectorCurrent
+    internal val detectorEpochChanges get() = epochFence.detectorEpochChanges
 
     internal fun <T> runForDetectorEpoch(epoch: Long?, operation: () -> T): T? =
         epochFence.runIfDetectorCurrent(epoch, operation)

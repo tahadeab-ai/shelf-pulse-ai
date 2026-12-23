@@ -47,6 +47,8 @@ data class SnapVerifyUiState(
     val nmsThresh: Float = 0.45f,
     val isSaved: Boolean = false,
     val lastSavedSessionId: Long? = null,
+    val committedEarlierSnapshot: Boolean = false,
+    val saveFailed: Boolean = false,
     val liveConfFilter: Float = DEFAULT_PHOTO_DISPLAY_CONFIDENCE,
     val showLabels: Boolean = false,
     val selectedBoxIndex: Int? = null,
@@ -214,7 +216,9 @@ class SnapVerifyViewModel(
                 telemetry = Telemetry(),
                 selectedBoxIndex = null,
                 isSaved = false,
-                lastSavedSessionId = null
+                lastSavedSessionId = null,
+                committedEarlierSnapshot = false,
+                saveFailed = false
             )
         }
 
@@ -296,9 +300,11 @@ class SnapVerifyViewModel(
         context: Context? = null,
         onComplete: (Long) -> Unit = {}
     ): Boolean {
-        val state = _uiState.value
-        if (!state.canCommitReview || state.generation in _savingDrafts.value) return false
+        val captured = _uiState.value
+        if (!captured.canCommitReview || captured.generation in _savingDrafts.value) return false
+        val state = captured.copy(saveFailed = false)
         _savingDrafts.update { it + state.generation }
+        _uiState.update { if (it.generation == state.generation) it.copy(saveFailed = false) else it }
         val appContext = context?.applicationContext
         val validDetections = state.visibleDetections.filter { !it.isExcluded }
         val capturedBmp = state.capturedBitmap
@@ -308,71 +314,82 @@ class SnapVerifyViewModel(
                 // Once a save is confirmed, finish local persistence and its
                 // notification together even if the Activity owner is cleared.
                 withContext(NonCancellable) {
-                    val sessionId = withContext(Dispatchers.IO) {
-                        // Also persist to product catalog if barcode present
-                        if (!state.linkedBarcode.isNullOrBlank() && !state.linkedProductName.isNullOrBlank()) {
-                            repository.upsertProduct(
-                                com.shelfpulse.ai.data.db.ProductCatalogEntity(
-                                    barcode = state.linkedBarcode,
-                                    name = state.linkedProductName,
-                                    brand = state.linkedBrand ?: "",
-                                    expectedStock = state.linkedExpectedStock ?: 0,
-                                    unitPrice = state.linkedUnitPrice ?: 0.0,
-                                    updatedAt = System.currentTimeMillis()
+                    val sessionId = try {
+                        withContext(Dispatchers.IO) {
+                            // Also persist to product catalog if barcode present
+                            if (!state.linkedBarcode.isNullOrBlank() && !state.linkedProductName.isNullOrBlank()) {
+                                repository.upsertProduct(
+                                    com.shelfpulse.ai.data.db.ProductCatalogEntity(
+                                        barcode = state.linkedBarcode,
+                                        name = state.linkedProductName,
+                                        brand = state.linkedBrand ?: "",
+                                        expectedStock = state.linkedExpectedStock ?: 0,
+                                        unitPrice = state.linkedUnitPrice ?: 0.0,
+                                        updatedAt = System.currentTimeMillis()
+                                    )
                                 )
+                            }
+
+                            val frontCount = validDetections.size
+                            val depth = state.depthMultiplier.coerceIn(1, 20)
+                            val session = InventorySession(
+                                shelfLocation = shelfLocation.ifBlank { "Unspecified Shelf" },
+                                totalCount = frontCount * depth,
+                                operatorNotes = notes,
+                                mode = when (state.scanMode) {
+                                    ScanMode.SAHI_2X2 -> "SNAP_VERIFY_SAHI_2X2"
+                                    ScanMode.SAHI_3X3 -> "SNAP_VERIFY_SAHI_3X3"
+                                    ScanMode.SINGLE_640 -> "SNAP_VERIFY"
+                                },
+                                rawBoxCount = state.telemetry.rawBoxCount,
+                                mergedBoxCount = state.telemetry.mergedBoxCount,
+                                tileCount = state.telemetry.tileCount,
+                                durationMs = state.telemetry.totalLatencyMs.toLong(),
+                                barcode = state.linkedBarcode,
+                                productName = state.linkedProductName,
+                                expectedStock = state.linkedExpectedStock,
+                                unitPrice = state.linkedUnitPrice,
+                                syncStatus = initialSyncStatus,
+                                depthMultiplier = depth
                             )
-                        }
 
-                        val frontCount = validDetections.size
-                        val depth = state.depthMultiplier.coerceIn(1, 20)
-                        val session = InventorySession(
-                            shelfLocation = shelfLocation.ifBlank { "Unspecified Shelf" },
-                            totalCount = frontCount * depth,
-                            operatorNotes = notes,
-                            mode = when (state.scanMode) {
-                                ScanMode.SAHI_2X2 -> "SNAP_VERIFY_SAHI_2X2"
-                                ScanMode.SAHI_3X3 -> "SNAP_VERIFY_SAHI_3X3"
-                                ScanMode.SINGLE_640 -> "SNAP_VERIFY"
-                            },
-                            rawBoxCount = state.telemetry.rawBoxCount,
-                            mergedBoxCount = state.telemetry.mergedBoxCount,
-                            tileCount = state.telemetry.tileCount,
-                            durationMs = state.telemetry.totalLatencyMs.toLong(),
-                            barcode = state.linkedBarcode,
-                            productName = state.linkedProductName,
-                            expectedStock = state.linkedExpectedStock,
-                            unitPrice = state.linkedUnitPrice,
-                            syncStatus = initialSyncStatus,
-                            depthMultiplier = depth
-                        )
+                            val records = validDetections.map { det ->
+                                ShelfScanRecord(
+                                    sessionId = 0,
+                                    x1 = det.x1,
+                                    y1 = det.y1,
+                                    x2 = det.x2,
+                                    y2 = det.y2,
+                                    confidence = det.score,
+                                    classId = det.classId,
+                                    trackId = det.trackId,
+                                    isManual = det.isManualMarker
+                                )
+                            }
 
-                        val records = validDetections.map { det ->
-                            ShelfScanRecord(
-                                sessionId = 0,
-                                x1 = det.x1,
-                                y1 = det.y1,
-                                x2 = det.x2,
-                                y2 = det.y2,
-                                confidence = det.score,
-                                classId = det.classId,
-                                trackId = det.trackId,
-                                isManual = det.isManualMarker
-                            )
-                        }
+                            val sessionId = repository.saveSession(session, records)
 
-                        val sessionId = repository.saveSession(session, records)
-
-                        // Save photo to private internal storage and link to session
-                        if (appContext != null && capturedBmp != null) {
-                            runCatching {
-                                val savedPath = SessionPhotoStore.savePhoto(appContext, sessionId, capturedBmp)
-                                if (savedPath != null) {
-                                    repository.updatePhotoPath(sessionId, savedPath)
+                            // Save photo to private internal storage and link to session
+                            if (appContext != null && capturedBmp != null) {
+                                runCatching {
+                                    val savedPath = SessionPhotoStore.savePhoto(appContext, sessionId, capturedBmp)
+                                    if (savedPath != null) {
+                                        repository.updatePhotoPath(sessionId, savedPath)
+                                    }
                                 }
                             }
-                        }
 
-                        sessionId
+                            sessionId
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        Log.e("SnapVerifyViewModel", "Inventory save failed: ${failure.javaClass.simpleName}")
+                        _uiState.update { current ->
+                            if (current.generation == state.generation) current.copy(saveFailed = true)
+                            else current
+                        }
+                        return@withContext
                     }
                     val cleared = clearedState(state)
                     if (completeSavedDraft(_uiState, state, cleared)) {
@@ -382,11 +399,15 @@ class SnapVerifyViewModel(
                         // Preserve edits, but do not allow the same capture/audit
                         // generation to insert a second inventory session.
                         _uiState.update { current ->
-                            if (current.generation == state.generation) current.copy(lastSavedSessionId = sessionId)
+                            if (current.generation == state.generation) current.copy(
+                                lastSavedSessionId = sessionId, committedEarlierSnapshot = true, saveFailed = false)
                             else current
                         }
                     }
-                    onComplete(sessionId) // persistence/sync notification is independent of the current draft
+                    // A committed session remains committed if notification or sync scheduling fails.
+                    runCatching { onComplete(sessionId) }.onFailure {
+                        Log.e("SnapVerifyViewModel", "Post-commit notification failed: ${it.javaClass.simpleName}")
+                    }
                 }
             } finally {
                 _savingDrafts.update { it - state.generation }

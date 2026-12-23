@@ -20,7 +20,8 @@ import com.shelfpulse.ai.ui.theme.*
 fun CompactDepthStepper(
     depth: Int,
     onDepthChange: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     Surface(
         color = Slate800,
@@ -35,7 +36,7 @@ fun CompactDepthStepper(
         ) {
             IconButton(
                 onClick = { if (depth > 1) onDepthChange(depth - 1) },
-                enabled = depth > 1,
+                enabled = enabled && depth > 1,
                 modifier = Modifier.size(28.dp)
             ) {
                 Icon(
@@ -54,7 +55,7 @@ fun CompactDepthStepper(
 
             IconButton(
                 onClick = { if (depth < 20) onDepthChange(depth + 1) },
-                enabled = depth < 20,
+                enabled = enabled && depth < 20,
                 modifier = Modifier.size(28.dp)
             ) {
                 Icon(

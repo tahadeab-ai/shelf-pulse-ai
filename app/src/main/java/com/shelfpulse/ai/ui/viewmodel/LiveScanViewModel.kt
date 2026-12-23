@@ -17,6 +17,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
@@ -89,6 +91,13 @@ class LiveScanViewModel(
 
     private val isProcessing = AtomicBoolean(false)
     private val _saving = MutableStateFlow(false)
+    // Serialize the short save admission against inventory edits. Never hold
+    // this lock while running native inference or database work.
+    private val inventoryAdmission = LiveInventoryAdmission(_saving)
+    private fun beginSave(): Boolean = inventoryAdmission.begin()
+    private fun editInventory(transform: (LiveScanUiState) -> LiveScanUiState) {
+        inventoryAdmission.edit { _uiState.update(transform) }
+    }
     val saving = _saving.asStateFlow()
     private val _saveFailed = MutableStateFlow(false)
     val saveFailed = _saveFailed.asStateFlow()
@@ -100,27 +109,63 @@ class LiveScanViewModel(
     // frame can advance tracker state, so count equality is insufficient.
     private var counterRevision = 0L
 
-    // Runs once per real ViewModel owner, not on configuration recreation.
-    // Retire previous owner's native epoch tokens and prevent it from acquiring new ones.
-    private val liveOwner = MutableStateFlow(nativeEngine.claimFreshLiveOwner())
+    // Creating a launcher Activity never changes the process tracker. Only
+    // explicit eligible Live admission acquires an initial owner.
+    private val liveOwner = MutableStateFlow<Long?>(null)
+    val hasClaimedOwner: StateFlow<Boolean> = liveOwner.map { it != null }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val ownsTracker: StateFlow<Boolean> = combine(liveOwner, nativeEngine.liveOwnerChanges) { own, active ->
-        own == active
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, liveOwner.value == nativeEngine.liveOwnerChanges.value)
+        own != null && own == active
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     private val _recoveringOwner = MutableStateFlow(false)
     val recoveringOwner: StateFlow<Boolean> = _recoveringOwner.asStateFlow()
 
-    internal fun captureModelEpoch(): Long? =
-        if (_uiState.value.isDetachedReview) null else nativeEngine.modelEpochForLiveOwner(liveOwner.value)
+    init {
+        viewModelScope.launch {
+            // A collector may miss a transient null, but cannot miss an old
+            // certification's mismatch with the current monotonic detector epoch.
+            nativeEngine.detectorEpochChanges.collect { reconcileDetectorEpoch() }
+        }
+    }
 
-    internal fun canSaveRetiredTally(state: LiveScanUiState = _uiState.value): Boolean =
-        if (state.isDetachedReview) state.canSaveRetiredTally(null)
-        else liveOwner.value != nativeEngine.liveOwnerChanges.value &&
-            nativeEngine.modelReady.value && state.canSaveRetiredTally(nativeEngine.detectorEpoch())
+    internal fun admitInitialLiveOwner() {
+        if (liveOwner.value != null || !nativeEngine.modelReady.value ||
+            !_recoveringOwner.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                val replacement = withContext(Dispatchers.Default) { nativeEngine.claimFreshLiveOwner() }
+                clearLocalCounter(LiveFrameStatus.WAITING)
+                liveOwner.value = replacement
+            } finally {
+                _recoveringOwner.value = false
+            }
+        }
+    }
+
+    private fun reconcileDetectorEpoch() {
+        _uiState.update { reconcileCertifiedDetector(it, nativeEngine.detectorEpoch()) }
+    }
+
+    internal fun captureModelEpoch(): Long? {
+        reconcileDetectorEpoch()
+        val owner = liveOwner.value ?: return null
+        return if (_uiState.value.isDetachedReview) null else nativeEngine.modelEpochForLiveOwner(owner)
+    }
+
+    internal fun canSaveRetiredTally(state: LiveScanUiState = _uiState.value): Boolean {
+        val owner = liveOwner.value ?: return false
+        val detector = nativeEngine.detectorEpoch()
+        val reconciled = reconcileCertifiedDetector(state, detector)
+        return if (reconciled.isDetachedReview) reconciled.canSaveRetiredTally(null)
+        else owner != nativeEngine.liveOwnerChanges.value &&
+            nativeEngine.modelReady.value && reconciled.canSaveRetiredTally(detector)
+    }
 
     // An explicit operator reset may regain ownership after a simultaneous
     // exported Activity retired this owner. Never automatically steal it.
     fun recoverRetiredOwner() {
-        if ((!_uiState.value.isDetachedReview && liveOwner.value == nativeEngine.liveOwnerChanges.value) ||
+        reconcileDetectorEpoch()
+        if (liveOwner.value == null || (!_uiState.value.isDetachedReview && liveOwner.value == nativeEngine.liveOwnerChanges.value) ||
             !nativeEngine.modelReady.value || _saving.value || !_recoveringOwner.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
@@ -152,7 +197,8 @@ class LiveScanViewModel(
 
         try {
             nativeEngine.runForModelEpoch(modelEpoch) {
-                if (_uiState.value.isPaused) return@runForModelEpoch
+                reconcileDetectorEpoch()
+                if (_uiState.value.isPaused || _uiState.value.isDetachedReview) return@runForModelEpoch
                 ++counterRevision
                 val nowNs = System.nanoTime()
                 val wallFps = if (lastFrameTimeNs > 0L) {
@@ -256,7 +302,8 @@ class LiveScanViewModel(
         viewModelScope.launch(Dispatchers.Default) {
             try {
                 nativeEngine.runForModelEpoch(modelEpoch) {
-                    if (_uiState.value.isPaused) return@runForModelEpoch
+                    reconcileDetectorEpoch()
+                    if (_uiState.value.isPaused || _uiState.value.isDetachedReview) return@runForModelEpoch
                     ++counterRevision
                     val nowNs = System.nanoTime()
                     val wallFps = if (lastFrameTimeNs > 0L) {
@@ -397,7 +444,7 @@ class LiveScanViewModel(
     }
 
     fun setDepthMultiplier(depth: Int) {
-        _uiState.update { it.copy(depthMultiplier = depth.coerceIn(1, 20)) }
+        editInventory { it.copy(depthMultiplier = depth.coerceIn(1, 20)) }
     }
 
     fun linkSku(
@@ -407,7 +454,7 @@ class LiveScanViewModel(
         expectedStock: Int?,
         unitPrice: Double?
     ) {
-        _uiState.update {
+        editInventory {
             it.copy(
                 linkedBarcode = barcode,
                 linkedProductName = productName,
@@ -419,7 +466,7 @@ class LiveScanViewModel(
     }
 
     fun clearLinkedProduct() {
-        _uiState.update {
+        editInventory {
             it.copy(
                 linkedBarcode = null,
                 linkedProductName = null,
@@ -451,7 +498,7 @@ class LiveScanViewModel(
         onComplete: (Long) -> Unit = {}
     ): Boolean {
         val epoch = captureModelEpoch() ?: return false
-        if (!_saving.compareAndSet(false, true)) return false
+        if (!beginSave()) return false
         val snapshot = nativeEngine.runForModelEpoch(epoch) {
             _uiState.value.takeIf { it.canSaveLiveResult && !it.isSaved &&
                 it.validatedTallyRevision != null &&
@@ -481,14 +528,20 @@ class LiveScanViewModel(
 
     /** Explicit local-only save of the retired, frozen tally, without JNI or sync. */
     fun saveRetiredSession(shelfLocation: String, notes: String): Boolean {
-        if (_recoveringOwner.value || !_saving.compareAndSet(false, true)) return false
+        if (_recoveringOwner.value || !beginSave()) return false
+        reconcileDetectorEpoch()
         val current = _uiState.value
         val state = if (current.isDetachedReview) {
             current.takeIf { canSaveRetiredTally(it) }
         } else {
             val epoch = nativeEngine.detectorEpoch()
             nativeEngine.admitForDetectorEpoch(epoch) {
-                _uiState.value.takeIf { canSaveRetiredTally(it) }
+                _uiState.value.takeIf { canSaveRetiredTally(it) && !it.isDetachedReview }
+            } ?: run {
+                // Replacement may have raced with admission; one fresh
+                // reconciliation can preserve the historical local-only tally.
+                reconcileDetectorEpoch()
+                _uiState.value.takeIf { it.isDetachedReview && canSaveRetiredTally(it) }
             }
         }
         if (state == null) {
@@ -631,6 +684,25 @@ internal fun acknowledgeSavedLiveTally(
         if (flow.compareAndSet(current, current.copy(isSaved = true, lastSavedSessionId = sessionId))) return true
     }
 }
+
+/** Own only the short admission and mutation boundary, not the persistence job. */
+internal class LiveInventoryAdmission(private val saving: MutableStateFlow<Boolean>) {
+    private val lock = Any()
+    fun begin(): Boolean = synchronized(lock) { saving.compareAndSet(false, true) }
+    fun edit(action: () -> Unit): Boolean = synchronized(lock) {
+        if (saving.value) false else {
+            action()
+            true
+        }
+    }
+}
+
+/** An epoch mismatch is durable evidence of detector replacement even when
+ * the UI never observed readiness false. Never retire a current certification. */
+internal fun reconcileCertifiedDetector(state: LiveScanUiState, detectorEpoch: Long?): LiveScanUiState =
+    if (state.hasCertifiedTally && !state.isSaved && state.validatedDetectorEpoch != detectorEpoch)
+        detachCertifiedTallyOrInvalidate(state)
+    else state
 
 /** A detector failure retires inference, not a previously certified review.
  * The frozen snapshot can only be saved locally or explicitly discarded after retry.

@@ -231,7 +231,8 @@ fun LiveScanScreen(
                 // Compact Depth Stepper
                 CompactDepthStepper(
                     depth = uiState.depthMultiplier,
-                    onDepthChange = { viewModel.setDepthMultiplier(it) }
+                    onDepthChange = { viewModel.setDepthMultiplier(it) },
+                    enabled = !saving
                 )
 
                 // Torch Toggle Button (guarded by hardware flash unit availability)
@@ -279,6 +280,7 @@ fun LiveScanScreen(
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(
+                                enabled = !saving,
                                 onClickLabel = stringResource(R.string.scan_replace_linked_sku),
                                 role = Role.Button
                             ) { showBarcodeSheet = true }
@@ -302,6 +304,7 @@ fun LiveScanScreen(
                     }
                     IconButton(
                         onClick = { viewModel.clearLinkedProduct() },
+                        enabled = !saving,
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
@@ -314,6 +317,7 @@ fun LiveScanScreen(
                 } else {
                     OutlinedButton(
                         onClick = { showBarcodeSheet = true },
+                        enabled = !saving,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate300),
                         border = BorderStroke(1.dp, Slate700),
@@ -547,7 +551,7 @@ fun LiveScanScreen(
         // Save Live Scan Session Dialog
         if (showSaveDialog && uiState.canSaveLiveResult) {
             AlertDialog(
-                onDismissRequest = { showSaveDialog = false },
+                onDismissRequest = { if (!saving) showSaveDialog = false },
                 containerColor = Slate800,
                 title = {
                     Text(
@@ -645,7 +649,8 @@ fun LiveScanScreen(
                                     )
                                     CompactDepthStepper(
                                         depth = uiState.depthMultiplier,
-                                        onDepthChange = { viewModel.setDepthMultiplier(it) }
+                                        onDepthChange = { viewModel.setDepthMultiplier(it) },
+                                        enabled = !saving
                                     )
                                 }
                                 val summaryText = if (uiState.depthMultiplier > 1) {
@@ -729,7 +734,7 @@ fun LiveScanScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showSaveDialog = false }) {
+                    TextButton(enabled = !saving, onClick = { showSaveDialog = false }) {
                         Text(text = stringResource(R.string.btn_cancel), color = Slate400)
                     }
                 }
@@ -737,7 +742,8 @@ fun LiveScanScreen(
         }
 
         // Barcode / SKU Scan & Lookup Sheet
-        if (showBarcodeSheet) {
+        LaunchedEffect(saving) { if (saving) showBarcodeSheet = false }
+        if (showBarcodeSheet && !saving) {
             BarcodeScanSheet(
                 initialBarcode = uiState.linkedBarcode,
                 initialProductName = uiState.linkedProductName,

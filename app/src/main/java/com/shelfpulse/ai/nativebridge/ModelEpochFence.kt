@@ -22,6 +22,8 @@ internal class ModelEpochFence {
     @Volatile
     var detectorCurrent: Long? = null
         private set
+    private val _detectorEpochChanges = MutableStateFlow<Long?>(null)
+    val detectorEpochChanges = _detectorEpochChanges.asStateFlow()
 
     @Volatile
     var current: Long? = null
@@ -46,6 +48,7 @@ internal class ModelEpochFence {
             synchronized(admissionLock) {
                 current = null
                 detectorCurrent = null
+                _detectorEpochChanges.value = null
                 transitioning = false
                 detectorTransitioning = false
             }
@@ -59,6 +62,7 @@ internal class ModelEpochFence {
             detectorCurrent = if (loaded) {
                 if ((!trackerOnly && replacesTracker) || detectorCurrent == null) ++nextEpoch else detectorCurrent
             } else null
+            _detectorEpochChanges.value = detectorCurrent
             transitioning = false
             detectorTransitioning = false
         }

@@ -80,6 +80,7 @@ class MainActivity : AppCompatActivity() {
                 var selectedTab by rememberSaveable { mutableStateOf(NavigationTab.SNAP_VERIFY) }
                 val engineReady by app.nativeEngine.modelReady.collectAsState()
                 val liveOwnsTracker by liveViewModel.ownsTracker.collectAsState()
+                val liveHasClaimedOwner by liveViewModel.hasClaimedOwner.collectAsState()
                 val recoveringLiveOwner by liveViewModel.recoveringOwner.collectAsState()
                 val liveDetachedReview by remember(liveViewModel) {
                     liveViewModel.uiState.map { it.isDetachedReview }.distinctUntilChanged()
@@ -141,6 +142,16 @@ class MainActivity : AppCompatActivity() {
                                 app.nativeEngine.initialize(param, bin, useGpu = false)
                             }
                         )
+                    }
+                }
+
+                // Only a selected, ready, camera-authorized Live screen may
+                // initially claim the process tracker. Opening History or Snap
+                // never retires another window's active scan.
+                LaunchedEffect(selectedTab, engineReady, modelResult, hasCameraPermission) {
+                    if (selectedTab == NavigationTab.LIVE_SCAN && engineReady &&
+                        modelResult == ModelStartupResult.READY && hasCameraPermission) {
+                        liveViewModel.admitInitialLiveOwner()
                     }
                 }
 
@@ -237,6 +248,14 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 )
                                 selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(snapViewModel)
+                                selectedTab == NavigationTab.LIVE_SCAN && !liveHasClaimedOwner -> Box(
+                                    Modifier.fillMaxSize(), contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        CircularProgressIndicator()
+                                        Text(stringResource(R.string.live_tracker_preparing))
+                                    }
+                                }
                                 selectedTab == NavigationTab.LIVE_SCAN && (!liveOwnsTracker || liveDetachedReview) ->
                                     RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner)
                                 selectedTab == NavigationTab.LIVE_SCAN -> LiveScanScreen(liveViewModel)

@@ -57,6 +57,8 @@ data class VideoAuditUiState(
     val telemetry: Telemetry = Telemetry(),
     val isSaved: Boolean = false,
     val lastSavedSessionId: Long? = null,
+    val committedEarlierSnapshot: Boolean = false,
+    val saveFailed: Boolean = false,
     val confThresh: Float = 0.30f,
     val nmsThresh: Float = 0.45f,
     val targetResolution: Int = 640,
@@ -170,7 +172,8 @@ class VideoAuditViewModel(
                 generation = generation, auditStatus = VideoAuditStatus.RUNNING,
                 currentFrame = 0, uniqueTrackedCount = 0, verifiedRecords = emptyList(),
                 currentPreviewBitmap = null, currentDetections = emptyList(), telemetry = Telemetry(),
-                isSaved = false, lastSavedSessionId = null
+                isSaved = false, lastSavedSessionId = null,
+                committedEarlierSnapshot = false, saveFailed = false
             )
         }
         auditJob = viewModelScope.launch(Dispatchers.Default) {
@@ -341,9 +344,11 @@ class VideoAuditViewModel(
         context: Context? = null,
         onComplete: (Long) -> Unit = {}
     ): Boolean {
-        val state = _uiState.value
-        if (!state.canCommitReview || state.generation in _savingDrafts.value) return false
+        val captured = _uiState.value
+        if (!captured.canCommitReview || captured.generation in _savingDrafts.value) return false
+        val state = captured.copy(saveFailed = false)
         _savingDrafts.update { it + state.generation }
+        _uiState.update { if (it.generation == state.generation) it.copy(saveFailed = false) else it }
         val appContext = context?.applicationContext
         val records = state.verifiedRecords
         val uniqueCount = state.uniqueTrackedCount
@@ -354,52 +359,63 @@ class VideoAuditViewModel(
                 // Once a save is confirmed, finish local persistence and its
                 // notification together even if the Activity owner is cleared.
                 withContext(NonCancellable) {
-                    val sessionId = withContext(Dispatchers.IO) {
-                        if (state.linkedBarcode != null && state.linkedProductName != null) {
-                            repository.upsertProduct(
-                                ProductCatalogEntity(
-                                    barcode = state.linkedBarcode,
-                                    name = state.linkedProductName,
-                                    brand = state.linkedBrand ?: "",
-                                    expectedStock = state.linkedExpectedStock ?: 0,
-                                    unitPrice = state.linkedUnitPrice ?: 0.0,
-                                    updatedAt = System.currentTimeMillis()
+                    val sessionId = try {
+                        withContext(Dispatchers.IO) {
+                            if (state.linkedBarcode != null && state.linkedProductName != null) {
+                                repository.upsertProduct(
+                                    ProductCatalogEntity(
+                                        barcode = state.linkedBarcode,
+                                        name = state.linkedProductName,
+                                        brand = state.linkedBrand ?: "",
+                                        expectedStock = state.linkedExpectedStock ?: 0,
+                                        unitPrice = state.linkedUnitPrice ?: 0.0,
+                                        updatedAt = System.currentTimeMillis()
+                                    )
                                 )
+                            }
+
+                            val depth = state.depthMultiplier.coerceIn(1, 20)
+                            val totalCount = state.totalCountWithDepth
+
+                            val session = InventorySession(
+                                shelfLocation = shelfLocation.ifBlank { "Aisle Video Audit" },
+                                totalCount = totalCount,
+                                operatorNotes = notes,
+                                mode = "VIDEO_AUDIT",
+                                rawBoxCount = records.size,
+                                mergedBoxCount = uniqueCount,
+                                tileCount = 1,
+                                durationMs = state.videoDurationMs,
+                                barcode = state.linkedBarcode,
+                                productName = state.linkedProductName,
+                                expectedStock = state.linkedExpectedStock,
+                                unitPrice = state.linkedUnitPrice,
+                                syncStatus = initialSyncStatus,
+                                depthMultiplier = depth
                             )
-                        }
 
-                        val depth = state.depthMultiplier.coerceIn(1, 20)
-                        val totalCount = state.totalCountWithDepth
+                            val sessionId = repository.saveSession(session, records)
 
-                        val session = InventorySession(
-                            shelfLocation = shelfLocation.ifBlank { "Aisle Video Audit" },
-                            totalCount = totalCount,
-                            operatorNotes = notes,
-                            mode = "VIDEO_AUDIT",
-                            rawBoxCount = records.size,
-                            mergedBoxCount = uniqueCount,
-                            tileCount = 1,
-                            durationMs = state.videoDurationMs,
-                            barcode = state.linkedBarcode,
-                            productName = state.linkedProductName,
-                            expectedStock = state.linkedExpectedStock,
-                            unitPrice = state.linkedUnitPrice,
-                            syncStatus = initialSyncStatus,
-                            depthMultiplier = depth
-                        )
-
-                        val sessionId = repository.saveSession(session, records)
-
-                        if (appContext != null && bestFrame != null) {
-                            runCatching {
-                                val savedPath = SessionPhotoStore.savePhoto(appContext, sessionId, bestFrame)
-                                if (savedPath != null) {
-                                    repository.updatePhotoPath(sessionId, savedPath)
+                            if (appContext != null && bestFrame != null) {
+                                runCatching {
+                                    val savedPath = SessionPhotoStore.savePhoto(appContext, sessionId, bestFrame)
+                                    if (savedPath != null) {
+                                        repository.updatePhotoPath(sessionId, savedPath)
+                                    }
                                 }
                             }
-                        }
 
-                        sessionId
+                            sessionId
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        Log.e("VideoAuditViewModel", "Inventory save failed: ${failure.javaClass.simpleName}")
+                        _uiState.update { current ->
+                            if (current.generation == state.generation) current.copy(saveFailed = true)
+                            else current
+                        }
+                        return@withContext
                     }
                     val cleared = VideoAuditUiState(generation = state.generation + 1)
                     if (completeSavedDraft(_uiState, state, cleared)) {
@@ -409,11 +425,15 @@ class VideoAuditViewModel(
                         // Preserve edits, but do not allow the same capture/audit
                         // generation to insert a second inventory session.
                         _uiState.update { current ->
-                            if (current.generation == state.generation) current.copy(lastSavedSessionId = sessionId)
+                            if (current.generation == state.generation) current.copy(
+                                lastSavedSessionId = sessionId, committedEarlierSnapshot = true, saveFailed = false)
                             else current
                         }
                     }
-                    onComplete(sessionId)
+                    // A committed session remains committed if notification or sync scheduling fails.
+                    runCatching { onComplete(sessionId) }.onFailure {
+                        Log.e(TAG, "Post-commit notification failed: ${it.javaClass.simpleName}")
+                    }
                 }
             } finally {
                 _savingDrafts.update { it - state.generation }
