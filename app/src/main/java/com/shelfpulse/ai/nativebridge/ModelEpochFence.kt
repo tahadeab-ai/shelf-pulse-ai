@@ -2,6 +2,7 @@ package com.shelfpulse.ai.nativebridge
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Detector epochs fence untracked inference and media selection; tracked epochs
@@ -96,8 +97,16 @@ internal class ModelEpochFence {
      * carry the retired tracked epoch and cannot reset or reuse this tracker.
      */
     @Synchronized
-    fun claimVideoTracker(expectedDetector: Long?, resetTracker: () -> Boolean, publish: (Boolean) -> Unit): Long? {
+    fun claimVideoTracker(
+        expectedDetector: Long?,
+        resetTracker: () -> Boolean,
+        publish: (Boolean) -> Unit,
+        admit: () -> Boolean
+    ): Long? {
         if (expectedDetector == null || detectorCurrent != expectedDetector || current == null) return null
+        // Linearize a queued claim against cancellation only after acquiring
+        // the native monitor. A rejected admission must not retire any owner.
+        if (!admit()) return null
         val owner = claimFreshOwner(resetTracker, publish)
         return epochForOwner(owner)?.takeIf { detectorCurrent == expectedDetector }
     }
@@ -128,4 +137,11 @@ internal class ModelEpochFence {
         if (epoch == null || current != epoch) return null
         return operation()
     }
+}
+
+/** Single-use Video owner admission: cancellation and claim have one CAS winner. */
+internal class VideoTrackerAdmission {
+    private val pending = AtomicBoolean(true)
+    fun tryClaim(): Boolean = pending.compareAndSet(true, false)
+    fun cancel() { pending.set(false) }
 }

@@ -13,6 +13,7 @@ import com.shelfpulse.ai.data.sync.HttpSyncConnector
 import com.shelfpulse.ai.data.sync.SyncAuditWorker
 import com.shelfpulse.ai.data.sync.SyncConfig
 import com.shelfpulse.ai.data.sync.SyncPreferences
+import com.shelfpulse.ai.data.sync.SyncBinding
 import com.shelfpulse.ai.domain.model.InventorySession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
@@ -119,10 +120,18 @@ class HistoryViewModel(
         }
     }
 
-    fun triggerSessionSync(context: Context, session: InventorySession) {
+    internal fun triggerSessionSync(context: Context, session: InventorySession, binding: SyncBinding, onResult: (Boolean) -> Unit) {
+        val app = context.applicationContext
         viewModelScope.launch(Dispatchers.IO) {
-            repository.updateSyncStatus(session.id, "QUEUED")
-            SyncAuditWorker.enqueueOneTimeSync(context)
+            val accepted = try {
+                val current = SyncPreferences(app).readState().binding()
+                val queued = current?.connectionId == binding.connectionId &&
+                    repository.queueForSync(session.id, binding.connectionId)
+                if (queued) SyncAuditWorker.enqueueOneTimeSync(app)
+                queued
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { false }
+            withContext(Dispatchers.Main) { onResult(accepted) }
         }
     }
 
@@ -136,11 +145,27 @@ class HistoryViewModel(
         }
     }
 
-    fun saveSyncConfig(context: Context, config: SyncConfig) {
-        SyncPreferences(context).saveSyncConfig(config)
-        if (config.enabled) {
-            SyncAuditWorker.enqueuePeriodicSync(context)
-            SyncAuditWorker.enqueueOneTimeSync(context)
+    fun saveSyncConfig(context: Context, config: SyncConfig, onResult: (Result<Unit>) -> Unit) {
+        val app = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            val prefs = SyncPreferences(app)
+            val result = try {
+                val saved = prefs.saveSyncConfig(config)
+                if (saved.isSuccess) {
+                    val bound = prefs.readState().binding()
+                    repository.holdOtherConnectionRows(bound?.connectionId)
+                    if (bound != null) {
+                        SyncAuditWorker.enqueuePeriodicSync(app)
+                        SyncAuditWorker.enqueueOneTimeSync(app)
+                    }
+                }
+                saved
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { Result.failure(IllegalStateException("Unable to update sync settings")) }
+            withContext(Dispatchers.Main) { onResult(result) }
         }
     }
+
+    fun clearSyncCredentials(context: Context, onResult: (Result<Unit>) -> Unit) =
+        saveSyncConfig(context, SyncConfig(enabled = false), onResult)
 }

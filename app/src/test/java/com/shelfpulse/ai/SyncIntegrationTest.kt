@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Before
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -50,7 +51,8 @@ class SyncIntegrationTest {
     class HttpResponse(
         val statusCode: Int = 200,
         val body: String = "",
-        val contentType: String = "application/json"
+        val contentType: String = "application/json",
+        val headers: Map<String, String> = emptyMap()
     )
 
     class LocalHttpServer : AutoCloseable {
@@ -132,6 +134,7 @@ class SyncIntegrationTest {
                 val headerStr = "HTTP/1.1 ${resp.statusCode} $statusText\r\n" +
                         "Content-Type: ${resp.contentType}\r\n" +
                         "Content-Length: ${respBytes.size}\r\n" +
+                        resp.headers.entries.joinToString("") { (k, v) -> "$k: $v\r\n" } +
                         "Connection: close\r\n\r\n"
 
                 val output = s.getOutputStream()
@@ -152,13 +155,15 @@ class SyncIntegrationTest {
 
     @Before
     fun setUp() {
+        // HTTP loopback is an intentionally debug-only transport fixture.
+        assumeTrue(BuildConfig.DEBUG)
         server = LocalHttpServer()
         serverUrl = server.baseUrl
     }
 
     @After
     fun tearDown() {
-        server.close()
+        if (::server.isInitialized) server.close()
     }
 
     @Test
@@ -361,4 +366,37 @@ class SyncIntegrationTest {
         val resultUnreachable = connector.testConnection(configUnreachable)
         assertThat(resultUnreachable.isFailure).isTrue()
     }
+    @Test fun rejectsNonHttpsExceptDebugLoopbackAndDoesNotLeakResponseBody() = runBlocking {
+        assertThat(runCatching { com.shelfpulse.ai.data.sync.checkedSyncUrl("http://example.com", false) }.isFailure).isTrue()
+        assertThat(runCatching { com.shelfpulse.ai.data.sync.checkedSyncUrl("https://example.com", false) }.isSuccess).isTrue()
+        assertThat(runCatching { com.shelfpulse.ai.data.sync.checkedSyncUrl("http://127.0.0.1:9000", false) }.isFailure).isTrue()
+        assertThat(runCatching { com.shelfpulse.ai.data.sync.checkedSyncUrl("http://127.0.0.1:9000", true) }.isSuccess).isTrue()
+        assertThat(runCatching { com.shelfpulse.ai.data.sync.checkedSyncUrl("https://user:secret@example.com", false) }.isFailure).isTrue()
+        LocalHttpServer().use { server ->
+            val marker = "SECRET_SERVER_BODY_NOT_FOR_UI"
+            server.registerHandler("/error") { HttpResponse(500, marker) }
+            val config = SyncConfig(enabled = true, endpointUrl = server.baseUrl + "/error", bearerToken = "fixture-token")
+            val failed = HttpSyncConnector().pushSession(testSession, config)
+            assertThat(failed.isFailure).isTrue()
+            assertThat(failed.exceptionOrNull()?.message).contains("500")
+            assertThat(failed.exceptionOrNull()?.message).doesNotContain(marker)
+            assertThat(failed.exceptionOrNull()?.message).doesNotContain("fixture-token")
+        }
+    }
+
+    @Test fun refusesRedirectWithoutSendingTokenOrInventoryToAnotherRoute() = runBlocking {
+        LocalHttpServer().use { redirecting ->
+            LocalHttpServer().use { other ->
+                redirecting.registerHandler("/first") { HttpResponse(307, "", headers = mapOf("Location" to other.baseUrl + "/other")) }
+                other.registerHandler("/other") { HttpResponse(200, "") }
+                val config = SyncConfig(enabled = true, endpointUrl = redirecting.baseUrl + "/first", bearerToken = "fixture-token")
+                val result = connector.pushSession(testSession, config)
+                assertThat(result.isFailure).isTrue()
+                assertThat(result.exceptionOrNull()?.message).contains("307")
+                assertThat(redirecting.recordedRequests.size).isEqualTo(1)
+                assertThat(other.recordedRequests).isEmpty()
+            }
+        }
+    }
+
 }

@@ -188,4 +188,17 @@
     <string name="review_previous_snapshot_saved">حُفظت النسخة السابقة</string>
     <string name="review_previous_snapshot_warning">حُفظت النسخة السابقة. قد تتضمن المراجعة المعروضة تغييرات لم تُحفظ في تلك الجلسة. التقط أو ابدأ مراجعة جديدة قبل الحفظ مجددًا.</string>
     <string name="review_save_failed">تعذّر حفظ الجرد. احتُفظ بمراجعتك؛ حاول مرة أخرى.</string>
+    <string name="sync_confirm_title">تأكيد مزامنة الجرد</string>
+    <string name="sync_confirm_destination">هل تريد إرسال جلسة الجرد هذه إلى الوجهة المحفوظة %1$s (%2$s)؟</string>
+    <string name="sync_confirm_send">تأكيد الإرسال</string>
+    <string name="sync_confirmation_unavailable">المزامنة غير متاحة أو تغيّرت، أو أن الجلسة في الطابور أو أُرسلت. راجع الإعدادات وحالة الجلسة.</string>
+    <string name="sync_uncertain_warning">ربما وصل الطلب السابق إلى الوجهة. تحقق منه هناك قبل إعادة الإرسال.</string>
+    <string name="sync_status_held">معلّق: راجع الوجهة</string>
+    <string name="sync_status_sending">جارٍ الإرسال</string>
+    <string name="sync_status_uncertain">التسليم غير مؤكد</string>
+    <string name="sync_disconnect">قطع المزامنة ومسح الرمز</string>
+    <string name="sync_disconnect_confirm">مسح إعدادات المزامنة والرمز المحفوظ؟ سيبقى الجرد على الجهاز وستُعلّق الجلسات غير المرسلة للمراجعة.</string>
+    <string name="sync_storage_error">التخزين الآمن للمزامنة غير متاح. لم ينجح حفظ بيانات الاعتماد أو مسحها. الإرسال محظور؛ حاول مجددًا.</string>
+    <string name="sync_reauthenticate">حُذفت بيانات المزامنة القديمة. أعد إدخال إعدادات الاتصال لتفعيل المزامنة.</string>
+    <string name="sync_https_required">أدخل وجهة HTTPS صالحة دون بيانات تسجيل دخول مضمنة.</string>
 </resources>

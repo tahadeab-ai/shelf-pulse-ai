@@ -10,12 +10,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.shelfpulse.ai.data.db.ProductCatalogEntity
 import com.shelfpulse.ai.data.repository.InventoryRepository
+import com.shelfpulse.ai.data.repository.processCatalogWriteFence
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.domain.model.DetectionResult
 import com.shelfpulse.ai.domain.model.InventorySession
 import com.shelfpulse.ai.domain.model.ShelfScanRecord
 import com.shelfpulse.ai.domain.model.Telemetry
 import com.shelfpulse.ai.nativebridge.ShelfPulseNativeEngine
+import com.shelfpulse.ai.nativebridge.VideoTrackerAdmission
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -101,6 +105,7 @@ class VideoAuditViewModel(
     val uiState: StateFlow<VideoAuditUiState> = _uiState.asStateFlow()
 
     private var auditJob: Job? = null
+    private val pendingTrackerClaim = AtomicReference<VideoTrackerAdmission?>(null)
     private var metadataJob: Job? = null
     private val _savingDrafts = MutableStateFlow<Set<Long>>(emptySet())
     val savingDrafts: StateFlow<Set<Long>> = _savingDrafts.asStateFlow()
@@ -167,6 +172,8 @@ class VideoAuditViewModel(
         if (!previous.canStart || previous.canSave) return
         val detector = nativeEngine.detectorEpoch() ?: return
         val generation = previous.generation + 1
+        val trackerAdmission = VideoTrackerAdmission()
+        pendingTrackerClaim.getAndSet(trackerAdmission)?.cancel()
         _uiState.update {
             it.copy(
                 generation = generation, auditStatus = VideoAuditStatus.RUNNING,
@@ -183,7 +190,11 @@ class VideoAuditViewModel(
                 auditMutex.withLock {
                     ensureActive()
                     if (_uiState.value.generation != generation) return@withLock
-                    val epoch = nativeEngine.claimVideoTracker(detector)
+                    val runScope = this
+                    val epoch = nativeEngine.claimVideoTracker(detector) {
+                        val current = _uiState.value
+                        runScope.isActive && current.generation == generation && current.isAuditing && trackerAdmission.tryClaim()
+                    }
                     if (epoch == null) {
                         updateRun(generation) { it.copy(auditStatus = VideoAuditStatus.FAILED) }
                         return@withLock
@@ -291,11 +302,17 @@ class VideoAuditViewModel(
     }
 
     fun cancelAudit() {
+        pendingTrackerClaim.getAndSet(null)?.cancel()
         _uiState.update {
             if (it.isAuditing) it.copy(auditStatus = VideoAuditStatus.CANCELLED, generation = it.generation + 1)
             else it
         }
         auditJob?.cancel()
+    }
+
+    override fun onCleared() {
+        pendingTrackerClaim.getAndSet(null)?.cancel()
+        super.onCleared()
     }
 
     internal fun invalidateRunningAudit() {
@@ -346,12 +363,13 @@ class VideoAuditViewModel(
         notes: String,
         initialSyncStatus: String = "LOCAL_ONLY",
         context: Context? = null,
+        syncConnectionId: String? = null,
         onComplete: (Long) -> Unit = {}
     ): Boolean {
         val captured = _uiState.value
         if (!captured.canCommitReview || captured.generation in _savingDrafts.value) return false
         val state = captured.copy(saveFailed = false)
-        val confirmedAt = System.currentTimeMillis()
+        val confirmation = processCatalogWriteFence.confirm()
         _savingDrafts.update { it + state.generation }
         _uiState.update { if (it.generation == state.generation) it.copy(saveFailed = false) else it }
         val appContext = context?.applicationContext
@@ -383,6 +401,7 @@ class VideoAuditViewModel(
                                 expectedStock = state.linkedExpectedStock,
                                 unitPrice = state.linkedUnitPrice,
                                 syncStatus = initialSyncStatus,
+                                syncConnectionId = syncConnectionId,
                                 depthMultiplier = depth
                             )
 
@@ -396,8 +415,8 @@ class VideoAuditViewModel(
                                             brand = state.linkedBrand ?: "",
                                             expectedStock = state.linkedExpectedStock ?: 0,
                                             unitPrice = state.linkedUnitPrice ?: 0.0,
-                                            updatedAt = confirmedAt
-                                        )
+                                            updatedAt = confirmation.wallTimeMs
+                                        ), confirmation
                                     )
                                 }
                             }.onFailure {

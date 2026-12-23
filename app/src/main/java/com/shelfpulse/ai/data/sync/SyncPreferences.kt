@@ -2,49 +2,178 @@ package com.shelfpulse.ai.data.sync
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import java.util.UUID
 
+internal enum class SyncStorageIssue { REAUTH_REQUIRED, UNAVAILABLE }
+internal data class SyncPreferenceState(
+    val config: SyncConfig = SyncConfig(),
+    val connectionId: String? = null,
+    val issue: SyncStorageIssue? = null
+) {
+    fun binding(): SyncBinding? {
+        val id = connectionId ?: return null
+        val url = runCatching { checkedSyncUrl(config.endpointUrl, debugLoopback = false) }.getOrNull() ?: return null
+        if (!config.enabled || issue != null) return null
+        val authority = if (url.port == -1) url.host else "${url.host}:${url.port}"
+        return SyncBinding(id, "${url.protocol}://$authority", config.preset)
+    }
+}
+
+internal data class SyncBinding(val connectionId: String, val destination: String, val preset: ConnectorPreset)
+internal data class SyncSaveAdmission(val status: String, val connectionId: String? = null)
+
+/** A config and its opaque connection ID are committed atomically in one
+ * authenticated encrypted store. No legacy secret is ever read or migrated.
+ * Reauthentication is required and old queue rows remain unbound.
+ */
+@Suppress("DEPRECATION") // Requested Jetpack Keystore-backed encrypted preference API; pinned stable 1.1.0.
 class SyncPreferences(context: Context) {
+    private val app = context.applicationContext
 
-    private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-    fun getSyncConfig(): SyncConfig {
-        val enabled = prefs.getBoolean(KEY_ENABLED, false)
-        val presetName = prefs.getString(KEY_PRESET, ConnectorPreset.GENERIC_WEBHOOK.name)
-            ?: ConnectorPreset.GENERIC_WEBHOOK.name
-        val preset = try {
-            ConnectorPreset.valueOf(presetName)
-        } catch (e: Exception) {
-            ConnectorPreset.GENERIC_WEBHOOK
-        }
-        val endpoint = prefs.getString(KEY_ENDPOINT, "") ?: ""
-        val token = prefs.getString(KEY_TOKEN, "") ?: ""
-        val autoSync = prefs.getBoolean(KEY_AUTO_SYNC, false)
-
-        return SyncConfig(
-            enabled = enabled,
-            preset = preset,
-            endpointUrl = endpoint,
-            bearerToken = token,
-            autoSyncOnSave = autoSync
-        )
+    private fun discardLegacy(): Boolean {
+        val legacy = app.getSharedPreferences(LEGACY_NAME, Context.MODE_PRIVATE)
+        val hasLegacy = listOf(KEY_ENABLED, KEY_PRESET, KEY_ENDPOINT, KEY_TOKEN, KEY_AUTO_SYNC).any(legacy::contains)
+        if (!hasLegacy && !legacy.getBoolean(KEY_REAUTH, false)) return false
+        // A nonsecret reauthentication marker survives failure/crash before the
+        // encrypted reauthentication flag is committed. No plaintext token is read.
+        cachedState = SyncPreferenceState(issue = SyncStorageIssue.REAUTH_REQUIRED)
+        if (hasLegacy) check(legacy.edit().clear().putBoolean(KEY_REAUTH, true).commit()) { "Legacy sync storage could not be cleared" }
+        return true
     }
 
-    fun saveSyncConfig(config: SyncConfig) {
-        prefs.edit()
-            .putBoolean(KEY_ENABLED, config.enabled)
-            .putString(KEY_PRESET, config.preset.name)
-            .putString(KEY_ENDPOINT, config.endpointUrl)
-            .putString(KEY_TOKEN, config.bearerToken)
-            .putBoolean(KEY_AUTO_SYNC, config.autoSyncOnSave)
-            .apply()
+    private fun securePrefs(): SharedPreferences {
+        cachedPrefs?.let { return it }
+        val key = MasterKey.Builder(app, MASTER_ALIAS).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+        return EncryptedSharedPreferences.create(app, SECURE_NAME, key,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM).also { cachedPrefs = it }
+    }
+
+    private fun readLocked(prefs: SharedPreferences): SyncPreferenceState {
+        if (prefs.getBoolean(KEY_REAUTH, false)) return SyncPreferenceState(issue = SyncStorageIssue.REAUTH_REQUIRED)
+        val config = SyncConfig(
+            enabled = prefs.getBoolean(KEY_ENABLED, false),
+            preset = ConnectorPreset.valueOf(prefs.getString(KEY_PRESET, ConnectorPreset.GENERIC_WEBHOOK.name)!!),
+            endpointUrl = prefs.getString(KEY_ENDPOINT, "") ?: "",
+            bearerToken = prefs.getString(KEY_TOKEN, "") ?: "",
+            autoSyncOnSave = prefs.getBoolean(KEY_AUTO_SYNC, false)
+        )
+        if (!config.enabled) return SyncPreferenceState()
+        val id = prefs.getString(KEY_CONNECTION, null)
+        check(!id.isNullOrBlank() && runCatching { UUID.fromString(id) }.isSuccess) { "Invalid sync binding" }
+        checkedSyncUrl(config.endpointUrl, debugLoopback = false)
+        return SyncPreferenceState(config, id)
+    }
+
+    /** Call on I/O when opening settings, worker, or application prewarm. */
+    internal fun readState(): SyncPreferenceState = synchronized(lock) {
+        if (secureWriteFailed) return@synchronized SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
+        try {
+            val legacy = discardLegacy()
+            val prefs = securePrefs()
+            if (legacy) {
+                check(prefs.edit().clear().putBoolean(KEY_REAUTH, true).commit())
+                check(app.getSharedPreferences(LEGACY_NAME, Context.MODE_PRIVATE).edit().remove(KEY_REAUTH).commit())
+            }
+            readLocked(prefs).also { cachedState = it }
+        } catch (_: Exception) {
+            SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE).also { cachedState = it; cachedPrefs = null }
+        }
+    }
+
+    /** Main-thread admission cannot wait on Keystore or disk; unavailable or
+     * not-yet-loaded configuration is a held local save, never a send.
+     */
+    internal fun captureAutoSave(): SyncSaveAdmission {
+        val state = cachedState ?: return SyncSaveAdmission("HELD")
+        if (state.issue != null) return SyncSaveAdmission("HELD")
+        if (!state.config.enabled || !state.config.autoSyncOnSave) return SyncSaveAdmission("LOCAL_ONLY")
+        val binding = state.binding() ?: return SyncSaveAdmission("HELD")
+        return SyncSaveAdmission("QUEUED", binding.connectionId)
+    }
+
+    internal fun captureManualBinding(): SyncBinding? = cachedState?.binding()
+
+    fun saveSyncConfig(config: SyncConfig): Result<Unit> = synchronized(lock) {
+        if (!config.enabled) return@synchronized clearSyncCredentials()
+        // Do not erase a valid connection for an invalid new draft.
+        val normalized = config.copy(endpointUrl = config.endpointUrl.trim(), bearerToken = config.bearerToken.trim())
+        if (runCatching { checkedSyncUrl(normalized.endpointUrl, debugLoopback = false) }.isFailure) {
+            return@synchronized Result.failure(IllegalArgumentException("A valid HTTPS sync endpoint is required"))
+        }
+        try {
+            val legacy = discardLegacy()
+            val prefs = securePrefs()
+            val previous = if (legacy) SyncPreferenceState() else readLocked(prefs)
+            val id = connectionIdForSave(previous, normalized)
+            // Fail closed while configuration is being replaced. Workers read a
+            // coherent immutable state; a previous in-flight call cannot adopt the new config.
+            cachedState = SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
+            check(prefs.edit().clear()
+                .putBoolean(KEY_ENABLED, true)
+                .putString(KEY_PRESET, normalized.preset.name)
+                .putString(KEY_ENDPOINT, normalized.endpointUrl)
+                .putString(KEY_TOKEN, normalized.bearerToken)
+                .putBoolean(KEY_AUTO_SYNC, normalized.autoSyncOnSave)
+                .putString(KEY_CONNECTION, id).commit()) { "Encrypted sync write failed" }
+            if (legacy) check(app.getSharedPreferences(LEGACY_NAME, Context.MODE_PRIVATE).edit().remove(KEY_REAUTH).commit())
+            secureWriteFailed = false
+            cachedState = SyncPreferenceState(normalized, id)
+            Result.success(Unit)
+        } catch (_: Exception) {
+            cachedState = SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
+            cachedPrefs = null
+            secureWriteFailed = true
+            Result.failure(IllegalStateException("Secure sync settings could not be saved"))
+        }
+    }
+
+    /** Explicit Disconnect / Revoke clears the encrypted sync configuration, not inventory. */
+    fun clearSyncCredentials(): Result<Unit> = synchronized(lock) {
+        cachedState = SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
+        try {
+            discardLegacy()
+            // Remove the named sync store even if the Keystore is inaccessible.
+            // Never touch the inventory database or other preferences.
+            cachedPrefs = null
+            check(app.deleteSharedPreferences(SECURE_NAME)) { "Sync credentials could not be removed" }
+            check(app.getSharedPreferences(LEGACY_NAME, Context.MODE_PRIVATE).edit().clear().commit())
+            secureWriteFailed = false
+            cachedState = SyncPreferenceState()
+            Result.success(Unit)
+        } catch (_: Exception) {
+            cachedState = SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
+            secureWriteFailed = true
+            Result.failure(IllegalStateException("Secure sync credentials could not be removed"))
+        }
     }
 
     companion object {
-        private const val PREFS_NAME = "shelfpulse_sync_prefs"
+        private val lock = Any()
+        private var cachedPrefs: SharedPreferences? = null
+        private var secureWriteFailed = false
+        @Volatile private var cachedState: SyncPreferenceState? = null
+        internal const val LEGACY_NAME = "shelfpulse_sync_prefs"
+        internal const val SECURE_NAME = "shelfpulse_secure_sync_v1"
+        private const val MASTER_ALIAS = "shelfpulse_sync_master_v1"
         private const val KEY_ENABLED = "sync_enabled"
         private const val KEY_PRESET = "sync_preset"
         private const val KEY_ENDPOINT = "sync_endpoint"
         private const val KEY_TOKEN = "sync_token"
         private const val KEY_AUTO_SYNC = "sync_auto_on_save"
+        private const val KEY_CONNECTION = "sync_connection_id"
+        private const val KEY_REAUTH = "sync_reauthentication_required"
     }
+}
+
+/** Only auto-sync preference changes retain the connection ID; account token,
+ * destination, connector type and reconnect rotate it, never derive from a secret. */
+internal fun connectionIdForSave(previous: SyncPreferenceState, next: SyncConfig): String {
+    val old = previous.config
+    return previous.connectionId?.takeIf {
+        previous.issue == null && old.enabled && next.enabled && old.preset == next.preset &&
+            old.endpointUrl == next.endpointUrl && old.bearerToken == next.bearerToken
+    } ?: UUID.randomUUID().toString()
 }

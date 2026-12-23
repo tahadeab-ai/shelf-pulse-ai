@@ -36,7 +36,8 @@ class InventoryRepository(
                 syncStatus = entity.syncStatus,
                 lastSyncedAt = entity.lastSyncedAt,
                 photoPath = entity.photoPath,
-                depthMultiplier = entity.depthMultiplier
+                depthMultiplier = entity.depthMultiplier,
+                syncConnectionId = entity.syncConnectionId
             )
         }
     }
@@ -57,10 +58,11 @@ class InventoryRepository(
             productName = session.productName,
             expectedStock = session.expectedStock,
             unitPrice = session.unitPrice,
-            syncStatus = session.syncStatus,
+            syncStatus = if (session.syncStatus == "QUEUED" && session.syncConnectionId.isNullOrBlank()) "HELD" else session.syncStatus,
             lastSyncedAt = session.lastSyncedAt,
             photoPath = session.photoPath,
-            depthMultiplier = session.depthMultiplier
+            depthMultiplier = session.depthMultiplier,
+            syncConnectionId = session.syncConnectionId
         )
 
         val recordEntities = records.map { r ->
@@ -122,7 +124,8 @@ class InventoryRepository(
                 syncStatus = entity.syncStatus,
                 lastSyncedAt = entity.lastSyncedAt,
                 photoPath = entity.photoPath,
-                depthMultiplier = entity.depthMultiplier
+                depthMultiplier = entity.depthMultiplier,
+                syncConnectionId = entity.syncConnectionId
             )
         }
     }
@@ -131,9 +134,21 @@ class InventoryRepository(
         dao.deleteSession(sessionId)
     }
 
-    suspend fun updateSyncStatus(sessionId: Long, status: String, syncedAt: Long? = null) {
-        dao.updateSyncStatus(sessionId, status, syncedAt)
+    internal suspend fun queueForSync(sessionId: Long, connectionId: String): Boolean {
+        require(connectionId.isNotBlank())
+        return dao.queueForSync(sessionId, connectionId) == 1
     }
+
+    internal suspend fun finishBoundSync(sessionId: Long, connectionId: String?, status: String, syncedAt: Long? = null): Boolean {
+        require(status in setOf("SYNCED", "UNCERTAIN", "HELD"))
+        return dao.finishBoundSync(sessionId, connectionId, status, syncedAt) == 1
+    }
+
+    internal suspend fun claimQueuedSync(sessionId: Long, connectionId: String) = dao.claimQueuedSync(sessionId, connectionId) == 1
+
+    internal suspend fun holdInterruptedSends() = dao.holdInterruptedSends()
+
+    internal suspend fun holdOtherConnectionRows(currentConnectionId: String?) = dao.holdOtherConnectionRows(currentConnectionId)
 
     suspend fun updatePhotoPath(sessionId: Long, photoPath: String) {
         dao.updatePhotoPath(sessionId, photoPath)
@@ -159,17 +174,22 @@ class InventoryRepository(
                 syncStatus = entity.syncStatus,
                 lastSyncedAt = entity.lastSyncedAt,
                 photoPath = entity.photoPath,
-                depthMultiplier = entity.depthMultiplier
+                depthMultiplier = entity.depthMultiplier,
+                syncConnectionId = entity.syncConnectionId
             )
         }
     }
 
     suspend fun upsertProduct(product: ProductCatalogEntity) {
-        catalogDao?.upsertProduct(product)
+        upsertProductFromReview(product, processCatalogWriteFence.confirm(product.updatedAt))
     }
 
-    suspend fun upsertProductFromReview(product: ProductCatalogEntity): Boolean =
-        catalogDao?.upsertProductIfNewer(product) ?: false
+    internal suspend fun upsertProductFromReview(product: ProductCatalogEntity, confirmation: CatalogConfirmation): Boolean {
+        val catalog = catalogDao ?: return false
+        return processCatalogWriteFence.commit(product.barcode, confirmation) {
+            catalog.upsertProduct(product.copy(updatedAt = confirmation.wallTimeMs))
+        }
+    }
 
     suspend fun getProductByBarcode(barcode: String): ProductCatalogEntity? {
         return catalogDao?.getByBarcode(barcode)
@@ -184,6 +204,7 @@ class InventoryRepository(
     }
 
     suspend fun deleteProduct(barcode: String) {
-        catalogDao?.delete(barcode)
+        val catalog = catalogDao ?: return
+        processCatalogWriteFence.commit(barcode, processCatalogWriteFence.confirm()) { catalog.delete(barcode) }
     }
 }

@@ -25,7 +25,8 @@ data class InventorySessionEntity(
     val syncStatus: String = "LOCAL_ONLY",
     val lastSyncedAt: Long? = null,
     val photoPath: String? = null,
-    val depthMultiplier: Int = 1
+    val depthMultiplier: Int = 1,
+    val syncConnectionId: String? = null
 )
 
 @Entity(tableName = "product_catalog")

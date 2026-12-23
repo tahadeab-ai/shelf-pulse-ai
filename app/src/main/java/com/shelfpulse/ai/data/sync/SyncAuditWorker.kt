@@ -5,85 +5,91 @@ import androidx.work.*
 import com.shelfpulse.ai.ShelfPulseApplication
 import com.shelfpulse.ai.data.db.ShelfPulseDatabase
 import com.shelfpulse.ai.data.repository.InventoryRepository
+import com.shelfpulse.ai.domain.model.InventorySession
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
-class SyncAuditWorker(
-    appContext: Context,
-    workerParams: WorkerParameters
-) : CoroutineWorker(appContext, workerParams) {
-
-    override suspend fun doWork(): Result {
-        val syncPrefs = SyncPreferences(applicationContext)
-        val config = syncPrefs.getSyncConfig()
-
-        if (!config.enabled || config.endpointUrl.isBlank()) {
-            return Result.success()
+/** Bind every request to the immutable config that authorized its row. An old
+ * row must never use a replacement connection. Do not include any raw token in a row.
+ * The injected port permits fake-connector tests with no actual network calls.
+ */
+internal suspend fun processBoundSync(
+    loadState: () -> SyncPreferenceState,
+    loadRows: suspend () -> List<InventorySession>,
+    holdOther: suspend (String?) -> Unit,
+    claim: suspend (InventorySession, String) -> Boolean,
+    finish: suspend (InventorySession, String, Long?) -> Boolean,
+    send: suspend (InventorySession, SyncConfig) -> kotlin.Result<Unit>
+) {
+    holdOther(loadState().binding()?.connectionId)
+    for (session in loadRows()) {
+        val admission = loadState().binding()
+        if (admission == null || session.syncConnectionId != admission.connectionId) {
+            finish(session, "HELD", null)
+            continue
         }
+        if (!claim(session, admission.connectionId)) continue
+        // Re-read after durable SENDING admission. Config replacement while
+        // waiting to claim must not dispatch even against the previous connection.
+        val state = loadState()
+        if (state.binding()?.connectionId != admission.connectionId) {
+            finish(session, "HELD", null)
+            continue
+        }
+        // Use the immutable, matching configuration. Cancellation/process death
+        // after SENDING leaves delivery uncertain; never blindly retry a stock write.
+        val result = send(session, state.config)
+        withContext(NonCancellable) {
+            finish(session, if (result.isSuccess) "SYNCED" else "UNCERTAIN",
+                if (result.isSuccess) System.currentTimeMillis() else null)
+        }
+    }
+}
 
+class SyncAuditWorker(appContext: Context, workerParams: WorkerParameters) : CoroutineWorker(appContext, workerParams) {
+    override suspend fun doWork(): Result = dispatchLock.withLock {
+        val prefs = SyncPreferences(applicationContext)
         val app = applicationContext as? ShelfPulseApplication
-        val repository = app?.repository ?: run {
-            val db = ShelfPulseDatabase.getInstance(applicationContext)
-            InventoryRepository(db.inventoryDao(), db.productCatalogDao())
+        val repository = app?.repository ?: ShelfPulseDatabase.getInstance(applicationContext).let {
+            InventoryRepository(it.inventoryDao(), it.productCatalogDao())
         }
-
         val connector = HttpSyncConnector()
-        val pendingSessions = repository.getPendingSyncSessions()
-
-        var hasFailure = false
-
-        for (session in pendingSessions) {
-            val result = connector.pushSession(session, config)
-            if (result.isSuccess) {
-                repository.updateSyncStatus(session.id, "SYNCED", System.currentTimeMillis())
-            } else {
-                repository.updateSyncStatus(session.id, "FAILED", null)
-                hasFailure = true
-            }
-        }
-
-        return if (hasFailure) {
-            Result.retry()
-        } else {
-            Result.success()
-        }
+        // The process dispatch mutex excludes another active worker. Any
+        // leftover SENDING row has an unknown outcome and needs explicit review.
+        repository.holdInterruptedSends()
+        processBoundSync(
+            loadState = prefs::readState,
+            loadRows = repository::getPendingSyncSessions,
+            holdOther = { repository.holdOtherConnectionRows(it) },
+            claim = { row, binding -> repository.claimQueuedSync(row.id, binding) },
+            finish = { row, status, time -> repository.finishBoundSync(row.id, row.syncConnectionId, status, time) },
+            send = connector::pushSession
+        )
+        Result.success()
     }
 
     companion object {
+        // Periodic and one-time workers share the same process and cannot send concurrently.
+        private val dispatchLock = Mutex()
         const val WORK_NAME_ONE_TIME = "shelfpulse_sync_onetime"
         const val WORK_NAME_PERIODIC = "shelfpulse_sync_periodic"
 
         fun enqueueOneTimeSync(context: Context) {
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
-
-            val syncWorkRequest = OneTimeWorkRequestBuilder<SyncAuditWorker>()
-                .setConstraints(constraints)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
-                .build()
-
-            WorkManager.getInstance(context).enqueueUniqueWork(
-                WORK_NAME_ONE_TIME,
-                ExistingWorkPolicy.REPLACE,
-                syncWorkRequest
-            )
+            val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+            val work = OneTimeWorkRequestBuilder<SyncAuditWorker>().setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS).build()
+            // Do not cancel an in-flight send and accidentally duplicate it.
+            WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME_ONE_TIME, ExistingWorkPolicy.KEEP, work)
         }
 
         fun enqueuePeriodicSync(context: Context) {
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
-
-            val periodicRequest = PeriodicWorkRequestBuilder<SyncAuditWorker>(15, TimeUnit.MINUTES)
-                .setConstraints(constraints)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-                .build()
-
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                WORK_NAME_PERIODIC,
-                ExistingPeriodicWorkPolicy.KEEP,
-                periodicRequest
-            )
+            val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+            val work = PeriodicWorkRequestBuilder<SyncAuditWorker>(15, TimeUnit.MINUTES).setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK_NAME_PERIODIC, ExistingPeriodicWorkPolicy.KEEP, work)
         }
     }
 }

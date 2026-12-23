@@ -234,7 +234,7 @@ class ModelEpochFenceTest {
         val owner = fence.claimFreshOwner({ ++resets; true }, {})
         val liveEpoch = requireNotNull(fence.epochForOwner(owner))
         val detector = requireNotNull(fence.detectorCurrent)
-        val videoEpoch = requireNotNull(fence.claimVideoTracker(detector, { ++resets; true }, {}))
+        val videoEpoch = requireNotNull(fence.claimVideoTracker(detector, { ++resets; true }, {}, { true }))
         assertNotEquals(liveEpoch, videoEpoch)
         assertEquals(2, resets)
         assertEquals(detector, fence.detectorEpochChanges.value)
@@ -243,7 +243,7 @@ class ModelEpochFenceTest {
         assertNull(fence.runIfCurrent(liveEpoch) { ++resets }) // delayed Live save reset
         assertEquals(2, resets)
         assertEquals(7, fence.runIfCurrent(videoEpoch) { 7 })
-        val nextVideo = requireNotNull(fence.claimVideoTracker(detector, { ++resets; true }, {}))
+        val nextVideo = requireNotNull(fence.claimVideoTracker(detector, { ++resets; true }, {}, { true }))
         assertNotEquals(videoEpoch, nextVideo)
         assertNull(fence.runIfCurrent(videoEpoch) { error("old audit frame executed") })
         assertEquals(nextVideo, fence.trackedEpochChanges.value)
@@ -260,10 +260,54 @@ class ModelEpochFenceTest {
         val epoch = fence.current
         val owner = fence.liveOwner.value
         assertNotEquals(original, replacement)
-        assertNull(fence.claimVideoTracker(original, { error("stale video reset executed") }, {}))
+        assertNull(fence.claimVideoTracker(original, { error("stale video reset executed") }, {}, { true }))
         assertEquals(epoch, fence.current)
         assertEquals(owner, fence.liveOwner.value)
         assertEquals(replacement, fence.detectorCurrent)
+    }
+
+    @Test fun cancelledQueuedVideoClaimDoesNotRetireCurrentLiveOwner() {
+        val fence = ModelEpochFence()
+        assertTrue(fence.transition(true, { true }, {}))
+        val owner = fence.claimFreshOwner({ true }, {})
+        val tracked = requireNotNull(fence.epochForOwner(owner))
+        val detector = requireNotNull(fence.detectorCurrent)
+        val admission = VideoTrackerAdmission()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val submitted = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val native = pool.submit<Boolean?> {
+                fence.runIfCurrent(tracked) {
+                    entered.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                    true
+                }
+            }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            // Short UI admission must remain usable during native inference.
+            assertEquals(true, fence.admitIfCurrent(tracked) { true })
+            val queued = pool.submit<Long?> {
+                submitted.countDown()
+                fence.claimVideoTracker(detector, { error("cancelled audit reset tracker") }, {}, admission::tryClaim)
+            }
+            assertTrue(submitted.await(3, TimeUnit.SECONDS))
+            admission.cancel()
+            release.countDown()
+            assertEquals(true, native.get(3, TimeUnit.SECONDS))
+            assertNull(queued.get(3, TimeUnit.SECONDS))
+            assertEquals(owner, fence.liveOwner.value)
+            assertEquals(tracked, fence.epochForOwner(owner))
+            assertEquals(tracked, fence.trackedEpochChanges.value)
+            val valid = VideoTrackerAdmission()
+            val next = requireNotNull(fence.claimVideoTracker(detector, { true }, {}, valid::tryClaim))
+            assertNotEquals(tracked, next)
+            assertFalse(valid.tryClaim())
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
     }
 
 }

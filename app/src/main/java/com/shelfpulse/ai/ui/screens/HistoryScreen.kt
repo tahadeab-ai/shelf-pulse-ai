@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shelfpulse.ai.R
@@ -31,6 +32,10 @@ import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.data.sync.ConnectorPreset
 import com.shelfpulse.ai.data.sync.SyncConfig
 import com.shelfpulse.ai.data.sync.SyncPreferences
+import com.shelfpulse.ai.data.sync.SyncBinding
+import com.shelfpulse.ai.data.sync.SyncPreferenceState
+import com.shelfpulse.ai.data.sync.SyncStorageIssue
+import com.shelfpulse.ai.data.sync.checkedSyncUrl
 import com.shelfpulse.ai.domain.model.InventorySession
 import com.shelfpulse.ai.domain.model.totalAuditedUnits
 import com.shelfpulse.ai.ui.components.LanguageSwitcherSegmented
@@ -55,6 +60,9 @@ fun HistoryScreen(
     var selectedSessionForExport by remember { mutableStateOf<InventorySession?>(null) }
     var selectedPhotoSessionForViewer by remember { mutableStateOf<InventorySession?>(null) }
     var showIntegrationsSheet by remember { mutableStateOf(false) }
+    var pendingSync by remember { mutableStateOf<Pair<InventorySession, SyncBinding>?>(null) }
+    var syncNotice by remember { mutableStateOf<Int?>(null) }
+    val readyNotice = R.string.sync_confirmation_unavailable
 
     Column(
         modifier = modifier
@@ -136,11 +144,45 @@ fun HistoryScreen(
                         onExportClick = { selectedSessionForExport = session },
                         onPhotoClick = { selectedPhotoSessionForViewer = session },
                         onDelete = { viewModel.deleteSession(session.id) },
-                        onSyncClick = { viewModel.triggerSessionSync(context, session) }
+                        onSyncClick = {
+                            val binding = SyncPreferences(context).captureManualBinding()
+                            if (binding == null || session.syncStatus in setOf("SYNCED", "QUEUED", "SENDING")) {
+                                syncNotice = readyNotice
+                            } else pendingSync = session to binding
+                        }
                     )
                 }
             }
         }
+    }
+
+    pendingSync?.let { (session, binding) ->
+        AlertDialog(
+            onDismissRequest = { pendingSync = null },
+            title = { Text(stringResource(R.string.sync_confirm_title)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.sync_confirm_destination, binding.destination, binding.preset.name))
+                    if (session.syncStatus in setOf("UNCERTAIN", "FAILED")) {
+                        Text(stringResource(R.string.sync_uncertain_warning), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingSync = null
+                    viewModel.triggerSessionSync(context, session, binding) { accepted ->
+                        if (!accepted) syncNotice = readyNotice
+                    }
+                }) { Text(stringResource(R.string.sync_confirm_send)) }
+            },
+            dismissButton = { TextButton(onClick = { pendingSync = null }) { Text(stringResource(android.R.string.cancel)) } }
+        )
+    }
+    syncNotice?.let { message ->
+        AlertDialog(onDismissRequest = { syncNotice = null }, title = { Text(stringResource(R.string.sync_confirm_title)) },
+            text = { Text(stringResource(message)) },
+            confirmButton = { TextButton(onClick = { syncNotice = null }) { Text(stringResource(android.R.string.ok)) } })
     }
 
     // Full-Screen / Dialog Shelf Photo Viewer
@@ -265,17 +307,19 @@ fun HistoryScreen(
 
     // ERP & Webhook Integrations Settings Sheet
     if (showIntegrationsSheet) {
-        val currentConfig = remember { SyncPreferences(context).getSyncConfig() }
-        IntegrationsSettingsSheet(
-            initialConfig = currentConfig,
+        var loaded by remember { mutableStateOf<SyncPreferenceState?>(null) }
+        LaunchedEffect(Unit) { loaded = withContext(Dispatchers.IO) { SyncPreferences(context).readState() } }
+        val state = loaded
+        if (state == null) {
+            AlertDialog(onDismissRequest = { showIntegrationsSheet = false }, title = { Text(stringResource(R.string.sheet_integrations_title)) },
+                text = { CircularProgressIndicator() }, confirmButton = {})
+        } else IntegrationsSettingsSheet(
+            initialConfig = state.config,
+            storageIssue = state.issue,
             onDismiss = { showIntegrationsSheet = false },
-            onSave = { config ->
-                viewModel.saveSyncConfig(context, config)
-                showIntegrationsSheet = false
-            },
-            onTestConnection = { config, callback ->
-                viewModel.testConnection(config, callback)
-            }
+            onSave = { config, callback -> viewModel.saveSyncConfig(context, config, callback) },
+            onDisconnect = { callback -> viewModel.clearSyncCredentials(context, callback) },
+            onTestConnection = { config, callback -> viewModel.testConnection(config, callback) }
         )
     }
 }
@@ -391,6 +435,9 @@ private fun SessionCard(
                         "SYNCED" -> Triple(Emerald400, Emerald500.copy(alpha = 0.15f), stringResource(R.string.sync_status_synced))
                         "QUEUED" -> Triple(Amber400, Amber500.copy(alpha = 0.15f), stringResource(R.string.sync_status_queued))
                         "FAILED" -> Triple(Rose500, Rose500.copy(alpha = 0.15f), stringResource(R.string.sync_status_failed))
+                        "HELD" -> Triple(Amber400, Amber500.copy(alpha = 0.15f), stringResource(R.string.sync_status_held))
+                        "SENDING" -> Triple(Amber400, Amber500.copy(alpha = 0.15f), stringResource(R.string.sync_status_sending))
+                        "UNCERTAIN" -> Triple(Rose500, Rose500.copy(alpha = 0.15f), stringResource(R.string.sync_status_uncertain))
                         else -> Triple(Slate400, Slate700, stringResource(R.string.sync_status_local))
                     }
 
@@ -408,7 +455,8 @@ private fun SessionCard(
                             val syncIcon = when (session.syncStatus) {
                                 "SYNCED" -> Icons.Default.CloudDone
                                 "QUEUED" -> Icons.Default.CloudSync
-                                "FAILED" -> Icons.Default.SyncProblem
+                                "FAILED", "UNCERTAIN", "HELD" -> Icons.Default.SyncProblem
+                                "SENDING" -> Icons.Default.CloudSync
                                 else -> Icons.Default.CloudOff
                             }
                             Icon(syncIcon, contentDescription = null, tint = syncColor, modifier = Modifier.size(11.dp))
@@ -631,8 +679,10 @@ private fun SessionCard(
 @Composable
 private fun IntegrationsSettingsSheet(
     initialConfig: SyncConfig,
+    storageIssue: SyncStorageIssue?,
     onDismiss: () -> Unit,
-    onSave: (SyncConfig) -> Unit,
+    onSave: (SyncConfig, (Result<Unit>) -> Unit) -> Unit,
+    onDisconnect: ((Result<Unit>) -> Unit) -> Unit,
     onTestConnection: (SyncConfig, (Result<String>) -> Unit) -> Unit
 ) {
     var enabled by remember { mutableStateOf(initialConfig.enabled) }
@@ -644,9 +694,22 @@ private fun IntegrationsSettingsSheet(
     var isTesting by remember { mutableStateOf(false) }
     var testResultMsg by remember { mutableStateOf<String?>(null) }
     var testResultIsSuccess by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<Int?>(null) }
+    var confirmDisconnect by remember { mutableStateOf(false) }
 
+    if (confirmDisconnect) {
+        AlertDialog(onDismissRequest = { confirmDisconnect = false },
+            title = { Text(stringResource(R.string.sync_disconnect)) },
+            text = { Text(stringResource(R.string.sync_disconnect_confirm)) },
+            confirmButton = { TextButton(onClick = {
+                confirmDisconnect = false; isSaving = true; saveError = null
+                onDisconnect { result -> isSaving = false; if (result.isSuccess) onDismiss() else saveError = R.string.sync_storage_error }
+            }) { Text(stringResource(R.string.sync_disconnect)) } },
+            dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text(stringResource(android.R.string.cancel)) } })
+    }
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         containerColor = Slate900,
         dragHandle = { BottomSheetDefaults.DragHandle(color = Slate600) }
     ) {
@@ -670,6 +733,12 @@ private fun IntegrationsSettingsSheet(
                 fontSize = 12.sp
             )
 
+            when (storageIssue) {
+                SyncStorageIssue.REAUTH_REQUIRED -> Text(stringResource(R.string.sync_reauthenticate), color = Amber400)
+                SyncStorageIssue.UNAVAILABLE -> Text(stringResource(R.string.sync_storage_error), color = Rose500)
+                null -> Unit
+            }
+            saveError?.let { Text(stringResource(it), color = Rose500) }
             // Language Switcher (Arabic / English)
             LanguageSwitcherSegmented()
 
@@ -760,6 +829,7 @@ private fun IntegrationsSettingsSheet(
                 OutlinedTextField(
                     value = bearerToken,
                     onValueChange = { bearerToken = it },
+                    visualTransformation = PasswordVisualTransformation(),
                     label = { Text(stringResource(R.string.lbl_bearer_token)) },
                     placeholder = { Text(stringResource(R.string.hint_bearer_token)) },
                     colors = OutlinedTextFieldDefaults.colors(
@@ -854,9 +924,17 @@ private fun IntegrationsSettingsSheet(
                         bearerToken = bearerToken,
                         autoSyncOnSave = autoSyncOnSave
                     )
-                    onSave(config)
-                    onDismiss()
+                    if (config.enabled && runCatching { checkedSyncUrl(config.endpointUrl, debugLoopback = false) }.isFailure) {
+                        saveError = R.string.sync_https_required
+                    } else {
+                        isSaving = true; saveError = null
+                        onSave(config) { result ->
+                            isSaving = false
+                            if (result.isSuccess) onDismiss() else saveError = R.string.sync_storage_error
+                        }
+                    }
                 },
+                enabled = !isSaving,
                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -867,6 +945,9 @@ private fun IntegrationsSettingsSheet(
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp
                 )
+            }
+            OutlinedButton(onClick = { confirmDisconnect = true }, enabled = !isSaving, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.sync_disconnect))
             }
         }
     }

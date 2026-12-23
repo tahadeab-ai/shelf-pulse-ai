@@ -5,6 +5,11 @@ import com.shelfpulse.ai.data.db.ShelfPulseDatabase
 import com.shelfpulse.ai.data.repository.InventoryRepository
 import com.shelfpulse.ai.nativebridge.ModelStartupGate
 import com.shelfpulse.ai.nativebridge.ShelfPulseNativeEngine
+import com.shelfpulse.ai.data.sync.SyncPreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class ShelfPulseApplication : Application() {
 
@@ -24,5 +29,6 @@ class ShelfPulseApplication : Application() {
         database = ShelfPulseDatabase.getInstance(this)
         repository = InventoryRepository(database.inventoryDao(), database.productCatalogDao())
         nativeEngine = ShelfPulseNativeEngine()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { SyncPreferences(this@ShelfPulseApplication).readState() }
     }
 }

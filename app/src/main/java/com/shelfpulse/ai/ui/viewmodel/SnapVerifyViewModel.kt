@@ -7,6 +7,7 @@ import androidx.annotation.MainThread
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.shelfpulse.ai.data.repository.InventoryRepository
+import com.shelfpulse.ai.data.repository.processCatalogWriteFence
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.domain.model.DetectionResult
 import com.shelfpulse.ai.domain.model.InventorySession
@@ -298,12 +299,13 @@ class SnapVerifyViewModel(
         notes: String,
         initialSyncStatus: String = "LOCAL_ONLY",
         context: Context? = null,
+        syncConnectionId: String? = null,
         onComplete: (Long) -> Unit = {}
     ): Boolean {
         val captured = _uiState.value
         if (!captured.canCommitReview || captured.generation in _savingDrafts.value) return false
         val state = captured.copy(saveFailed = false)
-        val confirmedAt = System.currentTimeMillis()
+        val confirmation = processCatalogWriteFence.confirm()
         _savingDrafts.update { it + state.generation }
         _uiState.update { if (it.generation == state.generation) it.copy(saveFailed = false) else it }
         val appContext = context?.applicationContext
@@ -337,6 +339,7 @@ class SnapVerifyViewModel(
                                 expectedStock = state.linkedExpectedStock,
                                 unitPrice = state.linkedUnitPrice,
                                 syncStatus = initialSyncStatus,
+                                syncConnectionId = syncConnectionId,
                                 depthMultiplier = depth
                             )
 
@@ -364,8 +367,8 @@ class SnapVerifyViewModel(
                                             brand = state.linkedBrand ?: "",
                                             expectedStock = state.linkedExpectedStock ?: 0,
                                             unitPrice = state.linkedUnitPrice ?: 0.0,
-                                            updatedAt = confirmedAt
-                                        )
+                                            updatedAt = confirmation.wallTimeMs
+                                        ), confirmation
                                     )
                                 }
                             }.onFailure {

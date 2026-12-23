@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.shelfpulse.ai.data.db.ProductCatalogEntity
 import com.shelfpulse.ai.data.repository.InventoryRepository
+import com.shelfpulse.ai.data.repository.processCatalogWriteFence
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.domain.model.DetectionResult
 import com.shelfpulse.ai.domain.model.InventorySession
@@ -513,11 +514,12 @@ class LiveScanViewModel(
         initialSyncStatus: String = "LOCAL_ONLY",
         context: Context? = null,
         resetAfterSave: Boolean = false,
+        syncConnectionId: String? = null,
         onComplete: (Long) -> Unit = {}
     ): Boolean {
         val epoch = captureModelEpoch() ?: return false
         if (!beginSave()) return false
-        val snapshot = nativeEngine.runForModelEpoch(epoch) {
+        val snapshot = nativeEngine.admitForModelEpoch(epoch) {
             _uiState.value.takeIf { it.canSaveLiveResult && !it.isSaved &&
                 it.validatedTallyRevision != null &&
                 it.validatedDetectorEpoch == nativeEngine.detectorEpoch() }
@@ -527,7 +529,7 @@ class LiveScanViewModel(
             return false
         }
         val state = snapshot
-        startSave(state, shelfLocation, notes, initialSyncStatus, context?.applicationContext, updateCatalog = true) { sessionId ->
+        startSave(state, shelfLocation, notes, initialSyncStatus, context?.applicationContext, updateCatalog = true, syncConnectionId = syncConnectionId) { sessionId ->
             val completed = withContext(Dispatchers.Default) {
                 nativeEngine.runForModelEpoch(epoch) {
                     if (acknowledgeSavedLiveTally(_uiState, state, sessionId) && resetAfterSave) {
@@ -580,16 +582,17 @@ class LiveScanViewModel(
         initialSyncStatus: String,
         context: Context?,
         updateCatalog: Boolean,
+        syncConnectionId: String? = null,
         onSaved: suspend (Long) -> Unit
     ) {
         _saveFailed.value = false
-        val confirmedAt = System.currentTimeMillis()
+        val confirmation = processCatalogWriteFence.confirm()
         viewModelScope.launch {
             try {
                 withContext(NonCancellable) {
                     val sessionId = try {
                         withContext(Dispatchers.IO) {
-                            persistSnapshot(state, shelfLocation, notes, initialSyncStatus, context, updateCatalog, confirmedAt)
+                            persistSnapshot(state, shelfLocation, notes, initialSyncStatus, context, updateCatalog, confirmation, syncConnectionId)
                         }
                     } catch (_: Exception) {
                         _saveFailed.value = true
@@ -612,7 +615,8 @@ class LiveScanViewModel(
         initialSyncStatus: String,
         context: Context?,
         updateCatalog: Boolean,
-        confirmedAt: Long
+        confirmation: com.shelfpulse.ai.data.repository.CatalogConfirmation,
+        syncConnectionId: String?
     ): Long {
         val snapshotDetections = state.activeDetections
         val capturedBmp = state.lastCapturedBitmap
@@ -633,6 +637,7 @@ class LiveScanViewModel(
             expectedStock = state.linkedExpectedStock,
             unitPrice = state.linkedUnitPrice,
             syncStatus = initialSyncStatus,
+            syncConnectionId = syncConnectionId,
             depthMultiplier = depth
         )
 
@@ -663,8 +668,8 @@ class LiveScanViewModel(
                         brand = state.linkedBrand ?: "",
                         expectedStock = state.linkedExpectedStock ?: 0,
                         unitPrice = state.linkedUnitPrice ?: 0.0,
-                        updatedAt = confirmedAt
-                    )
+                        updatedAt = confirmation.wallTimeMs
+                    ), confirmation
                 )
             }
         }.onFailure {

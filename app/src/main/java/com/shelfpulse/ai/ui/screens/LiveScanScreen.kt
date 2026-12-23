@@ -711,14 +711,14 @@ fun LiveScanScreen(
                     Button(
                         enabled = !saving && !uiState.isSaved,
                         onClick = {
-                            val syncPrefs = SyncPreferences(context)
-                            val syncConfig = syncPrefs.getSyncConfig()
-                            val initialStatus = if (syncConfig.enabled && syncConfig.autoSyncOnSave) "QUEUED" else "LOCAL_ONLY"
+                            val syncAdmission = SyncPreferences(context).captureAutoSave()
+                            val initialStatus = syncAdmission.status
 
                             viewModel.saveSession(
                                 shelfLocation = shelfInput,
                                 notes = notesInput,
                                 initialSyncStatus = initialStatus,
+                                syncConnectionId = syncAdmission.connectionId,
                                 context = context,
                                 resetAfterSave = true
                             ) {

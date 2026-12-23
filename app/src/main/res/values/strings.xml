@@ -187,4 +187,17 @@
     <string name="review_previous_snapshot_saved">Earlier snapshot saved</string>
     <string name="review_previous_snapshot_warning">The earlier snapshot was saved. This displayed review may include changes not stored in that session. Retake or start a new review before saving again.</string>
     <string name="review_save_failed">Inventory could not be saved. Your review is retained; try again.</string>
+    <string name="sync_confirm_title">Confirm inventory sync</string>
+    <string name="sync_confirm_destination">Send this inventory session to the configured destination %1$s (%2$s)?</string>
+    <string name="sync_confirm_send">Confirm send</string>
+    <string name="sync_confirmation_unavailable">Sync is unavailable, changed, or this session is already queued or sent. Review the settings and session status.</string>
+    <string name="sync_uncertain_warning">The previous request may have reached the destination. Verify it there before retrying.</string>
+    <string name="sync_status_held">Held: review destination</string>
+    <string name="sync_status_sending">Sending</string>
+    <string name="sync_status_uncertain">Delivery unverified</string>
+    <string name="sync_disconnect">Disconnect Sync / clear token</string>
+    <string name="sync_disconnect_confirm">Clear the saved sync configuration and token? Inventory remains on this device. Unsent sessions will be held for review.</string>
+    <string name="sync_storage_error">Secure sync storage is unavailable. Credentials were not saved or cleared successfully. Sync is blocked; try again.</string>
+    <string name="sync_reauthenticate">Legacy sync credentials were removed. Re-enter the connection settings to enable sync.</string>
+    <string name="sync_https_required">Enter a valid HTTPS endpoint without embedded login information.</string>
 </resources>
