@@ -1,0 +1,190 @@
+name: ShelfPulse Forward Recovery Fixture
+
+on:
+  push:
+    branches: [test/cloud-forward-recovery]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shelfpulse-forward-recovery-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  cpu-smoke:
+    if: github.repository == 'tahadeab-ai/shelf-pulse-ai'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          cache-read-only: true
+      - name: Prepare pinned native SDKs and verify model digests without fallback
+        shell: bash
+        run: |
+          bash scripts/fetch_native_deps.sh
+          test -f app/src/main/cpp/third_party/ncnn-android-vulkan/x86_64/lib/cmake/ncnn/ncnnConfig.cmake
+          test -d app/src/main/cpp/third_party/opencv-mobile-android/sdk/native/staticlibs/x86_64
+          model_dir=app/src/main/assets/models
+          mkdir -p "$model_dir"
+          release='https://github.com/${{ github.repository }}/releases/download/models-v1.1.0'
+          for asset in model.ncnn.param model.ncnn.bin; do
+            curl --proto '=https' --fail --silent --show-error --location --retry 2 \
+              "$release/$asset" --output "$model_dir/$asset"
+          done
+          (
+            cd "$model_dir"
+            sha256sum --check <<'SUMS'
+          de23d8459a0e0b280b33a2ff4e68758f8daa3563960f355cdf6a362908ab53d1  model.ncnn.param
+          18e0f8d1fc7e4835796ad6c0c38da990adf109c6bd5f7b9f75a41012da9ad394  model.ncnn.bin
+          SUMS
+          )
+      - name: Prepare headless Android emulator
+        shell: bash
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          if ! ldconfig -p | grep 'libpulse.so.0' >/dev/null; then
+            sources=/etc/apt/sources.list.d/ubuntu.sources
+            apt_ubuntu=(-o "Dir::Etc::sourcelist=$sources" -o 'Dir::Etc::sourceparts=-')
+            sudo apt-get "${apt_ubuntu[@]}" -q update
+            sudo apt-get "${apt_ubuntu[@]}" -qy --no-install-recommends install libpulse0
+          fi
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          : "${sdk:?Android SDK unavailable}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print | sort -V | tail -n 1)"
+          fi
+          test -x "$manager"
+          system_image='system-images;android-35;google_apis;x86_64'
+          if [[ ! -x "$sdk/emulator/emulator" ]] || ! "$sdk/emulator/emulator" -version; then
+            "$manager" --sdk_root="$sdk" --install emulator
+          fi
+          "$manager" --sdk_root="$sdk" --install "$system_image"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "${manager%/*}/avdmanager" create avd --force --name shelfpulse_cpu_smoke \
+            --package "$system_image" --path "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.avd" <<< no
+          test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
+          "$sdk/emulator/emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
+      - name: Assemble two isolated same-signer APKs
+        shell: bash
+        run: |
+          chmod +x gradlew
+          seed="$RUNNER_TEMP/recovery-seed"
+          recovery="$RUNNER_TEMP/recovery-next"
+          mkdir -p "$seed" "$recovery"
+          build_fixture() {
+            local output=$1; shift
+            ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -PshelfpulseStartupSmoke=true "$@"
+            cp app/build/outputs/apk/debug/app-debug.apk "$output/target.apk"
+            cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$output/test.apk"
+            test -s "$output/target.apk"
+            test -s "$output/test.apk"
+            unzip -Z1 "$output/target.apk" | grep -Fx 'lib/x86_64/lib_shelfpulse_native.so'
+            for asset in model.ncnn.param model.ncnn.bin; do
+              local built_hash source_hash
+              built_hash="$(unzip -p "$output/target.apk" "assets/models/$asset" | sha256sum)"
+              source_hash="$(sha256sum "app/src/main/assets/models/$asset")"
+              test "${built_hash%% *}" = "${source_hash%% *}"
+            done
+          }
+          build_fixture "$seed"
+          # Same source and generated debug certificate, distinct higher APK version.
+          build_fixture "$recovery" -PshelfpulseRecoveryFixture=true
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          build_tools="$(find "$sdk/build-tools" -maxdepth 2 -name apksigner -type f -printf '%h\n' | sort -V | tail -n 1)"
+          test -x "$build_tools/apksigner"
+          test -x "$build_tools/aapt"
+          for pair in "$seed" "$recovery"; do
+            "$build_tools/apksigner" verify --print-certs "$pair/target.apk" > "$pair/signing.txt"
+            "$build_tools/apksigner" verify "$pair/test.apk"
+            "$build_tools/aapt" dump badging "$pair/target.apk" > "$pair/badging.txt"
+            grep -F "package: name='com.shelfpulse.ai.emulator'" "$pair/badging.txt"
+            grep -F 'Signer #1 certificate SHA-256 digest:' "$pair/signing.txt" > "$pair/certificate.txt"
+            test "$(wc -l < "$pair/certificate.txt")" = 1
+          done
+          cmp "$seed/certificate.txt" "$recovery/certificate.txt"
+          grep -F "versionCode='13'" "$seed/badging.txt"
+          grep -F "versionCode='14'" "$recovery/badging.txt"
+          if cmp -s "$seed/target.apk" "$recovery/target.apk"; then
+            echo 'Recovery APK must be distinct'
+            exit 1
+          fi
+          echo 'Verified distinct higher-version emulator APK with identical signer'
+          sha256sum "$seed/target.apk" "$recovery/target.apk"
+      - name: Verify an installed forward recovery without clearing app data
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          emulator="$sdk/emulator/emulator"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
+          "$emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
+          adb_bin="$sdk/platform-tools/adb"
+          emulator_log="$RUNNER_TEMP/shelfpulse-recovery-emulator.log"
+          serial=emulator-5554
+          adb() { "$adb_bin" -s "$serial" "$@"; }
+          "$adb_bin" start-server
+          "$emulator" -accel-check
+          "$emulator" -avd shelfpulse_cpu_smoke -port 5554 -no-window -no-audio \
+            -no-boot-anim -no-snapshot -gpu swiftshader -accel on -camera-back emulated -camera-front none \
+            > "$emulator_log" 2>&1 &
+          pid=$!
+          trap 'status=$?; if (( status != 0 )); then tail -n 45 "$emulator_log"; fi; kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 75); do
+            kill -0 "$pid"
+            if [[ "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          for attempt in $(seq 1 12); do
+            if timeout 5 "$adb_bin" -s "$serial" shell svc wifi disable &&
+               timeout 5 "$adb_bin" -s "$serial" shell svc data disable; then
+              offline=1
+              break
+            fi
+            sleep 2
+          done
+          test "${offline:-0}" = 1
+          app=com.shelfpulse.ai.emulator
+          test_package="$app.test"
+          test -z "$(adb shell pm path "$app" 2>/dev/null || true)"
+          adb install --no-streaming "$RUNNER_TEMP/recovery-seed/target.apk"
+          adb install --no-streaming "$RUNNER_TEMP/recovery-seed/test.apk"
+          # Each method opens a fresh process/Room singleton; the app database
+          # and photo persist between invocations. No real network, data, or ERP.
+          verify_case() {
+            local method=$1 marker=$2 report="$RUNNER_TEMP/recovery-$1.log"
+            adb shell am force-stop "$app"
+            adb logcat -c
+            timeout 180 "$adb_bin" -s "$serial" shell am instrument -w -r \
+              -e class "com.shelfpulse.ai.ForwardRecoveryFixtureTest#$method" \
+              "$test_package/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report"
+            grep -Fx 'OK (1 test)' "$report"
+            grep -Fx 'INSTRUMENTATION_CODE: -1' "$report"
+            test "$(adb logcat -d -v brief -s ShelfPulseRecoveryQA:I | grep -c "$marker$")" = 1
+          }
+          verify_case seedSchema6TableShape recovery_schema6_seeded
+          verify_case migrateAndSaveInFirstBuild recovery_schema7_first_build_verified
+          adb shell am force-stop "$app"
+          adb shell am force-stop "$test_package"
+          # Normal package update: no -d, uninstall, or pm clear.
+          adb install --no-streaming -r "$RUNNER_TEMP/recovery-next/target.apk"
+          adb install --no-streaming -r "$RUNNER_TEMP/recovery-next/test.apk"
+          verify_case verifyRetainedDataInHigherVersionBuild recovery_higher_version_same_data_verified
+          echo 'Verified forward-only update preserved actual schema-7 inventory, linked scans, photo and catalog on separate same-signer emulator APK'
