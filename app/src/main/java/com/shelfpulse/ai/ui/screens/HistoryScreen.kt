@@ -62,6 +62,7 @@ fun HistoryScreen(
     var selectedPhotoSessionForViewer by remember { mutableStateOf<InventorySession?>(null) }
     var showIntegrationsSheet by remember { mutableStateOf(false) }
     var pendingSync by remember { mutableStateOf<Pair<InventorySession, SyncBinding>?>(null) }
+    var pendingDelete by remember { mutableStateOf<InventorySession?>(null) }
     var syncNotice by remember { mutableStateOf<Int?>(null) }
     val readyNotice = R.string.sync_confirmation_unavailable
 
@@ -107,6 +108,12 @@ fun HistoryScreen(
             }
         }
 
+        Text(
+            text = stringResource(R.string.inventory_local_retention),
+            color = Slate400,
+            style = MaterialTheme.typography.bodySmall
+        )
+
         if (sessions.isEmpty()) {
             Box(
                 modifier = Modifier.fillMaxSize(),
@@ -144,7 +151,7 @@ fun HistoryScreen(
                         session = session,
                         onExportClick = { selectedSessionForExport = session },
                         onPhotoClick = { selectedPhotoSessionForViewer = session },
-                        onDelete = { viewModel.deleteSession(session.id) },
+                        onDelete = { pendingDelete = session },
                         onSyncClick = {
                             val binding = SyncPreferences(context).captureManualBinding()
                             if (binding == null || session.syncStatus in setOf("SYNCED", "QUEUED", "SENDING")) {
@@ -157,17 +164,29 @@ fun HistoryScreen(
         }
     }
 
+    pendingDelete?.let { session ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(R.string.history_delete_session)) },
+            text = { Text(stringResource(R.string.inventory_delete_confirmation)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    viewModel.deleteSession(session.id)
+                }) { Text(stringResource(R.string.history_delete_session)) }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text(stringResource(android.R.string.cancel)) } }
+        )
+    }
+
     pendingSync?.let { (session, binding) ->
         AlertDialog(
             onDismissRequest = { pendingSync = null },
             title = { Text(stringResource(R.string.sync_confirm_title)) },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.sync_confirm_destination, binding.destination, "${binding.preset.name} #${binding.connectionId.takeLast(8)}"))
-                    if (session.syncStatus in setOf("UNCERTAIN", "FAILED")) {
-                        Text(stringResource(R.string.sync_previous_recipient, session.syncRecipientLabel ?: stringResource(R.string.sync_previous_recipient_unknown)))
-                        Text(stringResource(R.string.sync_uncertain_warning), color = MaterialTheme.colorScheme.error)
-                    }
+                    PreviousDeliveryWarning(session)
                 }
             },
             confirmButton = {
@@ -391,6 +410,18 @@ private fun ExportFormatRow(
 }
 
 @Composable
+private fun PreviousDeliveryWarning(session: InventorySession) {
+    val recipients = session.unresolvedSyncRecipients
+    if (recipients.isNotEmpty()) {
+        Text(stringResource(R.string.sync_uncertain_warning), color = MaterialTheme.colorScheme.error)
+        for (recipient in recipients) {
+            Text(stringResource(R.string.sync_previous_recipient,
+                recipient.recipientLabel ?: stringResource(R.string.sync_previous_recipient_unknown)))
+        }
+    }
+}
+
+@Composable
 private fun SessionCard(
     session: InventorySession,
     onExportClick: () -> Unit,
@@ -401,6 +432,17 @@ private fun SessionCard(
 ) {
     val dateFormat = SimpleDateFormat("MMM dd, yyyy • HH:mm", Locale.getDefault())
     val formattedDate = dateFormat.format(Date(session.timestamp))
+    var showPreviousDelivery by remember(session.id) { mutableStateOf(false) }
+    if (showPreviousDelivery) {
+        AlertDialog(
+            onDismissRequest = { showPreviousDelivery = false },
+            title = { Text(stringResource(R.string.sync_unresolved_history)) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PreviousDeliveryWarning(session)
+            } },
+            confirmButton = { TextButton(onClick = { showPreviousDelivery = false }) { Text(stringResource(android.R.string.ok)) } }
+        )
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = Slate800),
@@ -490,6 +532,12 @@ private fun SessionCard(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
+                }
+            }
+
+            if (session.unresolvedSyncRecipients.isNotEmpty()) {
+                TextButton(onClick = { showPreviousDelivery = true }) {
+                    Text(stringResource(R.string.sync_unresolved_history), color = Rose500)
                 }
             }
 

@@ -192,7 +192,7 @@
     <string name="sync_confirm_destination">هل تريد إرسال جلسة الجرد هذه إلى الوجهة المحفوظة %1$s (%2$s)؟</string>
     <string name="sync_confirm_send">تأكيد الإرسال</string>
     <string name="sync_confirmation_unavailable">المزامنة غير متاحة أو تغيّرت، أو أن الجلسة في الطابور أو أُرسلت. راجع الإعدادات وحالة الجلسة.</string>
-    <string name="sync_uncertain_warning">ربما وصل الطلب السابق إلى الوجهة. تحقق منه هناك قبل إعادة الإرسال.</string>
+    <string name="sync_uncertain_warning">قد تكون طلبات سابقة قد وصلت إلى وجهاتها. تحقّق من كل اتصال سابق قبل إعادة المحاولة؛ الحالة اللاحقة لا تحسم نتيجة الإرسال السابق.</string>
     <string name="sync_status_held">معلّق: راجع الوجهة</string>
     <string name="sync_status_sending">جارٍ الإرسال</string>
     <string name="sync_status_uncertain">التسليم غير مؤكد</string>
@@ -206,4 +206,7 @@
     <string name="sync_previous_recipient">الاتصال الذي جرت محاولة الإرسال إليه: %1$s</string>
     <string name="sync_previous_recipient_unknown">وجهة قديمة غير معروفة؛ تحقق يدويًا قبل إعادة المحاولة.</string>
     <string name="sync_queued_dispatch_pending">تمت إضافة الجلسة محليًا إلى قائمة الإرسال، لكن تعذّر تأكيد جدولة الإرسال الفوري. يمكن للمزامنة الدورية استكمالها.</string>
+    <string name="inventory_local_retention">الجرد والصور محلية. النسخ الاحتياطي عبر Android ونقل البيانات بين الأجهزة معطّلان؛ قد يؤدي مسح بيانات التطبيق أو إعادة تثبيته بعد إزالته أو فقدان الجهاز إلى فقدانها نهائيًا. صدّر التقارير واحفظها في مكان آخر؛ لا يمكنها استعادة جميع بيانات التطبيق.</string>
+    <string name="inventory_delete_confirmation">سيتم حذف الجلسة وسجلات المسح المرتبطة والصورة وسجل الإرسال المحلي. النسخ الاحتياطي عبر Android معطّل ولا توجد استعادة كاملة. صدّر أي تقرير تحتاج إليه أولًا.</string>
+    <string name="sync_unresolved_history">نتيجة إرسال سابق غير مؤكدة</string>
 </resources>

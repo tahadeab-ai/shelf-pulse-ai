@@ -14,6 +14,7 @@ import com.shelfpulse.ai.data.sync.SyncAuditWorker
 import com.shelfpulse.ai.data.sync.SyncConfig
 import com.shelfpulse.ai.data.sync.SyncPreferences
 import com.shelfpulse.ai.data.sync.SyncBinding
+import com.shelfpulse.ai.data.sync.SyncStorageIssue
 import com.shelfpulse.ai.domain.model.InventorySession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
@@ -162,11 +163,13 @@ class HistoryViewModel(
             val previousConnection = prefs.readState().binding()?.connectionId
             val saved = prefs.saveSyncConfig(config)
             val result = if (saved.isFailure) Result.failure(checkNotNull(saved.exceptionOrNull())) else {
-                val bound = prefs.readState().binding()
+                val after = prefs.readState()
+                val bound = after.binding()
                 var followUpSucceeded = !config.enabled || bound != null
                 // Old IDs are never reused. A concurrent settings update can
                 // only retire this exact old connection, not new admissions.
-                if (previousConnection != null && previousConnection != bound?.connectionId) {
+                if (previousConnection != null && previousConnection != bound?.connectionId &&
+                    (!config.enabled || after.issue != SyncStorageIssue.UNAVAILABLE)) {
                     try { repository.holdRetiredConnectionRows(previousConnection) }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (_: Exception) { followUpSucceeded = false }

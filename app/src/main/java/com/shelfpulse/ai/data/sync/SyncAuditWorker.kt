@@ -22,9 +22,17 @@ internal suspend fun processBoundSync(
     claim: suspend (InventorySession, SyncBinding) -> Boolean,
     finish: suspend (InventorySession, String, Long?) -> Boolean,
     send: suspend (InventorySession, SyncConfig) -> kotlin.Result<Unit>
-) {
+): Boolean {
+    var retryNeeded = false
     for (session in loadRows()) {
-        val admission = loadState().binding()
+        val before = loadState()
+        if (before.issue == SyncStorageIssue.UNAVAILABLE) {
+            // A failed read is not evidence of disconnection or replacement.
+            // Do not change the queued row or attempt a send.
+            retryNeeded = true
+            continue
+        }
+        val admission = before.binding()
         if (admission == null || session.syncConnectionId != admission.connectionId) {
             finish(session, "HELD", null)
             continue
@@ -34,6 +42,13 @@ internal suspend fun processBoundSync(
         // Re-read after durable SENDING admission. Config replacement while
         // waiting to claim must not dispatch even against the previous connection.
         val state = loadState()
+        if (state.issue == SyncStorageIssue.UNAVAILABLE) {
+            // The HTTP call has provably not begun. Restore only this claimed
+            // revision to QUEUED; an interrupted process still fails uncertain.
+            finish(claimed, "QUEUED", null)
+            retryNeeded = true
+            continue
+        }
         if (state.binding()?.connectionId != admission.connectionId) {
             finish(claimed, "HELD", null)
             continue
@@ -46,6 +61,7 @@ internal suspend fun processBoundSync(
                 if (result.isSuccess) System.currentTimeMillis() else null)
         }
     }
+    return retryNeeded
 }
 
 class SyncAuditWorker(appContext: Context, workerParams: WorkerParameters) : CoroutineWorker(appContext, workerParams) {
@@ -59,14 +75,14 @@ class SyncAuditWorker(appContext: Context, workerParams: WorkerParameters) : Cor
         // The process dispatch mutex excludes another active worker. Any
         // leftover SENDING row has an unknown outcome and needs explicit review.
         repository.holdInterruptedSends()
-        processBoundSync(
+        val retryNeeded = processBoundSync(
             loadState = prefs::readState,
             loadRows = repository::getPendingSyncSessions,
             claim = { row, binding -> repository.claimQueuedSync(row.id, binding, row.syncRevision) },
             finish = { row, status, time -> repository.finishBoundSync(row.id, row.syncConnectionId, row.syncRevision, status, time) },
             send = connector::pushSession
         )
-        Result.success()
+        if (retryNeeded) Result.retry() else Result.success()
     }
 
     companion object {

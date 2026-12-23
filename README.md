@@ -300,6 +300,8 @@ Train or fine-tune YOLO11 on the universal retail **SKU-110K** dataset with zero
    ```
 3. Preflight runs native regression tests and Android unit tests, then compiles the release variant without fetching model weights. It does not upload an APK, create a release, or attest that hardware tests passed.
 
+**Local-only inventory retention (next schema-7 candidate).** Android cloud backup and device-to-device transfer are disabled to protect inventory and credentials. Sessions, scan records, catalog and photos remain in the app's local storage. Clearing app data, uninstalling/reinstalling, or losing/replacing the device may permanently erase them. Export required CSV/JSON/PDF reports and proof photos to an independent safe location beforehand. These reports do not constitute a complete restorable app backup, and no whole-app restore path is implemented or verified. Forward-compatible in-place recovery applies only while the installation's original data remains intact.
+
 New releases require confirmed model and asset redistribution rights, a production signing identity compatible with existing installs, and runtime verification of the exact candidate on supported Android hardware. The repository's release variant currently uses debug signing; it is not a publishable update. See the [model card](docs/MODEL_CARD.md) for provenance requirements.
 
 ---

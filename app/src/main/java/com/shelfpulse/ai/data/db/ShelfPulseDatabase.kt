@@ -11,7 +11,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [
         InventorySessionEntity::class,
         ShelfScanRecordEntity::class,
-        ProductCatalogEntity::class
+        ProductCatalogEntity::class,
+        SyncUncertainRecipientEntity::class
     ],
     version = 7,
     exportSchema = false
@@ -79,7 +80,12 @@ abstract class ShelfPulseDatabase : RoomDatabase() {
                 database.execSQL("ALTER TABLE inventory_sessions ADD COLUMN syncConnectionId TEXT")
                 database.execSQL("ALTER TABLE inventory_sessions ADD COLUMN syncRevision INTEGER NOT NULL DEFAULT 0")
                 database.execSQL("ALTER TABLE inventory_sessions ADD COLUMN syncRecipientLabel TEXT")
-                database.execSQL("UPDATE inventory_sessions SET syncStatus = 'UNCERTAIN', lastSyncedAt = NULL WHERE syncStatus IN ('QUEUED','FAILED')")
+                database.execSQL("CREATE TABLE IF NOT EXISTS sync_uncertain_recipients (sessionId INTEGER NOT NULL, connectionKey TEXT NOT NULL, recipientLabel TEXT, PRIMARY KEY(sessionId, connectionKey), FOREIGN KEY(sessionId) REFERENCES inventory_sessions(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_sync_uncertain_recipients_sessionId ON sync_uncertain_recipients(sessionId)")
+                // v6 could retry queued/failed sends with no recorded recipient.
+                // Keep their possible prior delivery visible after any future requeue.
+                database.execSQL("INSERT INTO sync_uncertain_recipients(sessionId, connectionKey, recipientLabel) SELECT id, '<unknown>', NULL FROM inventory_sessions WHERE syncStatus IN ('QUEUED','FAILED','SENDING','UNCERTAIN')")
+                database.execSQL("UPDATE inventory_sessions SET syncStatus = 'UNCERTAIN', lastSyncedAt = NULL WHERE syncStatus IN ('QUEUED','FAILED','SENDING','UNCERTAIN')")
             }
         }
 

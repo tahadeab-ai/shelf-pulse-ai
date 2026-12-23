@@ -258,7 +258,13 @@ ShelfPulse AI provides explicit forward SQLite migrations. New builds fail close
 | **v4** | v2.2.0 | `MIGRATION_3_4`: Added background sync tracking to `inventory_sessions`: `syncStatus TEXT NOT NULL DEFAULT 'LOCAL_ONLY'`, `lastSyncedAt INTEGER`. |
 | **v5** | v2.2.0 | `MIGRATION_4_5`: Added internal session photo path: `photoPath TEXT`. Managed by `SessionPhotoStore.kt` in private internal storage (`session_photos/session_<id>.jpg`) and embedded in PDF reports. |
 | **v6** | v2.3.0 | `MIGRATION_5_6`: Added shelf depth multiplier: `depthMultiplier INTEGER NOT NULL DEFAULT 1` to compute rear product quantities. |
-| **v7** | Unreleased candidate | `MIGRATION_6_7`: Adds `syncConnectionId`, monotonic `syncRevision`, and non-secret `syncRecipientLabel`. Legacy queued/failed deliveries are marked UNCERTAIN and require review; inventory, scan records and product catalog are preserved. |
+| **v7** | Unreleased candidate | `MIGRATION_6_7`: Adds `syncConnectionId`, monotonic `syncRevision`, and non-secret `syncRecipientLabel`; creates `sync_uncertain_recipients`, keyed by session and opaque receiver (explicit unknown legacy sentinel), to preserve one unresolved-receiver record independently of the next request. Legacy queued/failed deliveries are marked UNCERTAIN and require review; inventory, scan records and product catalog are preserved. |
+
+### Local-only inventory retention (schema-7 candidate)
+
+Android cloud backup and device-to-device transfer are explicitly disabled to protect inventory and credentials. Inventory sessions, linked scan records, catalog and original photos exist in local application storage. Clearing app data, uninstalling/reinstalling, or loss/replacement of the device may permanently destroy the only copy. Export required history reports and photos to an independent safe location before deletion or device replacement. CSV/JSON/PDF/annotated image exports are reports, not a complete database/photo backup and have no verified whole-app import/restore path. Sync credentials are intentionally never included in these exports. Forward recovery below applies only when the original installed app data still exists; it does not recover a lost device. A credential-free full backup/restore workflow is not implemented or verified.
+
+A delivery that may have reached an earlier receiver is recorded separately from the next request. A manual retry is a new revision-bound authorization and never clears the earlier uncertainty; confirmed requeue/hold or a later successful write does not prove the first outcome. Temporary secure-storage reads that fail closed defer a queued send; when the same receiver is readable again the original authorization can proceed. A confirmed replacement or disconnect holds the old receiver's pending rows for review.
 
 ### Forward-only recovery after the schema-7 upgrade
 

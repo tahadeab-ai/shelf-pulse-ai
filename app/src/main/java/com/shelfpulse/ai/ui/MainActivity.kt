@@ -50,6 +50,21 @@ enum class NavigationTab(val titleRes: Int, val icon: ImageVector) {
     HISTORY(R.string.tab_history, Icons.Default.History)
 }
 
+/** Shared navigation/lifecycle gate; repeated reconciliation is idempotent
+ * because LiveScanViewModel fences pending and already-owned claims. */
+internal fun reconcileLiveScreenAdmission(
+    tab: NavigationTab,
+    ready: Boolean,
+    cameraGranted: Boolean,
+    started: Boolean,
+    setEligible: (Boolean) -> Unit,
+    admit: () -> Unit
+) {
+    val eligible = tab == NavigationTab.LIVE_SCAN && ready && cameraGranted && started
+    setEligible(eligible)
+    if (eligible) admit()
+}
+
 class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -158,21 +173,28 @@ class MainActivity : AppCompatActivity() {
                 // Only a selected, ready, camera-authorized Live screen may
                 // initially claim the process tracker. Opening History or Snap
                 // never retires another window's active scan.
-                DisposableEffect(selectedTab, engineReady, hasCameraPermission) {
-                    val canClaim = selectedTab == NavigationTab.LIVE_SCAN && engineReady && hasCameraPermission
-                    val activityLifecycle = this@MainActivity.lifecycle
-                    fun reconcileAdmission() {
-                        val eligible = canClaim && activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-                        liveViewModel.setLiveScreenEligible(liveScreenToken, eligible)
-                        if (eligible) liveViewModel.admitInitialLiveOwner()
-                    }
+                val activityLifecycle = this@MainActivity.lifecycle
+                fun reconcileLiveAdmission(tab: NavigationTab) {
+                    reconcileLiveScreenAdmission(tab, app.nativeEngine.modelReady.value,
+                        hasCameraPermission, activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+                        { liveViewModel.setLiveScreenEligible(liveScreenToken, it) },
+                        liveViewModel::admitInitialLiveOwner)
+                }
+
+                // Navigation/readiness changes reconcile without disposing the
+                // lifecycle observer or cancelling an already valid new claim.
+                LaunchedEffect(selectedTab, engineReady, hasCameraPermission) {
+                    reconcileLiveAdmission(selectedTab)
+                }
+
+                DisposableEffect(activityLifecycle, liveScreenToken) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
                             liveViewModel.setLiveScreenEligible(liveScreenToken, false)
-                        } else if (event == Lifecycle.Event.ON_START) reconcileAdmission()
+                        } else if (event == Lifecycle.Event.ON_START) reconcileLiveAdmission(selectedTab)
                     }
                     activityLifecycle.addObserver(observer)
-                    reconcileAdmission()
+                    reconcileLiveAdmission(selectedTab)
                     onDispose {
                         activityLifecycle.removeObserver(observer)
                         liveViewModel.setLiveScreenEligible(liveScreenToken, false)
@@ -197,8 +219,10 @@ class MainActivity : AppCompatActivity() {
                                     NavigationBarItem(
                                         selected = selectedTab == tab,
                                         onClick = {
-                                            if (tab != NavigationTab.LIVE_SCAN) liveViewModel.setLiveScreenEligible(liveScreenToken, false)
                                             selectedTab = tab
+                                            // Reconcile immediately even if a rapid round-trip returns
+                                            // to the prior composition's identical effect keys.
+                                            reconcileLiveAdmission(tab)
                                         },
                                         icon = {
                                             Icon(

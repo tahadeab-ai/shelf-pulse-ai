@@ -191,7 +191,7 @@
     <string name="sync_confirm_destination">Send this inventory session to the configured destination %1$s (%2$s)?</string>
     <string name="sync_confirm_send">Confirm send</string>
     <string name="sync_confirmation_unavailable">Sync is unavailable, changed, or this session is already queued or sent. Review the settings and session status.</string>
-    <string name="sync_uncertain_warning">The previous request may have reached the destination. Verify it there before retrying.</string>
+    <string name="sync_uncertain_warning">One or more previous requests may have reached their destinations. Verify each previous connection before retrying; a later status does not resolve earlier delivery.</string>
     <string name="sync_status_held">Held: review destination</string>
     <string name="sync_status_sending">Sending</string>
     <string name="sync_status_uncertain">Delivery unverified</string>
@@ -205,4 +205,7 @@
     <string name="sync_previous_recipient">Previous attempted connection: %1$s</string>
     <string name="sync_previous_recipient_unknown">Unknown legacy recipient; verify manually before retrying.</string>
     <string name="sync_queued_dispatch_pending">The session is queued locally, but immediate dispatch scheduling could not be confirmed. Periodic sync can resume it.</string>
+    <string name="inventory_local_retention">Inventory and photos are local. Android backup and device transfer are disabled; deleting app data, reinstalling after uninstall, or losing this device may permanently lose them. Export and keep reports elsewhere; reports cannot restore all app data.</string>
+    <string name="inventory_delete_confirmation">This session, linked scans, photo and local delivery history will be deleted. Android backup is disabled; there is no full restore. Export any needed report first.</string>
+    <string name="sync_unresolved_history">Earlier delivery remains unverified</string>
 </resources>

@@ -53,12 +53,46 @@ class SyncBindingTest {
         assertEquals("HELD", final)
     }
 
-    @Test fun disabledOrFailedStorageCannotDispatch() = runBlocking {
-        for (state in listOf(SyncPreferenceState(), SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE))) {
+    @Test fun confirmedDisconnectAndReauthHoldWithoutDispatch() = runBlocking {
+        for (state in listOf(SyncPreferenceState(), SyncPreferenceState(issue = SyncStorageIssue.REAUTH_REQUIRED))) {
             var held = false
-            processBoundSync({ state }, { listOf(row(1, "old")) }, { _, _ -> error("No claim") }, { _, status, _ -> held = status == "HELD"; true }) { _, _ -> error("No send") }
+            val retry = processBoundSync({ state }, { listOf(row(1, "old")) }, { _, _ -> error("No claim") }, { _, status, _ -> held = status == "HELD"; true }) { _, _ -> error("No send") }
             assertTrue(held)
+            assertFalse(retry)
         }
+    }
+
+    @Test fun unavailableBeforeClaimLeavesAuthorizationQueuedForRetry() = runBlocking {
+        val state = SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
+        val retry = processBoundSync({ state }, { listOf(row(1, "old")) }, { _, _ -> error("No claim") }, { _, _, _ -> error("No mutation") }) { _, _ -> error("No send") }
+        assertTrue(retry)
+    }
+
+    @Test fun unavailableAfterClaimRestoresOnlyUnsentRevisionThenSameBindingResumes() = runBlocking {
+        val original = SyncPreferenceState(config(), "current")
+        var state = original
+        var queued = row(1, "current").copy(syncRevision = 5)
+        var sends = 0
+        val retry = processBoundSync({ state }, { listOf(queued) }, { _, _ ->
+            state = SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
+            true
+        }, { claimed, status, _ ->
+            assertEquals(6L, claimed.syncRevision)
+            assertEquals("current", claimed.syncConnectionId)
+            assertEquals("QUEUED", status)
+            queued = claimed.copy(syncStatus = status, syncRevision = claimed.syncRevision + 1)
+            true
+        }) { _, _ -> error("No send before secure read succeeds") }
+        assertTrue(retry)
+        state = original
+        assertFalse(processBoundSync({ state }, { listOf(queued) }, { claimed, binding ->
+            assertEquals(7L, claimed.syncRevision)
+            assertEquals("current", binding.connectionId)
+            true
+        }, { claimed, status, _ ->
+            assertEquals(8L, claimed.syncRevision); assertEquals("SYNCED", status); true
+        }) { _, _ -> sends++; Result.success(Unit) })
+        assertEquals(1, sends)
     }
 
     @Test fun failedSendIsUncertainAndNeverAutomaticallyRetried() = runBlocking {
