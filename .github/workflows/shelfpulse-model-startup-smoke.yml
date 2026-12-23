@@ -209,7 +209,9 @@ jobs:
               f"startup={lang} committed_photo_generation_rejects_duplicate_after_edit",
               f"startup={lang} committed_video_generation_rejects_duplicate_after_edit",
               f"startup={lang} committed_live_edit_not_reset",
+              "nativeSetBackend toggled: use_gpu=0, success=0 (GPU active: NO)",
               f"startup={lang} failed_detector_certified_tally_saved_locally",
+              "Native engine init result: SUCCESS (GPU: FALSE)",
               f"startup={lang} detached_review_requires_explicit_reset_after_retry",
           ]
           actual = [marker for line in lines for marker in set(expected) if line.endswith(marker)]
