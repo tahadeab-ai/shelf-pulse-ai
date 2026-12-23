@@ -70,6 +70,7 @@ class MainActivity : AppCompatActivity() {
         val historyViewModel = owners[HistoryViewModel::class.java]
 
         fun invalidateActiveScans() {
+            if (app.nativeEngine.modelReady.value) return
             snapViewModel.invalidateRunningInference()
             videoAuditViewModel.invalidateRunningAudit()
             liveViewModel.invalidateModelTracking()
@@ -79,6 +80,7 @@ class MainActivity : AppCompatActivity() {
             ShelfPulseTheme {
                 var selectedTab by rememberSaveable { mutableStateOf(NavigationTab.SNAP_VERIFY) }
                 val engineReady by app.nativeEngine.modelReady.collectAsState()
+                val trackedEpoch by app.nativeEngine.trackedEpochChanges.collectAsState()
                 val liveOwnsTracker by liveViewModel.ownsTracker.collectAsState()
                 val liveHasClaimedOwner by liveViewModel.hasClaimedOwner.collectAsState()
                 val recoveringLiveOwner by liveViewModel.recoveringOwner.collectAsState()
@@ -148,9 +150,8 @@ class MainActivity : AppCompatActivity() {
                 // Only a selected, ready, camera-authorized Live screen may
                 // initially claim the process tracker. Opening History or Snap
                 // never retires another window's active scan.
-                LaunchedEffect(selectedTab, engineReady, modelResult, hasCameraPermission) {
-                    if (selectedTab == NavigationTab.LIVE_SCAN && engineReady &&
-                        modelResult == ModelStartupResult.READY && hasCameraPermission) {
+                LaunchedEffect(selectedTab, engineReady, hasCameraPermission) {
+                    if (selectedTab == NavigationTab.LIVE_SCAN && engineReady && hasCameraPermission) {
                         liveViewModel.admitInitialLiveOwner()
                     }
                 }
@@ -159,7 +160,9 @@ class MainActivity : AppCompatActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    val scanReady = modelResult == ModelStartupResult.READY && engineReady
+                    // Readiness is process-wide; an earlier failed Activity is
+                    // not a second veto after another Activity restores it.
+                    val scanReady = engineReady
 
                     Scaffold(
                         bottomBar = {
@@ -229,7 +232,7 @@ class MainActivity : AppCompatActivity() {
                                 !hasCameraPermission -> CameraPermissionFallback(onGrant = {
                                     permissionLauncher.launch(Manifest.permission.CAMERA)
                                 })
-                                modelResult == null -> Box(
+                                !scanReady && modelResult == null -> Box(
                                     Modifier.fillMaxSize(), contentAlignment = Alignment.Center
                                 ) {
                                     Column(
@@ -258,7 +261,11 @@ class MainActivity : AppCompatActivity() {
                                 }
                                 selectedTab == NavigationTab.LIVE_SCAN && (!liveOwnsTracker || liveDetachedReview) ->
                                     RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner)
-                                selectedTab == NavigationTab.LIVE_SCAN -> LiveScanScreen(liveViewModel)
+                                // Disposing the old screen closes its binding and
+                                // analyzer. A queued frame cannot borrow the replacement epoch.
+                                selectedTab == NavigationTab.LIVE_SCAN -> key(trackedEpoch) {
+                                    LiveScanScreen(liveViewModel)
+                                }
                                 else -> VideoAuditScreen(videoAuditViewModel)
                             }
                         }

@@ -168,6 +168,9 @@ class InventoryRepository(
         catalogDao?.upsertProduct(product)
     }
 
+    suspend fun upsertProductFromReview(product: ProductCatalogEntity): Boolean =
+        catalogDao?.upsertProductIfNewer(product) ?: false
+
     suspend fun getProductByBarcode(barcode: String): ProductCatalogEntity? {
         return catalogDao?.getByBarcode(barcode)
     }

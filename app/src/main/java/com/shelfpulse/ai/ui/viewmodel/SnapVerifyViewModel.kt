@@ -303,6 +303,7 @@ class SnapVerifyViewModel(
         val captured = _uiState.value
         if (!captured.canCommitReview || captured.generation in _savingDrafts.value) return false
         val state = captured.copy(saveFailed = false)
+        val confirmedAt = System.currentTimeMillis()
         _savingDrafts.update { it + state.generation }
         _uiState.update { if (it.generation == state.generation) it.copy(saveFailed = false) else it }
         val appContext = context?.applicationContext
@@ -316,20 +317,6 @@ class SnapVerifyViewModel(
                 withContext(NonCancellable) {
                     val sessionId = try {
                         withContext(Dispatchers.IO) {
-                            // Also persist to product catalog if barcode present
-                            if (!state.linkedBarcode.isNullOrBlank() && !state.linkedProductName.isNullOrBlank()) {
-                                repository.upsertProduct(
-                                    com.shelfpulse.ai.data.db.ProductCatalogEntity(
-                                        barcode = state.linkedBarcode,
-                                        name = state.linkedProductName,
-                                        brand = state.linkedBrand ?: "",
-                                        expectedStock = state.linkedExpectedStock ?: 0,
-                                        unitPrice = state.linkedUnitPrice ?: 0.0,
-                                        updatedAt = System.currentTimeMillis()
-                                    )
-                                )
-                            }
-
                             val frontCount = validDetections.size
                             val depth = state.depthMultiplier.coerceIn(1, 20)
                             val session = InventorySession(
@@ -368,6 +355,22 @@ class SnapVerifyViewModel(
                             }
 
                             val sessionId = repository.saveSession(session, records)
+                            runCatching {
+                                if (!state.linkedBarcode.isNullOrBlank() && !state.linkedProductName.isNullOrBlank()) {
+                                    repository.upsertProductFromReview(
+                                        com.shelfpulse.ai.data.db.ProductCatalogEntity(
+                                            barcode = state.linkedBarcode,
+                                            name = state.linkedProductName,
+                                            brand = state.linkedBrand ?: "",
+                                            expectedStock = state.linkedExpectedStock ?: 0,
+                                            unitPrice = state.linkedUnitPrice ?: 0.0,
+                                            updatedAt = confirmedAt
+                                        )
+                                    )
+                                }
+                            }.onFailure {
+                                Log.w("InventoryReview", "Catalog refresh skipped: ${it.javaClass.simpleName}")
+                            }
 
                             // Save photo to private internal storage and link to session
                             if (appContext != null && capturedBmp != null) {

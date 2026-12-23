@@ -9,6 +9,17 @@ interface ProductCatalogDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertProduct(product: ProductCatalogEntity)
 
+    /** Preserve the latest confirmed catalog revision when an older durable
+     * inventory save finishes late. Equal timestamps are conservatively ignored.
+     */
+    @Transaction
+    suspend fun upsertProductIfNewer(product: ProductCatalogEntity): Boolean {
+        val current = getByBarcode(product.barcode)
+        if (current != null && current.updatedAt >= product.updatedAt) return false
+        upsertProduct(product)
+        return true
+    }
+
     @Query("SELECT * FROM product_catalog WHERE barcode = :barcode LIMIT 1")
     suspend fun getByBarcode(barcode: String): ProductCatalogEntity?
 

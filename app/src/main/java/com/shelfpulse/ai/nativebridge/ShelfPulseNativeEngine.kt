@@ -79,6 +79,7 @@ class ShelfPulseNativeEngine {
 
     internal fun detectorEpoch(): Long? = epochFence.detectorCurrent
     internal val detectorEpochChanges get() = epochFence.detectorEpochChanges
+    internal val trackedEpochChanges get() = epochFence.trackedEpochChanges
 
     internal fun <T> runForDetectorEpoch(epoch: Long?, operation: () -> T): T? =
         epochFence.runIfDetectorCurrent(epoch, operation)
@@ -184,16 +185,19 @@ class ShelfPulseNativeEngine {
 
     internal fun modelEpochForLiveOwner(owner: Long): Long? = epochFence.epochForOwner(owner)
 
+    private fun resetTrackerForOwner(): Boolean = try {
+        nativeResetTracker()
+        true
+    } catch (t: Throwable) {
+        Log.e(TAG, "Unable to initialize tracker for new owner", t)
+        false
+    }
+
     internal fun claimFreshLiveOwner(): Long =
-        epochFence.claimFreshOwner(resetTracker = {
-            try {
-                nativeResetTracker()
-                true
-            } catch (t: Throwable) {
-                Log.e(TAG, "Unable to initialize tracker for new owner", t)
-                false
-            }
-        }, publish = { _modelReady.value = it })
+        epochFence.claimFreshOwner(resetTracker = ::resetTrackerForOwner, publish = { _modelReady.value = it })
+
+    internal fun claimVideoTracker(expectedDetector: Long?): Long? =
+        epochFence.claimVideoTracker(expectedDetector, ::resetTrackerForOwner, publish = { _modelReady.value = it })
 
     fun resetTracker() {
         try {

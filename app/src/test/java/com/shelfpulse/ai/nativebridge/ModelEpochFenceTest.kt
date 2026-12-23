@@ -227,4 +227,43 @@ class ModelEpochFenceTest {
             pool.shutdownNow()
         }
     }
+    @Test fun videoClaimRetiresLiveSaveResetAndEarlierVideoWithoutRetiringDetector() {
+        val fence = ModelEpochFence()
+        assertTrue(fence.transition(true, { true }, {}))
+        var resets = 0
+        val owner = fence.claimFreshOwner({ ++resets; true }, {})
+        val liveEpoch = requireNotNull(fence.epochForOwner(owner))
+        val detector = requireNotNull(fence.detectorCurrent)
+        val videoEpoch = requireNotNull(fence.claimVideoTracker(detector, { ++resets; true }, {}))
+        assertNotEquals(liveEpoch, videoEpoch)
+        assertEquals(2, resets)
+        assertEquals(detector, fence.detectorEpochChanges.value)
+        assertEquals(videoEpoch, fence.trackedEpochChanges.value)
+        assertNull(fence.epochForOwner(owner))
+        assertNull(fence.runIfCurrent(liveEpoch) { ++resets }) // delayed Live save reset
+        assertEquals(2, resets)
+        assertEquals(7, fence.runIfCurrent(videoEpoch) { 7 })
+        val nextVideo = requireNotNull(fence.claimVideoTracker(detector, { ++resets; true }, {}))
+        assertNotEquals(videoEpoch, nextVideo)
+        assertNull(fence.runIfCurrent(videoEpoch) { error("old audit frame executed") })
+        assertEquals(nextVideo, fence.trackedEpochChanges.value)
+    }
+
+    @Test fun staleVideoAdmissionCannotRetireReplacementTracker() {
+        val fence = ModelEpochFence()
+        assertTrue(fence.transition(true, { true }, {}))
+        val original = requireNotNull(fence.detectorCurrent)
+        assertFalse(fence.transition(true, { false }, {}))
+        assertNull(fence.trackedEpochChanges.value)
+        assertTrue(fence.transition(true, { true }, {}))
+        val replacement = requireNotNull(fence.detectorCurrent)
+        val epoch = fence.current
+        val owner = fence.liveOwner.value
+        assertNotEquals(original, replacement)
+        assertNull(fence.claimVideoTracker(original, { error("stale video reset executed") }, {}))
+        assertEquals(epoch, fence.current)
+        assertEquals(owner, fence.liveOwner.value)
+        assertEquals(replacement, fence.detectorCurrent)
+    }
+
 }

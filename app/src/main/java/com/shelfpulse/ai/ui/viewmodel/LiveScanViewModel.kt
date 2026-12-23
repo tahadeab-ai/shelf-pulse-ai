@@ -108,6 +108,8 @@ class LiveScanViewModel(
     // All accesses occur inside the native epoch fence. Even an empty/failed
     // frame can advance tracker state, so count equality is insufficient.
     private var counterRevision = 0L
+    private val detectorReconcileLock = Any()
+    private var observedDetectorEpoch: Long? = nativeEngine.detectorEpoch()
 
     // Creating a launcher Activity never changes the process tracker. Only
     // explicit eligible Live admission acquires an initial owner.
@@ -122,8 +124,8 @@ class LiveScanViewModel(
 
     init {
         viewModelScope.launch {
-            // A collector may miss a transient null, but cannot miss an old
-            // certification's mismatch with the current monotonic detector epoch.
+            // Reconcile both certified and uncertified sessions against the
+            // monotonic detector epoch, even if a transient failure is conflated.
             nativeEngine.detectorEpochChanges.collect { reconcileDetectorEpoch() }
         }
     }
@@ -142,8 +144,19 @@ class LiveScanViewModel(
         }
     }
 
-    private fun reconcileDetectorEpoch() {
-        _uiState.update { reconcileCertifiedDetector(it, nativeEngine.detectorEpoch()) }
+    private fun reconcileDetectorEpoch() = synchronized(detectorReconcileLock) {
+        val current = nativeEngine.detectorEpoch()
+        if (observedDetectorEpoch != current) {
+            // Detector replacement serializes behind prior native frames; a
+            // new frame also reconciles before it can use this local tracker set.
+            observedDetectorEpoch = current
+            synchronized(seenTrackIds) { seenTrackIds.clear() }
+            lastFrameTimeNs = 0L
+            smoothedFps = 0f
+            _uiState.update { reconcileDetectorReplacement(it, current) }
+        } else {
+            _uiState.update { reconcileCertifiedDetector(it, current) }
+        }
     }
 
     internal fun captureModelEpoch(): Long? {
@@ -435,12 +448,17 @@ class LiveScanViewModel(
         }
     }
 
-    /** Called only while the readiness gate blocks scan UI. Never reset JNI here. */
-    internal fun invalidateModelTracking() {
-        synchronized(seenTrackIds) { seenTrackIds.clear() }
-        lastFrameTimeNs = 0L
-        smoothedFps = 0f
-        _uiState.update(::detachCertifiedTallyOrInvalidate)
+    /** Never reset JNI here. A stale readiness event must not wipe a reloaded detector. */
+    internal fun invalidateModelTracking() = synchronized(detectorReconcileLock) {
+        if (nativeEngine.detectorEpoch() != null) {
+            reconcileDetectorEpoch()
+        } else {
+            observedDetectorEpoch = null
+            synchronized(seenTrackIds) { seenTrackIds.clear() }
+            lastFrameTimeNs = 0L
+            smoothedFps = 0f
+            _uiState.update(::detachCertifiedTallyOrInvalidate)
+        }
     }
 
     fun setDepthMultiplier(depth: Int) {
@@ -565,12 +583,13 @@ class LiveScanViewModel(
         onSaved: suspend (Long) -> Unit
     ) {
         _saveFailed.value = false
+        val confirmedAt = System.currentTimeMillis()
         viewModelScope.launch {
             try {
                 withContext(NonCancellable) {
                     val sessionId = try {
                         withContext(Dispatchers.IO) {
-                            persistSnapshot(state, shelfLocation, notes, initialSyncStatus, context, updateCatalog)
+                            persistSnapshot(state, shelfLocation, notes, initialSyncStatus, context, updateCatalog, confirmedAt)
                         }
                     } catch (_: Exception) {
                         _saveFailed.value = true
@@ -592,26 +611,11 @@ class LiveScanViewModel(
         notes: String,
         initialSyncStatus: String,
         context: Context?,
-        updateCatalog: Boolean
+        updateCatalog: Boolean,
+        confirmedAt: Long
     ): Long {
         val snapshotDetections = state.activeDetections
         val capturedBmp = state.lastCapturedBitmap
-        // Detached review keeps historical SKU details in the session only;
-        // it cannot overwrite a newer catalog entry. The session + records
-        // are already inserted together in InventoryDao.saveFullSession.
-        if (updateCatalog && state.linkedBarcode != null && state.linkedProductName != null) {
-            repository.upsertProduct(
-                ProductCatalogEntity(
-                    barcode = state.linkedBarcode,
-                    name = state.linkedProductName,
-                    brand = state.linkedBrand ?: "",
-                    expectedStock = state.linkedExpectedStock ?: 0,
-                    unitPrice = state.linkedUnitPrice ?: 0.0,
-                    updatedAt = System.currentTimeMillis()
-                )
-            )
-        }
-
         val depth = state.depthMultiplier.coerceIn(1, 20)
         val totalCount = state.totalCountWithDepth
 
@@ -647,6 +651,25 @@ class LiveScanViewModel(
         }
 
         val sessionId = repository.saveSession(session, records)
+        runCatching {
+            // Detached review keeps historical SKU details in the session only;
+            // it cannot overwrite a newer catalog entry. The session + records
+            // are already inserted together in InventoryDao.saveFullSession.
+            if (updateCatalog && state.linkedBarcode != null && state.linkedProductName != null) {
+                repository.upsertProductFromReview(
+                    ProductCatalogEntity(
+                        barcode = state.linkedBarcode,
+                        name = state.linkedProductName,
+                        brand = state.linkedBrand ?: "",
+                        expectedStock = state.linkedExpectedStock ?: 0,
+                        unitPrice = state.linkedUnitPrice ?: 0.0,
+                        updatedAt = confirmedAt
+                    )
+                )
+            }
+        }.onFailure {
+            android.util.Log.w("InventoryReview", "Catalog refresh skipped: ${it.javaClass.simpleName}")
+        }
 
         if (context != null && capturedBmp != null) {
             // Inventory is already committed. Optional photo failure must not
@@ -703,6 +726,17 @@ internal fun reconcileCertifiedDetector(state: LiveScanUiState, detectorEpoch: L
     if (state.hasCertifiedTally && !state.isSaved && state.validatedDetectorEpoch != detectorEpoch)
         detachCertifiedTallyOrInvalidate(state)
     else state
+
+/** A replacement also invalidates uncertified WAITING/FAILED tracker IDs.
+ * A certified unsaved review is frozen, not converted into a new empty tally.
+ */
+internal fun reconcileDetectorReplacement(state: LiveScanUiState, detectorEpoch: Long?): LiveScanUiState {
+    // A current certification may have been installed after the flow event.
+    if (state.hasCertifiedTally && !state.isDetachedReview && state.validatedDetectorEpoch == detectorEpoch) return state
+    val retired = detachCertifiedTallyOrInvalidate(state)
+    return if (retired.isDetachedReview || detectorEpoch == null) retired
+    else retired.copy(frameStatus = LiveFrameStatus.WAITING, frameWidth = 0, frameHeight = 0)
+}
 
 /** A detector failure retires inference, not a previously certified review.
  * The frozen snapshot can only be saved locally or explicitly discarded after retry.

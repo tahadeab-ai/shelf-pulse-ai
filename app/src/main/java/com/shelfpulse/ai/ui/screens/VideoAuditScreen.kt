@@ -388,15 +388,14 @@ fun VideoAuditScreen(
                     if (uiState.isAuditing) {
                         TelemetryChip(telemetry = uiState.telemetry)
                     }
-                }
-
-                if (uiState.committedEarlierSnapshot || uiState.saveFailed) {
-                    Text(
-                        text = stringResource(if (uiState.saveFailed) R.string.review_save_failed else R.string.review_previous_snapshot_warning),
-                        color = if (uiState.saveFailed) MaterialTheme.colorScheme.error else Slate200,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                        fontSize = 12.sp
-                    )
+                    if (uiState.committedEarlierSnapshot || uiState.saveFailed) {
+                        Text(
+                            text = stringResource(if (uiState.saveFailed) R.string.review_save_failed else R.string.review_previous_snapshot_warning),
+                            color = if (uiState.saveFailed) MaterialTheme.colorScheme.error else Slate200,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                            fontSize = 12.sp
+                        )
+                    }
                 }
 
                 // Bottom Action Bar

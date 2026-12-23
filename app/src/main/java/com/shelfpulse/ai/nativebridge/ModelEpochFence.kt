@@ -28,6 +28,8 @@ internal class ModelEpochFence {
     @Volatile
     var current: Long? = null
         private set
+    private val _trackedEpochChanges = MutableStateFlow<Long?>(null)
+    val trackedEpochChanges = _trackedEpochChanges.asStateFlow()
 
     @Synchronized
     fun transition(
@@ -49,6 +51,7 @@ internal class ModelEpochFence {
                 current = null
                 detectorCurrent = null
                 _detectorEpochChanges.value = null
+                _trackedEpochChanges.value = null
                 transitioning = false
                 detectorTransitioning = false
             }
@@ -63,6 +66,7 @@ internal class ModelEpochFence {
                 if ((!trackerOnly && replacesTracker) || detectorCurrent == null) ++nextEpoch else detectorCurrent
             } else null
             _detectorEpochChanges.value = detectorCurrent
+            _trackedEpochChanges.value = current
             transitioning = false
             detectorTransitioning = false
         }
@@ -84,6 +88,18 @@ internal class ModelEpochFence {
         // If already unavailable, subsequent initialization creates a fresh tracker.
         if (current != null) transition(replacesTracker = true, operation = resetTracker, publish = publish, trackerOnly = true)
         return owner
+    }
+
+    /** A video run also owns the process-wide tracker, not just its detector.
+     * Claim atomically under the native monitor, and reject a queued admission
+     * if its detector has since been replaced. Old Live saves and video frames
+     * carry the retired tracked epoch and cannot reset or reuse this tracker.
+     */
+    @Synchronized
+    fun claimVideoTracker(expectedDetector: Long?, resetTracker: () -> Boolean, publish: (Boolean) -> Unit): Long? {
+        if (expectedDetector == null || detectorCurrent != expectedDetector || current == null) return null
+        val owner = claimFreshOwner(resetTracker, publish)
+        return epochForOwner(owner)?.takeIf { detectorCurrent == expectedDetector }
     }
 
     fun epochForOwner(owner: Long): Long? = synchronized(admissionLock) {

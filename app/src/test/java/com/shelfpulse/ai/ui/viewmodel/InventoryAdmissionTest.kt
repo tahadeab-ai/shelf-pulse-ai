@@ -207,4 +207,27 @@ class InventoryAdmissionTest {
         assertTrue(video.copy(generation = 9).canCommitReview)
     }
 
+    @Test fun replacedDetectorDropsUncertifiedIdsAndPreservesCertifiedTally() {
+        for (status in listOf(LiveFrameStatus.WAITING, LiveFrameStatus.FAILED)) {
+            val old = LiveScanUiState(frameStatus = status, cumulativeTrackCount = 12,
+                frameWidth = 640, frameHeight = 480, linkedBarcode = "fixture", depthMultiplier = 2)
+            val recovered = reconcileDetectorReplacement(old, 22)
+            assertEquals(LiveFrameStatus.WAITING, recovered.frameStatus)
+            assertEquals(0, recovered.cumulativeTrackCount)
+            assertEquals(0, recovered.frameWidth)
+            assertFalse(recovered.canSaveLiveResult)
+            assertFalse(recovered.isDetachedReview)
+            assertEquals(old.linkedBarcode, recovered.linkedBarcode)
+            assertEquals(2, recovered.depthMultiplier)
+        }
+        val ready = LiveScanUiState(frameStatus = LiveFrameStatus.READY,
+            validatedDetectorEpoch = 21, validatedTallyRevision = 5, cumulativeTrackCount = 3)
+        val retained = reconcileDetectorReplacement(ready, 22)
+        assertTrue(retained.isDetachedReview)
+        assertEquals(3, retained.cumulativeTrackCount)
+        assertTrue(retained.canSaveRetiredTally(null))
+        val fresh = ready.copy(validatedDetectorEpoch = 22)
+        assertEquals(fresh, reconcileDetectorReplacement(fresh, 22))
+    }
+
 }

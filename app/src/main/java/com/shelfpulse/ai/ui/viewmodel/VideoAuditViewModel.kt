@@ -165,7 +165,7 @@ class VideoAuditViewModel(
         val previous = _uiState.value
         val uri = previous.videoUri ?: return
         if (!previous.canStart || previous.canSave) return
-        val epoch = nativeEngine.modelEpoch() ?: return
+        val detector = nativeEngine.detectorEpoch() ?: return
         val generation = previous.generation + 1
         _uiState.update {
             it.copy(
@@ -181,10 +181,14 @@ class VideoAuditViewModel(
             val records = linkedMapOf<Int, ShelfScanRecord>()
             try {
                 auditMutex.withLock {
-                    if (nativeEngine.runForModelEpoch(epoch) { nativeEngine.resetTracker(); true } != true) {
+                    ensureActive()
+                    if (_uiState.value.generation != generation) return@withLock
+                    val epoch = nativeEngine.claimVideoTracker(detector)
+                    if (epoch == null) {
                         updateRun(generation) { it.copy(auditStatus = VideoAuditStatus.FAILED) }
                         return@withLock
                     }
+                    ensureActive()
                     withVideo(context, uri) { retriever ->
                         for (index in 0 until previous.totalFrames) {
                             ensureActive()
@@ -347,6 +351,7 @@ class VideoAuditViewModel(
         val captured = _uiState.value
         if (!captured.canCommitReview || captured.generation in _savingDrafts.value) return false
         val state = captured.copy(saveFailed = false)
+        val confirmedAt = System.currentTimeMillis()
         _savingDrafts.update { it + state.generation }
         _uiState.update { if (it.generation == state.generation) it.copy(saveFailed = false) else it }
         val appContext = context?.applicationContext
@@ -361,19 +366,6 @@ class VideoAuditViewModel(
                 withContext(NonCancellable) {
                     val sessionId = try {
                         withContext(Dispatchers.IO) {
-                            if (state.linkedBarcode != null && state.linkedProductName != null) {
-                                repository.upsertProduct(
-                                    ProductCatalogEntity(
-                                        barcode = state.linkedBarcode,
-                                        name = state.linkedProductName,
-                                        brand = state.linkedBrand ?: "",
-                                        expectedStock = state.linkedExpectedStock ?: 0,
-                                        unitPrice = state.linkedUnitPrice ?: 0.0,
-                                        updatedAt = System.currentTimeMillis()
-                                    )
-                                )
-                            }
-
                             val depth = state.depthMultiplier.coerceIn(1, 20)
                             val totalCount = state.totalCountWithDepth
 
@@ -395,6 +387,22 @@ class VideoAuditViewModel(
                             )
 
                             val sessionId = repository.saveSession(session, records)
+                            runCatching {
+                                if (state.linkedBarcode != null && state.linkedProductName != null) {
+                                    repository.upsertProductFromReview(
+                                        ProductCatalogEntity(
+                                            barcode = state.linkedBarcode,
+                                            name = state.linkedProductName,
+                                            brand = state.linkedBrand ?: "",
+                                            expectedStock = state.linkedExpectedStock ?: 0,
+                                            unitPrice = state.linkedUnitPrice ?: 0.0,
+                                            updatedAt = confirmedAt
+                                        )
+                                    )
+                                }
+                            }.onFailure {
+                                Log.w("InventoryReview", "Catalog refresh skipped: ${it.javaClass.simpleName}")
+                            }
 
                             if (appContext != null && bestFrame != null) {
                                 runCatching {
