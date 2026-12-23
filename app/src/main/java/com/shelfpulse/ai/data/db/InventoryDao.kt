@@ -35,20 +35,20 @@ interface InventoryDao {
     @Query("DELETE FROM inventory_sessions WHERE id = :sessionId")
     suspend fun deleteSession(sessionId: Long)
 
-    @Query("UPDATE inventory_sessions SET syncStatus = 'QUEUED', syncConnectionId = :connectionId, lastSyncedAt = NULL WHERE id = :sessionId AND syncStatus IN ('LOCAL_ONLY','HELD','FAILED','UNCERTAIN')")
-    suspend fun queueForSync(sessionId: Long, connectionId: String): Int
+    @Query("UPDATE inventory_sessions SET syncStatus = 'QUEUED', syncConnectionId = :connectionId, syncRecipientLabel = :recipientLabel, syncRevision = syncRevision + 1, lastSyncedAt = NULL WHERE id = :sessionId AND syncStatus = :reviewedStatus AND syncConnectionId IS :reviewedConnectionId AND syncRevision = :reviewedRevision AND syncStatus IN ('LOCAL_ONLY','HELD','FAILED','UNCERTAIN')")
+    suspend fun queueForSync(sessionId: Long, connectionId: String, recipientLabel: String, reviewedStatus: String, reviewedConnectionId: String?, reviewedRevision: Long): Int
 
-    @Query("UPDATE inventory_sessions SET syncStatus = 'SENDING' WHERE id = :sessionId AND syncConnectionId = :connectionId AND syncStatus = 'QUEUED'")
-    suspend fun claimQueuedSync(sessionId: Long, connectionId: String): Int
+    @Query("UPDATE inventory_sessions SET syncStatus = 'SENDING', syncRecipientLabel = :recipientLabel, syncRevision = syncRevision + 1 WHERE id = :sessionId AND syncConnectionId = :connectionId AND syncStatus = 'QUEUED' AND syncRevision = :revision")
+    suspend fun claimQueuedSync(sessionId: Long, connectionId: String, recipientLabel: String, revision: Long): Int
 
-    @Query("UPDATE inventory_sessions SET syncStatus = 'UNCERTAIN', lastSyncedAt = NULL WHERE syncStatus = 'SENDING'")
+    @Query("UPDATE inventory_sessions SET syncStatus = 'UNCERTAIN', syncRevision = syncRevision + 1, lastSyncedAt = NULL WHERE syncStatus = 'SENDING'")
     suspend fun holdInterruptedSends(): Int
 
-    @Query("UPDATE inventory_sessions SET syncStatus = :status, lastSyncedAt = :syncedAt WHERE id = :sessionId AND syncConnectionId IS :connectionId AND ((:status = 'HELD' AND syncStatus IN ('QUEUED','FAILED','SENDING')) OR (:status IN ('SYNCED','UNCERTAIN') AND syncStatus = 'SENDING'))")
-    suspend fun finishBoundSync(sessionId: Long, connectionId: String?, status: String, syncedAt: Long?): Int
+    @Query("UPDATE inventory_sessions SET syncStatus = :status, syncRevision = syncRevision + 1, lastSyncedAt = :syncedAt WHERE id = :sessionId AND syncConnectionId IS :connectionId AND syncRevision = :revision AND ((:status = 'HELD' AND syncStatus IN ('QUEUED','FAILED','SENDING')) OR (:status IN ('SYNCED','UNCERTAIN') AND syncStatus = 'SENDING'))")
+    suspend fun finishBoundSync(sessionId: Long, connectionId: String?, revision: Long, status: String, syncedAt: Long?): Int
 
-    @Query("UPDATE inventory_sessions SET syncStatus = 'HELD', lastSyncedAt = NULL WHERE syncStatus IN ('QUEUED','FAILED') AND (:currentConnectionId IS NULL OR syncConnectionId IS NULL OR syncConnectionId != :currentConnectionId)")
-    suspend fun holdOtherConnectionRows(currentConnectionId: String?): Int
+    @Query("UPDATE inventory_sessions SET syncStatus = 'HELD', syncRevision = syncRevision + 1, lastSyncedAt = NULL WHERE syncStatus IN ('QUEUED','FAILED') AND syncConnectionId = :retiredConnectionId")
+    suspend fun holdRetiredConnectionRows(retiredConnectionId: String): Int
 
     @Query("UPDATE inventory_sessions SET photoPath = :photoPath WHERE id = :sessionId")
     suspend fun updatePhotoPath(sessionId: Long, photoPath: String)

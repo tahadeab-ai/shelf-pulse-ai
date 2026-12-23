@@ -21,8 +21,12 @@ internal data class SyncPreferenceState(
     }
 }
 
-internal data class SyncBinding(val connectionId: String, val destination: String, val preset: ConnectorPreset)
-internal data class SyncSaveAdmission(val status: String, val connectionId: String? = null)
+internal data class SyncBinding(val connectionId: String, val destination: String, val preset: ConnectorPreset) {
+    // Origin + preset + opaque connection discriminator. Never include URL
+    // path, query, token, or a hash derived from the credential.
+    val recipientLabel: String get() = "$destination (${preset.name}) #${connectionId.takeLast(8)}"
+}
+internal data class SyncSaveAdmission(val status: String, val connectionId: String? = null, val recipientLabel: String? = null)
 
 /** A config and its opaque connection ID are committed atomically in one
  * authenticated encrypted store. No legacy secret is ever read or migrated.
@@ -42,6 +46,15 @@ class SyncPreferences(context: Context) {
         if (hasLegacy) check(legacy.edit().clear().putBoolean(KEY_REAUTH, true).commit()) { "Legacy sync storage could not be cleared" }
         return true
     }
+
+    private fun blockPrefs(): SharedPreferences =
+        app.getSharedPreferences(BLOCK_NAME, Context.MODE_PRIVATE)
+
+    private fun blockPersisted(): Boolean = blockPrefs().getBoolean(KEY_BLOCKED, false)
+
+    private fun persistBlock(): Boolean = blockPrefs().edit().putBoolean(KEY_BLOCKED, true).commit()
+
+    private fun clearBlock(): Boolean = blockPrefs().edit().remove(KEY_BLOCKED).commit()
 
     private fun securePrefs(): SharedPreferences {
         cachedPrefs?.let { return it }
@@ -71,6 +84,7 @@ class SyncPreferences(context: Context) {
     internal fun readState(): SyncPreferenceState = synchronized(lock) {
         if (secureWriteFailed) return@synchronized SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
         try {
+            if (blockPersisted()) return@synchronized SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE).also { cachedState = it }
             val legacy = discardLegacy()
             val prefs = securePrefs()
             if (legacy) {
@@ -91,7 +105,7 @@ class SyncPreferences(context: Context) {
         if (state.issue != null) return SyncSaveAdmission("HELD")
         if (!state.config.enabled || !state.config.autoSyncOnSave) return SyncSaveAdmission("LOCAL_ONLY")
         val binding = state.binding() ?: return SyncSaveAdmission("HELD")
-        return SyncSaveAdmission("QUEUED", binding.connectionId)
+        return SyncSaveAdmission("QUEUED", binding.connectionId, binding.recipientLabel)
     }
 
     internal fun captureManualBinding(): SyncBinding? = cachedState?.binding()
@@ -106,11 +120,12 @@ class SyncPreferences(context: Context) {
         try {
             val legacy = discardLegacy()
             val prefs = securePrefs()
-            val previous = if (legacy) SyncPreferenceState() else readLocked(prefs)
+            val previous = if (legacy || blockPersisted() || secureWriteFailed) SyncPreferenceState() else readLocked(prefs)
             val id = connectionIdForSave(previous, normalized)
             // Fail closed while configuration is being replaced. Workers read a
             // coherent immutable state; a previous in-flight call cannot adopt the new config.
             cachedState = SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
+            check(persistBlock()) { "Sync safety marker could not be stored" }
             check(prefs.edit().clear()
                 .putBoolean(KEY_ENABLED, true)
                 .putString(KEY_PRESET, normalized.preset.name)
@@ -119,6 +134,7 @@ class SyncPreferences(context: Context) {
                 .putBoolean(KEY_AUTO_SYNC, normalized.autoSyncOnSave)
                 .putString(KEY_CONNECTION, id).commit()) { "Encrypted sync write failed" }
             if (legacy) check(app.getSharedPreferences(LEGACY_NAME, Context.MODE_PRIVATE).edit().remove(KEY_REAUTH).commit())
+            check(clearBlock()) { "Sync safety marker could not be removed" }
             secureWriteFailed = false
             cachedState = SyncPreferenceState(normalized, id)
             Result.success(Unit)
@@ -134,14 +150,19 @@ class SyncPreferences(context: Context) {
     fun clearSyncCredentials(): Result<Unit> = synchronized(lock) {
         cachedState = SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
         try {
+            // Persist the denial before deleting credentials. If this marker
+            // cannot be written, still attempt removal; a failure must not
+            // claim durable blocking across restart.
+            runCatching { persistBlock() }
             discardLegacy()
             // Remove the named sync store even if the Keystore is inaccessible.
             // Never touch the inventory database or other preferences.
             cachedPrefs = null
             check(app.deleteSharedPreferences(SECURE_NAME)) { "Sync credentials could not be removed" }
             check(app.getSharedPreferences(LEGACY_NAME, Context.MODE_PRIVATE).edit().clear().commit())
-            secureWriteFailed = false
-            cachedState = SyncPreferenceState()
+            val markerCleared = runCatching { clearBlock() }.getOrDefault(false)
+            secureWriteFailed = !markerCleared
+            cachedState = if (markerCleared) SyncPreferenceState() else SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
             Result.success(Unit)
         } catch (_: Exception) {
             cachedState = SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
@@ -157,6 +178,8 @@ class SyncPreferences(context: Context) {
         @Volatile private var cachedState: SyncPreferenceState? = null
         internal const val LEGACY_NAME = "shelfpulse_sync_prefs"
         internal const val SECURE_NAME = "shelfpulse_secure_sync_v1"
+        internal const val BLOCK_NAME = "shelfpulse_sync_safety"
+        internal const val KEY_BLOCKED = "blocked"
         private const val MASTER_ALIAS = "shelfpulse_sync_master_v1"
         private const val KEY_ENABLED = "sync_enabled"
         private const val KEY_PRESET = "sync_preset"

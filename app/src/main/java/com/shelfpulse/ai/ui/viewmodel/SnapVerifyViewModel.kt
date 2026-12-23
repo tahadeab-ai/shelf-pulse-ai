@@ -300,6 +300,7 @@ class SnapVerifyViewModel(
         initialSyncStatus: String = "LOCAL_ONLY",
         context: Context? = null,
         syncConnectionId: String? = null,
+        syncRecipientLabel: String? = null,
         onComplete: (Long) -> Unit = {}
     ): Boolean {
         val captured = _uiState.value
@@ -340,6 +341,7 @@ class SnapVerifyViewModel(
                                 unitPrice = state.linkedUnitPrice,
                                 syncStatus = initialSyncStatus,
                                 syncConnectionId = syncConnectionId,
+                                syncRecipientLabel = syncRecipientLabel,
                                 depthMultiplier = depth
                             )
 

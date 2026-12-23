@@ -43,6 +43,7 @@ import com.shelfpulse.ai.ui.components.LanguageSwitcherTopBarButton
 import com.shelfpulse.ai.ui.theme.*
 import com.shelfpulse.ai.ui.viewmodel.ExportFormat
 import com.shelfpulse.ai.ui.viewmodel.HistoryViewModel
+import com.shelfpulse.ai.ui.viewmodel.SessionSyncAdmissionOutcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -162,8 +163,9 @@ fun HistoryScreen(
             title = { Text(stringResource(R.string.sync_confirm_title)) },
             text = {
                 Column {
-                    Text(stringResource(R.string.sync_confirm_destination, binding.destination, binding.preset.name))
+                    Text(stringResource(R.string.sync_confirm_destination, binding.destination, "${binding.preset.name} #${binding.connectionId.takeLast(8)}"))
                     if (session.syncStatus in setOf("UNCERTAIN", "FAILED")) {
+                        Text(stringResource(R.string.sync_previous_recipient, session.syncRecipientLabel ?: stringResource(R.string.sync_previous_recipient_unknown)))
                         Text(stringResource(R.string.sync_uncertain_warning), color = MaterialTheme.colorScheme.error)
                     }
                 }
@@ -172,7 +174,11 @@ fun HistoryScreen(
                 TextButton(onClick = {
                     pendingSync = null
                     viewModel.triggerSessionSync(context, session, binding) { accepted ->
-                        if (!accepted) syncNotice = readyNotice
+                        when (accepted) {
+                            SessionSyncAdmissionOutcome.REJECTED -> syncNotice = readyNotice
+                            SessionSyncAdmissionOutcome.QUEUED_DISPATCH_PENDING -> syncNotice = R.string.sync_queued_dispatch_pending
+                            SessionSyncAdmissionOutcome.QUEUED -> Unit
+                        }
                     }
                 }) { Text(stringResource(R.string.sync_confirm_send)) }
             },
@@ -319,6 +325,7 @@ fun HistoryScreen(
             onDismiss = { showIntegrationsSheet = false },
             onSave = { config, callback -> viewModel.saveSyncConfig(context, config, callback) },
             onDisconnect = { callback -> viewModel.clearSyncCredentials(context, callback) },
+            onFollowUpIssue = { syncNotice = R.string.sync_saved_followup_pending },
             onTestConnection = { config, callback -> viewModel.testConnection(config, callback) }
         )
     }
@@ -681,8 +688,9 @@ private fun IntegrationsSettingsSheet(
     initialConfig: SyncConfig,
     storageIssue: SyncStorageIssue?,
     onDismiss: () -> Unit,
-    onSave: (SyncConfig, (Result<Unit>) -> Unit) -> Unit,
-    onDisconnect: ((Result<Unit>) -> Unit) -> Unit,
+    onSave: (SyncConfig, (Result<Boolean>) -> Unit) -> Unit,
+    onDisconnect: ((Result<Boolean>) -> Unit) -> Unit,
+    onFollowUpIssue: () -> Unit,
     onTestConnection: (SyncConfig, (Result<String>) -> Unit) -> Unit
 ) {
     var enabled by remember { mutableStateOf(initialConfig.enabled) }
@@ -704,11 +712,19 @@ private fun IntegrationsSettingsSheet(
             text = { Text(stringResource(R.string.sync_disconnect_confirm)) },
             confirmButton = { TextButton(onClick = {
                 confirmDisconnect = false; isSaving = true; saveError = null
-                onDisconnect { result -> isSaving = false; if (result.isSuccess) onDismiss() else saveError = R.string.sync_storage_error }
+                onDisconnect { result ->
+                    isSaving = false
+                    if (result.isSuccess) { onDismiss(); if (result.getOrNull() == false) onFollowUpIssue() }
+                    else saveError = R.string.sync_disconnect_failed
+                }
             }) { Text(stringResource(R.string.sync_disconnect)) } },
             dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text(stringResource(android.R.string.cancel)) } })
     }
+    val sheetState = rememberModalBottomSheetState(
+        confirmValueChange = { value -> value != SheetValue.Hidden || !isSaving }
+    )
     ModalBottomSheet(
+        sheetState = sheetState,
         onDismissRequest = { if (!isSaving) onDismiss() },
         containerColor = Slate900,
         dragHandle = { BottomSheetDefaults.DragHandle(color = Slate600) }
@@ -930,7 +946,8 @@ private fun IntegrationsSettingsSheet(
                         isSaving = true; saveError = null
                         onSave(config) { result ->
                             isSaving = false
-                            if (result.isSuccess) onDismiss() else saveError = R.string.sync_storage_error
+                            if (result.isSuccess) { onDismiss(); if (result.getOrNull() == false) onFollowUpIssue() }
+                            else saveError = if (config.enabled) R.string.sync_storage_error else R.string.sync_disconnect_failed
                         }
                     }
                 },

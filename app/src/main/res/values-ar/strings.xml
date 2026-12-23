@@ -198,7 +198,12 @@
     <string name="sync_status_uncertain">التسليم غير مؤكد</string>
     <string name="sync_disconnect">قطع المزامنة ومسح الرمز</string>
     <string name="sync_disconnect_confirm">مسح إعدادات المزامنة والرمز المحفوظ؟ سيبقى الجرد على الجهاز وستُعلّق الجلسات غير المرسلة للمراجعة.</string>
-    <string name="sync_storage_error">التخزين الآمن للمزامنة غير متاح. لم ينجح حفظ بيانات الاعتماد أو مسحها. الإرسال محظور؛ حاول مجددًا.</string>
+    <string name="sync_storage_error">التخزين الآمن للمزامنة غير متاح. الإرسال محظور في هذه الجلسة؛ حاول مجددًا أو ألغِ الرمز من مزوده إذا استمر الخطأ.</string>
     <string name="sync_reauthenticate">حُذفت بيانات المزامنة القديمة. أعد إدخال إعدادات الاتصال لتفعيل المزامنة.</string>
     <string name="sync_https_required">أدخل وجهة HTTPS صالحة دون بيانات تسجيل دخول مضمنة.</string>
+    <string name="sync_saved_followup_pending">تم حفظ إعدادات المزامنة أو قطعها، لكن تعذّر إكمال جدولة أو صيانة قائمة الإرسال. راجع السجل وحاول مجددًا.</string>
+    <string name="sync_disconnect_failed">تعذّر تأكيد إزالة بيانات الاعتماد. الإرسال محظور في هذه الجلسة؛ حاول القطع مجددًا وألغِ الرمز من مزوده عند الحاجة قبل إعادة التشغيل.</string>
+    <string name="sync_previous_recipient">الاتصال الذي جرت محاولة الإرسال إليه: %1$s</string>
+    <string name="sync_previous_recipient_unknown">وجهة قديمة غير معروفة؛ تحقق يدويًا قبل إعادة المحاولة.</string>
+    <string name="sync_queued_dispatch_pending">تمت إضافة الجلسة محليًا إلى قائمة الإرسال، لكن تعذّر تأكيد جدولة الإرسال الفوري. يمكن للمزامنة الدورية استكمالها.</string>
 </resources>

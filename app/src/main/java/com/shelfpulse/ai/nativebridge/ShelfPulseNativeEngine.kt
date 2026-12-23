@@ -196,6 +196,9 @@ class ShelfPulseNativeEngine {
     internal fun claimFreshLiveOwner(): Long =
         epochFence.claimFreshOwner(resetTracker = ::resetTrackerForOwner, publish = { _modelReady.value = it })
 
+    internal fun claimFreshLiveOwner(expectedDetector: Long?, admit: () -> Boolean): Long? =
+        epochFence.claimLiveTracker(expectedDetector, ::resetTrackerForOwner, publish = { _modelReady.value = it }, admit = admit)
+
     internal fun claimVideoTracker(expectedDetector: Long?, admit: () -> Boolean): Long? =
         epochFence.claimVideoTracker(expectedDetector, ::resetTrackerForOwner, publish = { _modelReady.value = it }, admit = admit)
 

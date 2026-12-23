@@ -719,6 +719,7 @@ fun LiveScanScreen(
                                 notes = notesInput,
                                 initialSyncStatus = initialStatus,
                                 syncConnectionId = syncAdmission.connectionId,
+                                syncRecipientLabel = syncAdmission.recipientLabel,
                                 context = context,
                                 resetAfterSave = true
                             ) {

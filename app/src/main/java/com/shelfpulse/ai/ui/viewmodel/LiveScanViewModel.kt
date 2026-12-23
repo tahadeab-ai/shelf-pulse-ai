@@ -13,6 +13,7 @@ import com.shelfpulse.ai.domain.model.InventorySession
 import com.shelfpulse.ai.domain.model.ShelfScanRecord
 import com.shelfpulse.ai.domain.model.Telemetry
 import com.shelfpulse.ai.nativebridge.ShelfPulseNativeEngine
+import com.shelfpulse.ai.nativebridge.TrackerAdmission
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -131,18 +132,72 @@ class LiveScanViewModel(
         }
     }
 
+    private val ownerAdmissionLock = Any()
+    private var eligibleLiveScreen: Any? = null
+    private var pendingOwnerClaim: TrackerAdmission? = null
+
+    private fun withdrawOwnerClaimLocked() {
+        pendingOwnerClaim?.cancel()
+        pendingOwnerClaim = null
+        _recoveringOwner.value = false
+    }
+
+    internal fun setLiveScreenEligible(screen: Any, eligible: Boolean) = synchronized(ownerAdmissionLock) {
+        if (eligible) {
+            if (eligibleLiveScreen !== screen) {
+                withdrawOwnerClaimLocked()
+                eligibleLiveScreen = screen
+            }
+        } else if (eligibleLiveScreen === screen) {
+            eligibleLiveScreen = null
+            withdrawOwnerClaimLocked()
+        }
+    }
+
+    private fun beginOwnerClaim(): Pair<TrackerAdmission, Long>? = synchronized(ownerAdmissionLock) {
+        if (eligibleLiveScreen == null || pendingOwnerClaim != null || !nativeEngine.modelReady.value) return@synchronized null
+        val detector = nativeEngine.detectorEpoch() ?: return@synchronized null
+        val permit = TrackerAdmission()
+        pendingOwnerClaim = permit
+        _recoveringOwner.value = true
+        permit to detector
+    }
+
+    private fun publishOwnerIfCurrent(permit: TrackerAdmission, action: () -> Unit) = synchronized(ownerAdmissionLock) {
+        if (pendingOwnerClaim === permit && eligibleLiveScreen != null) action()
+    }
+
+    private fun finishOwnerClaim(permit: TrackerAdmission) = synchronized(ownerAdmissionLock) {
+        if (pendingOwnerClaim === permit) {
+            pendingOwnerClaim = null
+            _recoveringOwner.value = false
+        }
+    }
+
     internal fun admitInitialLiveOwner() {
-        if (liveOwner.value != null || !nativeEngine.modelReady.value ||
-            !_recoveringOwner.compareAndSet(false, true)) return
+        if (liveOwner.value != null) return
+        val (permit, detector) = beginOwnerClaim() ?: return
         viewModelScope.launch {
             try {
-                val replacement = withContext(Dispatchers.Default) { nativeEngine.claimFreshLiveOwner() }
-                clearLocalCounter(LiveFrameStatus.WAITING)
-                liveOwner.value = replacement
+                val replacement = withContext(Dispatchers.Default) {
+                    nativeEngine.claimFreshLiveOwner(detector, permit::tryClaim)
+                } ?: return@launch
+                publishOwnerIfCurrent(permit) {
+                    clearLocalCounter(LiveFrameStatus.WAITING)
+                    liveOwner.value = replacement
+                }
             } finally {
-                _recoveringOwner.value = false
+                finishOwnerClaim(permit)
             }
         }
+    }
+
+    override fun onCleared() {
+        synchronized(ownerAdmissionLock) {
+            eligibleLiveScreen = null
+            withdrawOwnerClaimLocked()
+        }
+        super.onCleared()
     }
 
     private fun reconcileDetectorEpoch() = synchronized(detectorReconcileLock) {
@@ -180,20 +235,23 @@ class LiveScanViewModel(
     fun recoverRetiredOwner() {
         reconcileDetectorEpoch()
         if (liveOwner.value == null || (!_uiState.value.isDetachedReview && liveOwner.value == nativeEngine.liveOwnerChanges.value) ||
-            !nativeEngine.modelReady.value || _saving.value || !_recoveringOwner.compareAndSet(false, true)) return
+            !nativeEngine.modelReady.value || _saving.value) return
+        val (permit, detector) = beginOwnerClaim() ?: return
         viewModelScope.launch {
             try {
-                val replacement = withContext(Dispatchers.Default) { nativeEngine.claimFreshLiveOwner() }
-                // If resetting the replacement tracker fails, keep the certified
-                // review available for local saving; never resume inference.
+                val replacement = withContext(Dispatchers.Default) {
+                    nativeEngine.claimFreshLiveOwner(detector, permit::tryClaim)
+                } ?: return@launch
+                // A failed reset or withdrawn screen must preserve the old tally.
                 if (!nativeEngine.modelReady.value) return@launch
-                // Old epoch is retired before any local state is cleared.
-                synchronized(seenTrackIds) { seenTrackIds.clear() }
-                clearLocalCounter(LiveFrameStatus.WAITING)
-                _uiState.update { it.copy(isPaused = false) }
-                liveOwner.value = replacement
+                publishOwnerIfCurrent(permit) {
+                    synchronized(seenTrackIds) { seenTrackIds.clear() }
+                    clearLocalCounter(LiveFrameStatus.WAITING)
+                    _uiState.update { it.copy(isPaused = false) }
+                    liveOwner.value = replacement
+                }
             } finally {
-                _recoveringOwner.value = false
+                finishOwnerClaim(permit)
             }
         }
     }
@@ -515,6 +573,7 @@ class LiveScanViewModel(
         context: Context? = null,
         resetAfterSave: Boolean = false,
         syncConnectionId: String? = null,
+        syncRecipientLabel: String? = null,
         onComplete: (Long) -> Unit = {}
     ): Boolean {
         val epoch = captureModelEpoch() ?: return false
@@ -529,7 +588,7 @@ class LiveScanViewModel(
             return false
         }
         val state = snapshot
-        startSave(state, shelfLocation, notes, initialSyncStatus, context?.applicationContext, updateCatalog = true, syncConnectionId = syncConnectionId) { sessionId ->
+        startSave(state, shelfLocation, notes, initialSyncStatus, context?.applicationContext, updateCatalog = true, syncConnectionId = syncConnectionId, syncRecipientLabel = syncRecipientLabel) { sessionId ->
             val completed = withContext(Dispatchers.Default) {
                 nativeEngine.runForModelEpoch(epoch) {
                     if (acknowledgeSavedLiveTally(_uiState, state, sessionId) && resetAfterSave) {
@@ -583,6 +642,7 @@ class LiveScanViewModel(
         context: Context?,
         updateCatalog: Boolean,
         syncConnectionId: String? = null,
+        syncRecipientLabel: String? = null,
         onSaved: suspend (Long) -> Unit
     ) {
         _saveFailed.value = false
@@ -592,7 +652,7 @@ class LiveScanViewModel(
                 withContext(NonCancellable) {
                     val sessionId = try {
                         withContext(Dispatchers.IO) {
-                            persistSnapshot(state, shelfLocation, notes, initialSyncStatus, context, updateCatalog, confirmation, syncConnectionId)
+                            persistSnapshot(state, shelfLocation, notes, initialSyncStatus, context, updateCatalog, confirmation, syncConnectionId, syncRecipientLabel)
                         }
                     } catch (_: Exception) {
                         _saveFailed.value = true
@@ -616,7 +676,8 @@ class LiveScanViewModel(
         context: Context?,
         updateCatalog: Boolean,
         confirmation: com.shelfpulse.ai.data.repository.CatalogConfirmation,
-        syncConnectionId: String?
+        syncConnectionId: String?,
+        syncRecipientLabel: String?
     ): Long {
         val snapshotDetections = state.activeDetections
         val capturedBmp = state.lastCapturedBitmap
@@ -638,6 +699,7 @@ class LiveScanViewModel(
             unitPrice = state.linkedUnitPrice,
             syncStatus = initialSyncStatus,
             syncConnectionId = syncConnectionId,
+                                syncRecipientLabel = syncRecipientLabel,
             depthMultiplier = depth
         )
 

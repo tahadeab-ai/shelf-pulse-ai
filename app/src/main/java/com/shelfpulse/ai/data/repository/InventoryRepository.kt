@@ -37,7 +37,9 @@ class InventoryRepository(
                 lastSyncedAt = entity.lastSyncedAt,
                 photoPath = entity.photoPath,
                 depthMultiplier = entity.depthMultiplier,
-                syncConnectionId = entity.syncConnectionId
+                syncConnectionId = entity.syncConnectionId,
+                syncRevision = entity.syncRevision,
+                syncRecipientLabel = entity.syncRecipientLabel
             )
         }
     }
@@ -62,7 +64,9 @@ class InventoryRepository(
             lastSyncedAt = session.lastSyncedAt,
             photoPath = session.photoPath,
             depthMultiplier = session.depthMultiplier,
-            syncConnectionId = session.syncConnectionId
+            syncConnectionId = session.syncConnectionId,
+            syncRevision = session.syncRevision,
+            syncRecipientLabel = session.syncRecipientLabel
         )
 
         val recordEntities = records.map { r ->
@@ -125,7 +129,9 @@ class InventoryRepository(
                 lastSyncedAt = entity.lastSyncedAt,
                 photoPath = entity.photoPath,
                 depthMultiplier = entity.depthMultiplier,
-                syncConnectionId = entity.syncConnectionId
+                syncConnectionId = entity.syncConnectionId,
+                syncRevision = entity.syncRevision,
+                syncRecipientLabel = entity.syncRecipientLabel
             )
         }
     }
@@ -134,21 +140,22 @@ class InventoryRepository(
         dao.deleteSession(sessionId)
     }
 
-    internal suspend fun queueForSync(sessionId: Long, connectionId: String): Boolean {
-        require(connectionId.isNotBlank())
-        return dao.queueForSync(sessionId, connectionId) == 1
+    internal suspend fun queueForSync(reviewed: InventorySession, binding: com.shelfpulse.ai.data.sync.SyncBinding): Boolean {
+        return dao.queueForSync(reviewed.id, binding.connectionId, binding.recipientLabel,
+            reviewed.syncStatus, reviewed.syncConnectionId, reviewed.syncRevision) == 1
     }
 
-    internal suspend fun finishBoundSync(sessionId: Long, connectionId: String?, status: String, syncedAt: Long? = null): Boolean {
+    internal suspend fun finishBoundSync(sessionId: Long, connectionId: String?, revision: Long, status: String, syncedAt: Long? = null): Boolean {
         require(status in setOf("SYNCED", "UNCERTAIN", "HELD"))
-        return dao.finishBoundSync(sessionId, connectionId, status, syncedAt) == 1
+        return dao.finishBoundSync(sessionId, connectionId, revision, status, syncedAt) == 1
     }
 
-    internal suspend fun claimQueuedSync(sessionId: Long, connectionId: String) = dao.claimQueuedSync(sessionId, connectionId) == 1
+    internal suspend fun claimQueuedSync(sessionId: Long, binding: com.shelfpulse.ai.data.sync.SyncBinding, revision: Long) =
+        dao.claimQueuedSync(sessionId, binding.connectionId, binding.recipientLabel, revision) == 1
 
     internal suspend fun holdInterruptedSends() = dao.holdInterruptedSends()
 
-    internal suspend fun holdOtherConnectionRows(currentConnectionId: String?) = dao.holdOtherConnectionRows(currentConnectionId)
+    internal suspend fun holdRetiredConnectionRows(retiredConnectionId: String) = dao.holdRetiredConnectionRows(retiredConnectionId)
 
     suspend fun updatePhotoPath(sessionId: Long, photoPath: String) {
         dao.updatePhotoPath(sessionId, photoPath)
@@ -175,7 +182,9 @@ class InventoryRepository(
                 lastSyncedAt = entity.lastSyncedAt,
                 photoPath = entity.photoPath,
                 depthMultiplier = entity.depthMultiplier,
-                syncConnectionId = entity.syncConnectionId
+                syncConnectionId = entity.syncConnectionId,
+                syncRevision = entity.syncRevision,
+                syncRecipientLabel = entity.syncRecipientLabel
             )
         }
     }

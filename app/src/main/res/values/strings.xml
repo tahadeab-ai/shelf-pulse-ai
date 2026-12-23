@@ -197,7 +197,12 @@
     <string name="sync_status_uncertain">Delivery unverified</string>
     <string name="sync_disconnect">Disconnect Sync / clear token</string>
     <string name="sync_disconnect_confirm">Clear the saved sync configuration and token? Inventory remains on this device. Unsent sessions will be held for review.</string>
-    <string name="sync_storage_error">Secure sync storage is unavailable. Credentials were not saved or cleared successfully. Sync is blocked; try again.</string>
+    <string name="sync_storage_error">Secure sync storage is unavailable. Sync is blocked for this session; retry or revoke the provider token if storage remains unavailable.</string>
     <string name="sync_reauthenticate">Legacy sync credentials were removed. Re-enter the connection settings to enable sync.</string>
     <string name="sync_https_required">Enter a valid HTTPS endpoint without embedded login information.</string>
+    <string name="sync_saved_followup_pending">Sync settings were saved or removed, but queue maintenance or scheduling could not finish. Check History and retry when available.</string>
+    <string name="sync_disconnect_failed">Credentials could not be confirmed removed. Sync is blocked for this session; retry Disconnect and revoke the token at its provider if necessary before restarting.</string>
+    <string name="sync_previous_recipient">Previous attempted connection: %1$s</string>
+    <string name="sync_previous_recipient_unknown">Unknown legacy recipient; verify manually before retrying.</string>
+    <string name="sync_queued_dispatch_pending">The session is queued locally, but immediate dispatch scheduling could not be confirmed. Periodic sync can resume it.</string>
 </resources>

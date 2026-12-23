@@ -21,6 +21,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
+
+internal enum class SessionSyncAdmissionOutcome { REJECTED, QUEUED, QUEUED_DISPATCH_PENDING }
 
 enum class ExportFormat {
     PDF,
@@ -120,17 +123,22 @@ class HistoryViewModel(
         }
     }
 
-    internal fun triggerSessionSync(context: Context, session: InventorySession, binding: SyncBinding, onResult: (Boolean) -> Unit) {
+    internal fun triggerSessionSync(context: Context, session: InventorySession, binding: SyncBinding, onResult: (SessionSyncAdmissionOutcome) -> Unit) {
         val app = context.applicationContext
         viewModelScope.launch(Dispatchers.IO) {
             val accepted = try {
                 val current = SyncPreferences(app).readState().binding()
                 val queued = current?.connectionId == binding.connectionId &&
-                    repository.queueForSync(session.id, binding.connectionId)
-                if (queued) SyncAuditWorker.enqueueOneTimeSync(app)
-                queued
+                    repository.queueForSync(session, binding)
+                if (!queued) SessionSyncAdmissionOutcome.REJECTED else {
+                    try {
+                        SyncAuditWorker.enqueueOneTimeSync(app).result.get(10, TimeUnit.SECONDS)
+                        SessionSyncAdmissionOutcome.QUEUED
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { SessionSyncAdmissionOutcome.QUEUED_DISPATCH_PENDING }
+                }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { false }
+            catch (_: Exception) { SessionSyncAdmissionOutcome.REJECTED }
             withContext(Dispatchers.Main) { onResult(accepted) }
         }
     }
@@ -145,27 +153,38 @@ class HistoryViewModel(
         }
     }
 
-    fun saveSyncConfig(context: Context, config: SyncConfig, onResult: (Result<Unit>) -> Unit) {
+    /** true = persistence and follow-up succeeded; false = persistence
+     * succeeded, but queue maintenance or dispatch requires a later retry. */
+    fun saveSyncConfig(context: Context, config: SyncConfig, onResult: (Result<Boolean>) -> Unit) {
         val app = context.applicationContext
         viewModelScope.launch(Dispatchers.IO) {
             val prefs = SyncPreferences(app)
-            val result = try {
-                val saved = prefs.saveSyncConfig(config)
-                if (saved.isSuccess) {
-                    val bound = prefs.readState().binding()
-                    repository.holdOtherConnectionRows(bound?.connectionId)
-                    if (bound != null) {
-                        SyncAuditWorker.enqueuePeriodicSync(app)
-                        SyncAuditWorker.enqueueOneTimeSync(app)
-                    }
+            val previousConnection = prefs.readState().binding()?.connectionId
+            val saved = prefs.saveSyncConfig(config)
+            val result = if (saved.isFailure) Result.failure(checkNotNull(saved.exceptionOrNull())) else {
+                val bound = prefs.readState().binding()
+                var followUpSucceeded = !config.enabled || bound != null
+                // Old IDs are never reused. A concurrent settings update can
+                // only retire this exact old connection, not new admissions.
+                if (previousConnection != null && previousConnection != bound?.connectionId) {
+                    try { repository.holdRetiredConnectionRows(previousConnection) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { followUpSucceeded = false }
                 }
-                saved
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { Result.failure(IllegalStateException("Unable to update sync settings")) }
+                if (bound != null) {
+                    try {
+                        SyncAuditWorker.enqueuePeriodicSync(app).result.get(10, TimeUnit.SECONDS)
+                        SyncAuditWorker.enqueueOneTimeSync(app).result.get(10, TimeUnit.SECONDS)
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { followUpSucceeded = false }
+                }
+                Result.success(followUpSucceeded)
+            }
             withContext(Dispatchers.Main) { onResult(result) }
         }
     }
 
-    fun clearSyncCredentials(context: Context, onResult: (Result<Unit>) -> Unit) =
+    fun clearSyncCredentials(context: Context, onResult: (Result<Boolean>) -> Unit) =
         saveSyncConfig(context, SyncConfig(enabled = false), onResult)
+
 }

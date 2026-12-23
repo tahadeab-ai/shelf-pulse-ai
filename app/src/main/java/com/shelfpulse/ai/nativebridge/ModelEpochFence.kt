@@ -91,6 +91,14 @@ internal class ModelEpochFence {
         return owner
     }
 
+    /** A deferred Live request must still be eligible when it wins the native monitor. */
+    @Synchronized
+    fun claimLiveTracker(expectedDetector: Long?, resetTracker: () -> Boolean, publish: (Boolean) -> Unit, admit: () -> Boolean): Long? {
+        if (expectedDetector == null || detectorCurrent != expectedDetector || current == null || !admit()) return null
+        val owner = claimFreshOwner(resetTracker, publish)
+        return owner.takeIf { epochForOwner(it) != null && detectorCurrent == expectedDetector }
+    }
+
     /** A video run also owns the process-wide tracker, not just its detector.
      * Claim atomically under the native monitor, and reject a queued admission
      * if its detector has since been replaced. Old Live saves and video frames
@@ -140,8 +148,10 @@ internal class ModelEpochFence {
 }
 
 /** Single-use Video owner admission: cancellation and claim have one CAS winner. */
-internal class VideoTrackerAdmission {
+internal class TrackerAdmission {
     private val pending = AtomicBoolean(true)
     fun tryClaim(): Boolean = pending.compareAndSet(true, false)
     fun cancel() { pending.set(false) }
 }
+
+internal typealias VideoTrackerAdmission = TrackerAdmission

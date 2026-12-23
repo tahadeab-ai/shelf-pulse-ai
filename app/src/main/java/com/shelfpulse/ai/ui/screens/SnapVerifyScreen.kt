@@ -919,6 +919,7 @@ fun SnapVerifyScreen(
                                 notes = notesInput,
                                 initialSyncStatus = initialStatus,
                                 syncConnectionId = syncAdmission.connectionId,
+                                syncRecipientLabel = syncAdmission.recipientLabel,
                                 context = appContext
                             ) {
                                 if (initialStatus == "QUEUED") {

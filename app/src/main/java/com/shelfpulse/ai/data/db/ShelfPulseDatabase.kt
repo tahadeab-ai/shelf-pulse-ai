@@ -77,7 +77,9 @@ abstract class ShelfPulseDatabase : RoomDatabase() {
         val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL("ALTER TABLE inventory_sessions ADD COLUMN syncConnectionId TEXT")
-                database.execSQL("UPDATE inventory_sessions SET syncStatus = 'HELD', lastSyncedAt = NULL WHERE syncStatus IN ('QUEUED','FAILED')")
+                database.execSQL("ALTER TABLE inventory_sessions ADD COLUMN syncRevision INTEGER NOT NULL DEFAULT 0")
+                database.execSQL("ALTER TABLE inventory_sessions ADD COLUMN syncRecipientLabel TEXT")
+                database.execSQL("UPDATE inventory_sessions SET syncStatus = 'UNCERTAIN', lastSyncedAt = NULL WHERE syncStatus IN ('QUEUED','FAILED')")
             }
         }
 
@@ -88,7 +90,6 @@ abstract class ShelfPulseDatabase : RoomDatabase() {
                     ShelfPulseDatabase::class.java,
                     "shelfpulse_inventory.db"
                 ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
-                 .fallbackToDestructiveMigration()
                  .build()
                 INSTANCE = instance
                 instance

@@ -1,5 +1,6 @@
 package com.shelfpulse.ai.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import androidx.room.ForeignKey
@@ -26,7 +27,9 @@ data class InventorySessionEntity(
     val lastSyncedAt: Long? = null,
     val photoPath: String? = null,
     val depthMultiplier: Int = 1,
-    val syncConnectionId: String? = null
+    val syncConnectionId: String? = null,
+    @ColumnInfo(defaultValue = "0") val syncRevision: Long = 0,
+    val syncRecipientLabel: String? = null
 )
 
 @Entity(tableName = "product_catalog")

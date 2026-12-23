@@ -248,7 +248,7 @@ flowchart TD
 
 ## 8. Room Database Evolution & Migration History
 
-ShelfPulse AI maintains strict backward compatibility with zero data loss using non-destructive SQLite migrations:
+ShelfPulse AI provides explicit forward SQLite migrations. New builds fail closed on unsupported schema changes instead of destructively recreating the inventory database. Compatibility with older installed binaries is not guaranteed:
 
 | DB Version | Release | Changes / Migration Logic |
 | :--- | :--- | :--- |
@@ -258,6 +258,14 @@ ShelfPulse AI maintains strict backward compatibility with zero data loss using 
 | **v4** | v2.2.0 | `MIGRATION_3_4`: Added background sync tracking to `inventory_sessions`: `syncStatus TEXT NOT NULL DEFAULT 'LOCAL_ONLY'`, `lastSyncedAt INTEGER`. |
 | **v5** | v2.2.0 | `MIGRATION_4_5`: Added internal session photo path: `photoPath TEXT`. Managed by `SessionPhotoStore.kt` in private internal storage (`session_photos/session_<id>.jpg`) and embedded in PDF reports. |
 | **v6** | v2.3.0 | `MIGRATION_5_6`: Added shelf depth multiplier: `depthMultiplier INTEGER NOT NULL DEFAULT 1` to compute rear product quantities. |
+| **v7** | Unreleased candidate | `MIGRATION_6_7`: Adds `syncConnectionId`, monotonic `syncRevision`, and non-secret `syncRecipientLabel`. Legacy queued/failed deliveries are marked UNCERTAIN and require review; inventory, scan records and product catalog are preserved. |
+
+### Forward-only recovery after the schema-7 upgrade
+
+Do **not** downgrade, reinstall the older v2.4.0/schema-6 APK over an upgraded installation, clear application data, or uninstall to recover from an issue. The historical binary used Room destructive fallback and cannot safely open schema 7; the new binary cannot retroactively change that behavior. Android's ordinary update version-code protection is an additional boundary, not a substitute for database recovery.
+
+The release gate is a signed forward-compatible recovery APK with the same application ID and signing certificate, a monotonically higher version code than the affected build, schema 7 (or an explicit forward migration), and automatic destructive migration disabled. Preserve the original database and session photos; use reviewed inventory exports for separate copies, not as a claim of a full database backup. Do not re-enable auto-sync or replay uncertain rows automatically. Before any rollout, exercise an isolated upgrade/recovery fixture with pre-existing schema-6 sessions, linked scan records and catalog entries; reopen the resulting schema-7 database from the recovery build and verify those rows and an additional post-upgrade session remain intact. This recovery-build acceptance is pending and must not be represented as a verified rollback. No old APK is a recovery artifact.
+
 
 ---
 

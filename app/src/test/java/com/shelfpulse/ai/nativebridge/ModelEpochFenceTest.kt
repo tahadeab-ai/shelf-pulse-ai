@@ -310,4 +310,46 @@ class ModelEpochFenceTest {
         }
     }
 
+
+    @Test fun withdrawnLiveClaimCannotRetireAnotherOwnerWhileWaitingForNativeMonitor() {
+        val fence = ModelEpochFence()
+        assertTrue(fence.transition(true, { true }, {}))
+        val owner = fence.claimFreshOwner({ true }, {})
+        val detector = requireNotNull(fence.detectorCurrent)
+        val tracked = requireNotNull(fence.current)
+        val entered = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        val requesting = CountDownLatch(1)
+        val permit = TrackerAdmission()
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val frame = pool.submit<Int?> {
+                fence.runIfCurrent(tracked) {
+                    entered.countDown()
+                    check(unblock.await(5, TimeUnit.SECONDS))
+                    7
+                }
+            }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            val claim = pool.submit<Long?> {
+                requesting.countDown()
+                fence.claimLiveTracker(detector, { error("withdrawn Live reset tracker") }, {}, permit::tryClaim)
+            }
+            assertTrue(requesting.await(3, TimeUnit.SECONDS))
+            permit.cancel()
+            unblock.countDown()
+            assertEquals(7, frame.get(3, TimeUnit.SECONDS))
+            assertNull(claim.get(3, TimeUnit.SECONDS))
+            assertEquals(owner, fence.liveOwner.value)
+            assertEquals(tracked, fence.epochForOwner(owner))
+            val live = TrackerAdmission()
+            val next = requireNotNull(fence.claimLiveTracker(detector, { true }, {}, live::tryClaim))
+            assertNotEquals(owner,next)
+            assertNull(fence.epochForOwner(owner))
+            assertEquals(detector, fence.detectorCurrent)
+        } finally {
+            unblock.countDown()
+            pool.shutdownNow()
+        }
+    }
 }

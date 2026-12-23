@@ -19,7 +19,9 @@ data class InventorySession(
     val lastSyncedAt: Long? = null,
     val photoPath: String? = null,
     val depthMultiplier: Int = 1,
-    val syncConnectionId: String? = null
+    val syncConnectionId: String? = null,
+    val syncRevision: Long = 0,
+    val syncRecipientLabel: String? = null
 ) {
     val frontFacings: Int
         get() = if (depthMultiplier > 0) totalCount / depthMultiplier else totalCount

@@ -22,6 +22,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.shelfpulse.ai.R
@@ -77,6 +79,7 @@ class MainActivity : AppCompatActivity() {
         setContent {
             ShelfPulseTheme {
                 var selectedTab by rememberSaveable { mutableStateOf(NavigationTab.SNAP_VERIFY) }
+                val liveScreenToken = remember { Any() }
                 val engineReady by app.nativeEngine.modelReady.collectAsState()
                 val trackedEpoch by app.nativeEngine.trackedEpochChanges.collectAsState()
                 val liveOwnsTracker by liveViewModel.ownsTracker.collectAsState()
@@ -155,9 +158,24 @@ class MainActivity : AppCompatActivity() {
                 // Only a selected, ready, camera-authorized Live screen may
                 // initially claim the process tracker. Opening History or Snap
                 // never retires another window's active scan.
-                LaunchedEffect(selectedTab, engineReady, hasCameraPermission) {
-                    if (selectedTab == NavigationTab.LIVE_SCAN && engineReady && hasCameraPermission) {
-                        liveViewModel.admitInitialLiveOwner()
+                DisposableEffect(selectedTab, engineReady, hasCameraPermission) {
+                    val canClaim = selectedTab == NavigationTab.LIVE_SCAN && engineReady && hasCameraPermission
+                    val activityLifecycle = this@MainActivity.lifecycle
+                    fun reconcileAdmission() {
+                        val eligible = canClaim && activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                        liveViewModel.setLiveScreenEligible(liveScreenToken, eligible)
+                        if (eligible) liveViewModel.admitInitialLiveOwner()
+                    }
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
+                            liveViewModel.setLiveScreenEligible(liveScreenToken, false)
+                        } else if (event == Lifecycle.Event.ON_START) reconcileAdmission()
+                    }
+                    activityLifecycle.addObserver(observer)
+                    reconcileAdmission()
+                    onDispose {
+                        activityLifecycle.removeObserver(observer)
+                        liveViewModel.setLiveScreenEligible(liveScreenToken, false)
                     }
                 }
 
@@ -178,7 +196,10 @@ class MainActivity : AppCompatActivity() {
                                 NavigationTab.values().forEach { tab ->
                                     NavigationBarItem(
                                         selected = selectedTab == tab,
-                                        onClick = { selectedTab = tab },
+                                        onClick = {
+                                            if (tab != NavigationTab.LIVE_SCAN) liveViewModel.setLiveScreenEligible(liveScreenToken, false)
+                                            selectedTab = tab
+                                        },
                                         icon = {
                                             Icon(
                                                 imageVector = tab.icon,

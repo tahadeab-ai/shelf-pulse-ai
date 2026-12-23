@@ -19,31 +19,30 @@ import java.util.concurrent.TimeUnit
 internal suspend fun processBoundSync(
     loadState: () -> SyncPreferenceState,
     loadRows: suspend () -> List<InventorySession>,
-    holdOther: suspend (String?) -> Unit,
-    claim: suspend (InventorySession, String) -> Boolean,
+    claim: suspend (InventorySession, SyncBinding) -> Boolean,
     finish: suspend (InventorySession, String, Long?) -> Boolean,
     send: suspend (InventorySession, SyncConfig) -> kotlin.Result<Unit>
 ) {
-    holdOther(loadState().binding()?.connectionId)
     for (session in loadRows()) {
         val admission = loadState().binding()
         if (admission == null || session.syncConnectionId != admission.connectionId) {
             finish(session, "HELD", null)
             continue
         }
-        if (!claim(session, admission.connectionId)) continue
+        if (!claim(session, admission)) continue
+        val claimed = session.copy(syncRevision = session.syncRevision + 1, syncRecipientLabel = admission.recipientLabel)
         // Re-read after durable SENDING admission. Config replacement while
         // waiting to claim must not dispatch even against the previous connection.
         val state = loadState()
         if (state.binding()?.connectionId != admission.connectionId) {
-            finish(session, "HELD", null)
+            finish(claimed, "HELD", null)
             continue
         }
         // Use the immutable, matching configuration. Cancellation/process death
         // after SENDING leaves delivery uncertain; never blindly retry a stock write.
         val result = send(session, state.config)
         withContext(NonCancellable) {
-            finish(session, if (result.isSuccess) "SYNCED" else "UNCERTAIN",
+            finish(claimed, if (result.isSuccess) "SYNCED" else "UNCERTAIN",
                 if (result.isSuccess) System.currentTimeMillis() else null)
         }
     }
@@ -63,9 +62,8 @@ class SyncAuditWorker(appContext: Context, workerParams: WorkerParameters) : Cor
         processBoundSync(
             loadState = prefs::readState,
             loadRows = repository::getPendingSyncSessions,
-            holdOther = { repository.holdOtherConnectionRows(it) },
-            claim = { row, binding -> repository.claimQueuedSync(row.id, binding) },
-            finish = { row, status, time -> repository.finishBoundSync(row.id, row.syncConnectionId, status, time) },
+            claim = { row, binding -> repository.claimQueuedSync(row.id, binding, row.syncRevision) },
+            finish = { row, status, time -> repository.finishBoundSync(row.id, row.syncConnectionId, row.syncRevision, status, time) },
             send = connector::pushSession
         )
         Result.success()
@@ -77,19 +75,19 @@ class SyncAuditWorker(appContext: Context, workerParams: WorkerParameters) : Cor
         const val WORK_NAME_ONE_TIME = "shelfpulse_sync_onetime"
         const val WORK_NAME_PERIODIC = "shelfpulse_sync_periodic"
 
-        fun enqueueOneTimeSync(context: Context) {
+        fun enqueueOneTimeSync(context: Context): Operation {
             val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
             val work = OneTimeWorkRequestBuilder<SyncAuditWorker>().setConstraints(constraints)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS).build()
-            // Do not cancel an in-flight send and accidentally duplicate it.
-            WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME_ONE_TIME, ExistingWorkPolicy.KEEP, work)
+            // Retain a serial follow-up for work queued during a send; never cancel the active write.
+            return WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME_ONE_TIME, ExistingWorkPolicy.APPEND_OR_REPLACE, work)
         }
 
-        fun enqueuePeriodicSync(context: Context) {
+        fun enqueuePeriodicSync(context: Context): Operation {
             val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
             val work = PeriodicWorkRequestBuilder<SyncAuditWorker>(15, TimeUnit.MINUTES).setConstraints(constraints)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK_NAME_PERIODIC, ExistingPeriodicWorkPolicy.KEEP, work)
+            return WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK_NAME_PERIODIC, ExistingPeriodicWorkPolicy.KEEP, work)
         }
     }
 }
