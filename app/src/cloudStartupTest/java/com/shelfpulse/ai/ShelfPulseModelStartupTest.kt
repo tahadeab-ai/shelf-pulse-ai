@@ -853,7 +853,27 @@ class ShelfPulseModelStartupTest {
         await("detector recovered without resuming historical tally", 45_000) {
             engine.modelReady.value && nextOwner.uiState.value.isDetachedReview && nextOwner.captureModelEpoch() == null
         }
-        checkNotNull(device.wait(Until.findObject(text(R.string.btn_reset_counter).enabled(true)), 15_000)).click()
+        // The recovered model changes the surrounding Compose state. Re-query
+        // the reset control if its Accessibility node becomes stale before
+        // click dispatch, without repeating a successfully dispatched click.
+        val resetDeadline = SystemClock.uptimeMillis() + 15_000
+        var resetDispatched = false
+        while (!resetDispatched && SystemClock.uptimeMillis() < resetDeadline) {
+            if (!nextOwner.uiState.value.isDetachedReview && nextOwner.captureModelEpoch() != null) {
+                error("Historical review reset before explicit user action")
+            }
+            val reset = device.findObject(text(R.string.btn_reset_counter).enabled(true))
+            if (reset != null) {
+                try {
+                    reset.click()
+                    resetDispatched = true
+                } catch (_: androidx.test.uiautomator.StaleObjectException) {
+                    // The framework could not resolve the node before clicking.
+                }
+            }
+            if (!resetDispatched) SystemClock.sleep(100)
+        }
+        check(resetDispatched) { "Could not dispatch explicit historical review reset" }
         await("explicit reset after historical review") { !nextOwner.uiState.value.isDetachedReview && nextOwner.captureModelEpoch() != null }
         Log.i("ShelfPulseStartupQA", "startup=$language detached_review_requires_explicit_reset_after_retry")
 
