@@ -121,7 +121,11 @@ fun SnapVerifyScreen(
 
     // Synchronize flash mode & torch assist
     LaunchedEffect(uiState.flashMode) {
-        imageCapture?.flashMode = uiState.flashMode
+        imageCapture?.flashMode = when (uiState.flashMode) {
+            ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_AUTO
+            ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_ON
+            else -> ImageCapture.FLASH_MODE_OFF
+        }
     }
 
     LaunchedEffect(uiState.isTorchOn) {
@@ -151,7 +155,13 @@ fun SnapVerifyScreen(
 
                             val capture = ImageCapture.Builder()
                                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-                                .setFlashMode(uiState.flashMode)
+                                .setFlashMode(
+                                    when (viewModel.uiState.value.flashMode) {
+                                        ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_AUTO
+                                        ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_ON
+                                        else -> ImageCapture.FLASH_MODE_OFF
+                                    }
+                                )
                                 .build()
                             cameraLifetime.beginBinding {
                                 runCatching { cameraProvider.unbind(preview, capture) }
@@ -195,17 +205,17 @@ fun SnapVerifyScreen(
                                 .size(44.dp)
                                 .clip(CircleShape)
                                 .background(Slate900.copy(alpha = 0.8f))
-                                .border(1.5.dp, if (uiState.flashMode != 2) Amber500 else Slate600, CircleShape)
+                                .border(1.5.dp, if (uiState.flashMode != ImageCapture.FLASH_MODE_OFF) Amber500 else Slate600, CircleShape)
                         ) {
                             val (icon, desc) = when (uiState.flashMode) {
-                                0 -> Pair(Icons.Default.FlashAuto, stringResource(R.string.flash_auto))
-                                1 -> Pair(Icons.Default.FlashOn, stringResource(R.string.flash_on))
+                                ImageCapture.FLASH_MODE_AUTO -> Pair(Icons.Default.FlashAuto, stringResource(R.string.flash_auto))
+                                ImageCapture.FLASH_MODE_ON -> Pair(Icons.Default.FlashOn, stringResource(R.string.flash_on))
                                 else -> Pair(Icons.Default.FlashOff, stringResource(R.string.flash_off))
                             }
                             Icon(
                                 imageVector = icon,
                                 contentDescription = desc,
-                                tint = if (uiState.flashMode != 2) Amber400 else Slate300,
+                                tint = if (uiState.flashMode != ImageCapture.FLASH_MODE_OFF) Amber400 else Slate300,
                                 modifier = Modifier.size(22.dp)
                             )
                         }

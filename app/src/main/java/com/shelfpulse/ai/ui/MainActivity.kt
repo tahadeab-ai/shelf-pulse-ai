@@ -29,8 +29,6 @@ import com.shelfpulse.ai.ShelfPulseApplication
 import com.shelfpulse.ai.nativebridge.ModelAssetValidator
 import com.shelfpulse.ai.nativebridge.ModelStartupResult
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.shelfpulse.ai.ui.screens.*
@@ -84,15 +82,22 @@ class MainActivity : AppCompatActivity() {
                 val liveOwnsTracker by liveViewModel.ownsTracker.collectAsState()
                 val liveHasClaimedOwner by liveViewModel.hasClaimedOwner.collectAsState()
                 val recoveringLiveOwner by liveViewModel.recoveringOwner.collectAsState()
-                val liveDetachedReview by remember(liveViewModel) {
-                    liveViewModel.uiState.map { it.isDetachedReview }.distinctUntilChanged()
-                }.collectAsState(initial = liveViewModel.uiState.value.isDetachedReview)
-                val snapCanSave by remember(snapViewModel) {
-                    snapViewModel.uiState.map { it.canSaveResult }.distinctUntilChanged()
-                }.collectAsState(initial = snapViewModel.uiState.value.canSaveResult)
-                val videoCanSave by remember(videoAuditViewModel) {
-                    videoAuditViewModel.uiState.map { it.canSave }.distinctUntilChanged()
-                }.collectAsState(initial = videoAuditViewModel.uiState.value.canSave)
+                // Collect from StateFlow directly (including its current value),
+                // but expose only the boolean projections to the navigation UI.
+                // Live frame updates with unchanged eligibility must not recompose
+                // the Activity-level navigation or retire an existing draft.
+                val liveState = liveViewModel.uiState.collectAsState()
+                val liveDetachedReview by remember(liveState) {
+                    derivedStateOf(structuralEqualityPolicy()) { liveState.value.isDetachedReview }
+                }
+                val snapState = snapViewModel.uiState.collectAsState()
+                val snapCanSave by remember(snapState) {
+                    derivedStateOf(structuralEqualityPolicy()) { snapState.value.canSaveResult }
+                }
+                val videoState = videoAuditViewModel.uiState.collectAsState()
+                val videoCanSave by remember(videoState) {
+                    derivedStateOf(structuralEqualityPolicy()) { videoState.value.canSave }
+                }
                 var modelResult by remember { mutableStateOf<ModelStartupResult?>(null) }
                 var startupAttempt by remember { mutableIntStateOf(0) }
                 var hasCameraPermission by remember {
