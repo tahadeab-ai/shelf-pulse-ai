@@ -673,6 +673,7 @@ fun LiveScanScreen(
                         OutlinedTextField(
                             value = shelfInput,
                             onValueChange = { shelfInput = it },
+                            enabled = !saving,
                             label = { Text(stringResource(R.string.lbl_shelf_aisle)) },
                             placeholder = { Text(stringResource(R.string.hint_shelf_aisle)) },
                             colors = OutlinedTextFieldDefaults.colors(
@@ -688,6 +689,7 @@ fun LiveScanScreen(
                         OutlinedTextField(
                             value = notesInput,
                             onValueChange = { notesInput = it },
+                            enabled = !saving,
                             label = { Text(stringResource(R.string.lbl_notes)) },
                             placeholder = { Text(stringResource(R.string.hint_notes)) },
                             colors = OutlinedTextFieldDefaults.colors(

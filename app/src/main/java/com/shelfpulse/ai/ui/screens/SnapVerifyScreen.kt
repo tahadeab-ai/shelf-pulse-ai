@@ -725,7 +725,7 @@ fun SnapVerifyScreen(
                         // Save Session
                         Button(
                             onClick = { showSaveDialog = true },
-                            enabled = uiState.canSaveResult && !isSavingDraft,
+                            enabled = uiState.canCommitReview && !isSavingDraft,
                             colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
@@ -733,7 +733,7 @@ fun SnapVerifyScreen(
                             Icon(Icons.Default.Save, contentDescription = null, tint = Slate900, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = stringResource(R.string.btn_save_session),
+                                text = stringResource(if (uiState.lastSavedSessionId != null) R.string.review_already_saved else R.string.btn_save_session),
                                 color = Slate900,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp
@@ -905,7 +905,7 @@ fun SnapVerifyScreen(
                             }
                             if (accepted) showSaveDialog = false
                         },
-                        enabled = !isSavingDraft,
+                        enabled = uiState.canCommitReview && !isSavingDraft,
                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500)
                     ) {
                         Text(text = stringResource(R.string.btn_save), color = Slate900)

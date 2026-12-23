@@ -450,7 +450,7 @@ fun VideoAuditScreen(
                             // Save Completed Audit Button
                             Button(
                                 onClick = { showSaveDialog = true },
-                                enabled = !isSavingDraft,
+                                enabled = uiState.canCommitReview && !isSavingDraft,
                                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
@@ -458,7 +458,7 @@ fun VideoAuditScreen(
                                 Icon(Icons.Default.Save, contentDescription = null, tint = Slate900, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = stringResource(R.string.btn_save_session),
+                                    text = stringResource(if (uiState.lastSavedSessionId != null) R.string.review_already_saved else R.string.btn_save_session),
                                     color = Slate900,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
@@ -643,7 +643,7 @@ fun VideoAuditScreen(
                             }
                             if (accepted) showSaveDialog = false
                         },
-                        enabled = !isSavingDraft,
+                        enabled = uiState.canCommitReview && !isSavingDraft,
                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500)
                     ) {
                         Text(text = stringResource(R.string.btn_save), color = Slate900)

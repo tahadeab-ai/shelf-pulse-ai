@@ -13,7 +13,7 @@ import com.shelfpulse.ai.ui.viewmodel.LiveScanViewModel
 
 /** Read-only review, with no camera binding or native tracker work. */
 @Composable
-internal fun RetiredLiveScanScreen(viewModel: LiveScanViewModel, recovering: Boolean) {
+internal fun RetiredLiveScanScreen(viewModel: LiveScanViewModel, recovering: Boolean, canRecover: Boolean = true) {
     val state by viewModel.uiState.collectAsState()
     val saving by viewModel.saving.collectAsState()
     val failed by viewModel.saveFailed.collectAsState()
@@ -27,7 +27,7 @@ internal fun RetiredLiveScanScreen(viewModel: LiveScanViewModel, recovering: Boo
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(stringResource(R.string.live_owner_retired))
+            Text(stringResource(if (state.isDetachedReview) R.string.live_model_retired else R.string.live_owner_retired))
             if (canSave) {
                 Text(stringResource(R.string.live_retired_tally, state.frontFacings, state.totalCountWithDepth))
                 Button(enabled = !saving && !recovering, onClick = { showSave = true }) {
@@ -37,7 +37,7 @@ internal fun RetiredLiveScanScreen(viewModel: LiveScanViewModel, recovering: Boo
                 Text(stringResource(R.string.live_retired_saved))
             }
             if (failed) Text(stringResource(R.string.live_save_failed), color = MaterialTheme.colorScheme.error)
-            Button(enabled = !recovering && !saving, onClick = { viewModel.recoverRetiredOwner() }) {
+            Button(enabled = canRecover && !recovering && !saving, onClick = { viewModel.recoverRetiredOwner() }) {
                 Text(stringResource(R.string.btn_reset_counter))
             }
         }
@@ -55,8 +55,8 @@ internal fun RetiredLiveScanScreen(viewModel: LiveScanViewModel, recovering: Boo
                     if (productName != null && barcode != null) {
                         Text(stringResource(R.string.live_retired_historical_sku, productName, barcode))
                     }
-                    OutlinedTextField(shelf, { shelf = it }, label = { Text(stringResource(R.string.lbl_shelf_aisle)) }, singleLine = true)
-                    OutlinedTextField(notes, { notes = it }, label = { Text(stringResource(R.string.lbl_notes)) })
+                    OutlinedTextField(shelf, { shelf = it }, enabled = !saving, label = { Text(stringResource(R.string.lbl_shelf_aisle)) }, singleLine = true)
+                    OutlinedTextField(notes, { notes = it }, enabled = !saving, label = { Text(stringResource(R.string.lbl_notes)) })
                     if (failed) Text(stringResource(R.string.live_save_failed), color = MaterialTheme.colorScheme.error)
                 }
             },

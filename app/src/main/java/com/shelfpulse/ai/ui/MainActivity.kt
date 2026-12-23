@@ -81,6 +81,9 @@ class MainActivity : AppCompatActivity() {
                 val engineReady by app.nativeEngine.modelReady.collectAsState()
                 val liveOwnsTracker by liveViewModel.ownsTracker.collectAsState()
                 val recoveringLiveOwner by liveViewModel.recoveringOwner.collectAsState()
+                val liveDetachedReview by remember(liveViewModel) {
+                    liveViewModel.uiState.map { it.isDetachedReview }.distinctUntilChanged()
+                }.collectAsState(initial = liveViewModel.uiState.value.isDetachedReview)
                 val snapCanSave by remember(snapViewModel) {
                     snapViewModel.uiState.map { it.canSaveResult }.distinctUntilChanged()
                 }.collectAsState(initial = snapViewModel.uiState.value.canSaveResult)
@@ -177,6 +180,7 @@ class MainActivity : AppCompatActivity() {
                             val retainedReview = !scanReady && when (selectedTab) {
                                 NavigationTab.SNAP_VERIFY -> snapCanSave
                                 NavigationTab.VIDEO_AUDIT -> videoCanSave
+                                NavigationTab.LIVE_SCAN -> liveDetachedReview
                                 else -> false
                             }
                             when {
@@ -204,10 +208,10 @@ class MainActivity : AppCompatActivity() {
                                         }
                                     }
                                     Box(Modifier.weight(1f)) {
-                                        if (selectedTab == NavigationTab.SNAP_VERIFY) {
-                                            SnapVerifyScreen(snapViewModel, allowNewScan = false)
-                                        } else {
-                                            VideoAuditScreen(videoAuditViewModel, allowNewScan = false)
+                                        when (selectedTab) {
+                                            NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(snapViewModel, allowNewScan = false)
+                                            NavigationTab.LIVE_SCAN -> RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner, canRecover = false)
+                                            else -> VideoAuditScreen(videoAuditViewModel, allowNewScan = false)
                                         }
                                     }
                                 }
@@ -233,7 +237,7 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 )
                                 selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(snapViewModel)
-                                selectedTab == NavigationTab.LIVE_SCAN && !liveOwnsTracker ->
+                                selectedTab == NavigationTab.LIVE_SCAN && (!liveOwnsTracker || liveDetachedReview) ->
                                     RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner)
                                 selectedTab == NavigationTab.LIVE_SCAN -> LiveScanScreen(liveViewModel)
                                 else -> VideoAuditScreen(videoAuditViewModel)

@@ -79,6 +79,8 @@ data class SnapVerifyUiState(
             detections.none { it.isExcluded || it.isManualMarker } &&
             detections.any { it.score >= SINGLE_PHOTO_NATIVE_CONFIDENCE && it.score < liveConfFilter }
 
+    val canCommitReview: Boolean get() = canSaveResult && lastSavedSessionId == null
+
     val frontFacings: Int
         get() = visibleCount
 
@@ -295,7 +297,7 @@ class SnapVerifyViewModel(
         onComplete: (Long) -> Unit = {}
     ): Boolean {
         val state = _uiState.value
-        if (!state.canSaveResult || state.generation in _savingDrafts.value) return false
+        if (!state.canCommitReview || state.generation in _savingDrafts.value) return false
         _savingDrafts.update { it + state.generation }
         val appContext = context?.applicationContext
         val validDetections = state.visibleDetections.filter { !it.isExcluded }
@@ -362,9 +364,11 @@ class SnapVerifyViewModel(
 
                         // Save photo to private internal storage and link to session
                         if (appContext != null && capturedBmp != null) {
-                            val savedPath = SessionPhotoStore.savePhoto(appContext, sessionId, capturedBmp)
-                            if (savedPath != null) {
-                                repository.updatePhotoPath(sessionId, savedPath)
+                            runCatching {
+                                val savedPath = SessionPhotoStore.savePhoto(appContext, sessionId, capturedBmp)
+                                if (savedPath != null) {
+                                    repository.updatePhotoPath(sessionId, savedPath)
+                                }
                             }
                         }
 
@@ -373,6 +377,14 @@ class SnapVerifyViewModel(
                     val cleared = clearedState(state)
                     if (completeSavedDraft(_uiState, state, cleared)) {
                         pickerAdmission.afterSavedDraftCleared(state.generation, cleared.generation)
+                    } else {
+                        // The database committed an earlier version of this review.
+                        // Preserve edits, but do not allow the same capture/audit
+                        // generation to insert a second inventory session.
+                        _uiState.update { current ->
+                            if (current.generation == state.generation) current.copy(lastSavedSessionId = sessionId)
+                            else current
+                        }
                     }
                     onComplete(sessionId) // persistence/sync notification is independent of the current draft
                 }

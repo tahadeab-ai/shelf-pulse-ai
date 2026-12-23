@@ -87,4 +87,74 @@ class InventoryAdmissionTest {
         flow.value = saved.copy(validatedDetectorEpoch = 12)
         assertFalse(acknowledgeSavedLiveTally(flow, saved, 7))
     }
+    @Test fun committedTallyCannotAcknowledgeChangedInventoryFields() {
+        val saved = LiveScanUiState(frameStatus = LiveFrameStatus.READY,
+            validatedDetectorEpoch = 11, validatedTallyRevision = 5, isPaused = true,
+            cumulativeTrackCount = 3, depthMultiplier = 1, linkedBarcode = "synthetic",
+            linkedProductName = "Original", linkedBrand = "Brand", linkedExpectedStock = 3,
+            linkedUnitPrice = 1.0)
+        val changes = listOf(
+            saved.copy(depthMultiplier = 2),
+            saved.copy(linkedBarcode = "other"),
+            saved.copy(linkedProductName = "Corrected"),
+            saved.copy(linkedBrand = "Other brand"),
+            saved.copy(linkedExpectedStock = 6),
+            saved.copy(linkedUnitPrice = 2.0)
+        )
+        changes.forEach { edited ->
+            val flow = kotlinx.coroutines.flow.MutableStateFlow(edited)
+            assertFalse(acknowledgeSavedLiveTally(flow, saved, 7))
+            assertEquals(edited, flow.value)
+            assertFalse(flow.value.isSaved)
+        }
+        val torch = saved.copy(isTorchOn = true)
+        val flow = kotlinx.coroutines.flow.MutableStateFlow(torch)
+        assertTrue(acknowledgeSavedLiveTally(flow, saved, 7))
+        assertEquals(torch.copy(isSaved = true, lastSavedSessionId = 7), flow.value)
+    }
+
+    @Test fun detectorFailurePreservesOnlyCertifiedUnsavedHistoricalTally() {
+        val ready = LiveScanUiState(frameStatus = LiveFrameStatus.READY,
+            validatedDetectorEpoch = 11, validatedTallyRevision = 5, cumulativeTrackCount = 3,
+            depthMultiplier = 2, linkedBarcode = "synthetic")
+        val retained = detachCertifiedTallyOrInvalidate(ready)
+        assertTrue(retained.isDetachedReview)
+        assertTrue(retained.isPaused)
+        assertFalse(retained.canSaveLiveResult)
+        assertFalse(retained.canSwitchBackend)
+        assertTrue(retained.canSaveRetiredTally(null))
+        assertTrue(retained.canSaveRetiredTally(12))
+        assertEquals(6, retained.totalCountWithDepth)
+        assertEquals(retained, detachCertifiedTallyOrInvalidate(retained))
+        val flow = kotlinx.coroutines.flow.MutableStateFlow(retained)
+        assertTrue(acknowledgeSavedLiveTally(flow, ready, 7))
+        assertFalse(flow.value.canSaveRetiredTally(null))
+        assertEquals(flow.value, detachCertifiedTallyOrInvalidate(flow.value))
+        listOf(ready.copy(frameStatus = LiveFrameStatus.FAILED),
+            ready.copy(validatedDetectorEpoch = null), ready.copy(isSaved = true)).forEach { invalid ->
+            val failed = detachCertifiedTallyOrInvalidate(invalid)
+            assertFalse(failed.isDetachedReview)
+            assertFalse(failed.canSaveRetiredTally(null))
+            assertFalse(failed.canSaveLiveResult)
+        }
+    }
+
+    @Test fun samePhotoOrVideoReviewCannotBeCommittedAgainAfterEarlierRevisionSaved() {
+        val photo = SnapVerifyUiState(scanStatus = PhotoScanStatus.READY, generation = 4)
+        assertTrue(photo.canCommitReview)
+        val editedPhoto = photo.copy(depthMultiplier = 2, lastSavedSessionId = 7)
+        assertTrue(editedPhoto.canSaveResult)
+        assertFalse(editedPhoto.canCommitReview)
+        assertFalse(editedPhoto.copy(depthMultiplier = 1).canCommitReview)
+        assertTrue(photo.copy(generation = 5).canCommitReview)
+        val video = VideoAuditUiState(auditStatus = VideoAuditStatus.COMPLETE, totalFrames = 2,
+            currentFrame = 2, generation = 8)
+        assertTrue(video.canCommitReview)
+        val editedVideo = video.copy(depthMultiplier = 2, lastSavedSessionId = 8)
+        assertTrue(editedVideo.canSave)
+        assertFalse(editedVideo.canCommitReview)
+        assertFalse(editedVideo.copy(depthMultiplier = 1).canCommitReview)
+        assertTrue(video.copy(generation = 9).canCommitReview)
+    }
+
 }

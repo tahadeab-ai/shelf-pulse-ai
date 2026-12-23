@@ -181,4 +181,6 @@
     <string name="live_retired_historical_sku">Historical SKU: %1$s (%2$s). The product catalog will not be changed.</string>
     <string name="live_retired_saved">Count saved.</string>
     <string name="live_save_failed">Unable to save inventory. Please try again.</string>
+    <string name="review_already_saved">Earlier review saved; start a new scan</string>
+    <string name="live_model_retired">The detector stopped. This is the last verified tally, not a new scan. Save it locally or reset after recovery.</string>
 </resources>

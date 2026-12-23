@@ -182,4 +182,6 @@
     <string name="live_retired_historical_sku">الصنف المسجّل سابقًا: %1$s (%2$s). لن يتغيّر كتالوج المنتجات.</string>
     <string name="live_retired_saved">حُفظ العدد.</string>
     <string name="live_save_failed">تعذر حفظ الجرد. يرجى المحاولة مجددًا.</string>
+    <string name="review_already_saved">حُفظت نسخة سابقة؛ ابدأ مسحًا جديدًا</string>
+    <string name="live_model_retired">توقف محرك الكشف. هذا آخر عدد تم التحقق منه، وليس مسحًا جديدًا. احفظه محليًا أو أعد الضبط بعد الاستعادة.</string>
 </resources>

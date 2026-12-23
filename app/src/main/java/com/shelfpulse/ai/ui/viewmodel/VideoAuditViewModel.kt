@@ -71,6 +71,8 @@ data class VideoAuditUiState(
     val canStart: Boolean get() = videoUri != null && totalFrames > 0 && !isAuditing
     val canSave: Boolean get() = auditStatus == VideoAuditStatus.COMPLETE && totalFrames > 0 && currentFrame == totalFrames
 
+    val canCommitReview: Boolean get() = canSave && lastSavedSessionId == null
+
     val frontFacings: Int
         get() = uniqueTrackedCount
 
@@ -340,7 +342,7 @@ class VideoAuditViewModel(
         onComplete: (Long) -> Unit = {}
     ): Boolean {
         val state = _uiState.value
-        if (!state.canSave || state.generation in _savingDrafts.value) return false
+        if (!state.canCommitReview || state.generation in _savingDrafts.value) return false
         _savingDrafts.update { it + state.generation }
         val appContext = context?.applicationContext
         val records = state.verifiedRecords
@@ -389,9 +391,11 @@ class VideoAuditViewModel(
                         val sessionId = repository.saveSession(session, records)
 
                         if (appContext != null && bestFrame != null) {
-                            val savedPath = SessionPhotoStore.savePhoto(appContext, sessionId, bestFrame)
-                            if (savedPath != null) {
-                                repository.updatePhotoPath(sessionId, savedPath)
+                            runCatching {
+                                val savedPath = SessionPhotoStore.savePhoto(appContext, sessionId, bestFrame)
+                                if (savedPath != null) {
+                                    repository.updatePhotoPath(sessionId, savedPath)
+                                }
                             }
                         }
 
@@ -400,6 +404,14 @@ class VideoAuditViewModel(
                     val cleared = VideoAuditUiState(generation = state.generation + 1)
                     if (completeSavedDraft(_uiState, state, cleared)) {
                         pickerAdmission.afterSavedDraftCleared(state.generation, cleared.generation)
+                    } else {
+                        // The database committed an earlier version of this review.
+                        // Preserve edits, but do not allow the same capture/audit
+                        // generation to insert a second inventory session.
+                        _uiState.update { current ->
+                            if (current.generation == state.generation) current.copy(lastSavedSessionId = sessionId)
+                            else current
+                        }
                     }
                     onComplete(sessionId)
                 }
