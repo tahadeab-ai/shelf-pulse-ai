@@ -172,15 +172,15 @@ jobs:
               tail -n 80 "$proof"
               exit 1
             fi
-            python3 - "$proof" "$language" <<'PYTHON'
+            python3 - "$report" "$language" <<'PYTHON'
           import sys
           p, lang = sys.argv[1:]
           lines = open(p).read().splitlines()
-          actual = [line.split("ShelfPulseStartupQA: ", 1)[1]
-                    for line in lines if "ShelfPulseStartupQA: " in line]
+          prefix = "INSTRUMENTATION_STATUS: picker_registry="
+          actual = [line.removeprefix(prefix) for line in lines if line.startswith(prefix)]
           expected = [
-              f"startup={lang} registry_result_dispatched_while_warm_startup_pending",
-              f"startup={lang} retained_picker_result_processed_after_ready",
+              f"{lang} registry_result_dispatched_while_warm_startup_pending",
+              f"{lang} retained_picker_result_processed_after_ready",
           ]
           assert actual == expected, actual
           print(f"{lang}: verified registry delivery across recreation and real imported bitmap inference")

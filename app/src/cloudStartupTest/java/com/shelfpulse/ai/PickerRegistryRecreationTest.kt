@@ -10,7 +10,6 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.LocaleList
 import android.os.SystemClock
-import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -138,7 +137,7 @@ class PickerRegistryRecreationTest {
                 check(checkNotNull(restored.getStringArrayList(keysKey)).contains(photoKey))
                 check(next.activityResultRegistry.dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(uri)))
             }
-            Log.i("ShelfPulseStartupQA", "startup=$lang registry_result_dispatched_while_warm_startup_pending")
+            inst.sendStatus(2, Bundle().apply { putString("picker_registry", "$lang registry_result_dispatched_while_warm_startup_pending") })
         } finally {
             release.countDown()
             lockHolder.join(5_000)
@@ -151,7 +150,7 @@ class PickerRegistryRecreationTest {
                     s.capturedBitmap?.width == 192 && s.capturedBitmap?.height == 128
             }
             check(snap.captureModelEpoch() == detector)
-            Log.i("ShelfPulseStartupQA", "startup=$lang retained_picker_result_processed_after_ready")
+            inst.sendStatus(2, Bundle().apply { putString("picker_registry", "$lang retained_picker_result_processed_after_ready") })
         } finally { img.delete() }
     }
 }
