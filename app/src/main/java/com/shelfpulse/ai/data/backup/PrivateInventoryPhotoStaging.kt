@@ -133,12 +133,14 @@ internal class PrivateInventoryPhotoStaging private constructor(
         discarding = true
         descriptors.clear()
         totalBytes = 0
-        if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) return
-        check(Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) { "Invalid private staging directory" }
-        Files.newDirectoryStream(directory).use { entries ->
-            for (entry in entries) Files.deleteIfExists(entry)
+        PortableBackupStagingRegistry.release(directory) {
+            if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) return@release
+            check(Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) { "Invalid private staging directory" }
+            Files.newDirectoryStream(directory).use { entries ->
+                for (entry in entries) Files.deleteIfExists(entry)
+            }
+            Files.deleteIfExists(directory)
         }
-        Files.deleteIfExists(directory)
     }
 
     override fun close() = discard()
@@ -148,12 +150,9 @@ internal class PrivateInventoryPhotoStaging private constructor(
         internal const val ROOT_NAME = "inventory_restore_staging"
 
         fun create(noBackupDirectory: File): PrivateInventoryPhotoStaging {
-            val base = noBackupDirectory.toPath()
-            require(Files.isDirectory(base, LinkOption.NOFOLLOW_LINKS)) { "Invalid private backup root" }
-            val root = base.resolve(ROOT_NAME)
-            Files.createDirectories(root)
-            require(Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) { "Invalid private backup root" }
-            return PrivateInventoryPhotoStaging(Files.createTempDirectory(root, "restore-"))
+            return PrivateInventoryPhotoStaging(
+                PortableBackupStagingRegistry.create(noBackupDirectory, PortableBackupStagingRegistry.Kind.RESTORE)
+            )
         }
 
         private fun hex(bytes: ByteArray): String =

@@ -112,14 +112,10 @@ internal object PrivateEncryptedInventoryExport {
             encodedMetadata.fill(0)
         }
         val expectedBytes = 36L + metadataSize + totalPhotoBytes + 16L * (snapshot.photos.size + 2)
-        val root = noBackupDir.toPath().resolve(ROOT_NAME)
-        require(Files.isDirectory(noBackupDir.toPath(), LinkOption.NOFOLLOW_LINKS)) { "Invalid private backup root" }
-        Files.createDirectories(root)
-        require(Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) { "Invalid private backup root" }
-        if (root.toFile().usableSpace < expectedBytes + FREE_MARGIN_BYTES) {
+        if (noBackupDir.usableSpace < expectedBytes + FREE_MARGIN_BYTES) {
             throw IOException("Insufficient private storage for encrypted backup")
         }
-        val directory = Files.createTempDirectory(root, "export-")
+        val directory = PortableBackupStagingRegistry.create(noBackupDir, PortableBackupStagingRegistry.Kind.EXPORT)
         val file = directory.resolve("inventory.spia")
         try {
             val writeDigest = MessageDigest.getInstance("SHA-256")
@@ -199,10 +195,12 @@ internal class RoomPortableInventoryExport(
 }
 
 private fun discardPreparedArchive(directory: Path, file: Path) {
-    if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) return
-    check(Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) { "Invalid private backup staging" }
-    Files.deleteIfExists(file)
-    Files.deleteIfExists(directory)
+    PortableBackupStagingRegistry.release(directory) {
+        if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) return@release
+        check(Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) { "Invalid private backup staging" }
+        Files.deleteIfExists(file)
+        Files.deleteIfExists(directory)
+    }
 }
 
 private fun hex(bytes: ByteArray): String =
