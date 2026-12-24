@@ -282,6 +282,8 @@ class SyncSecurityFixtureTest {
                 assertEquals("Example", reopened.productCatalogDao().getByBarcode("fixture")?.name)
             } finally { reopened.close() }
         } finally { app.deleteDatabase(name) }
+        // Real Room + Android crypto/provider round-trip, still only synthetic data.
+        PortableInventoryAndroidFixture.verify(app)
         android.util.Log.i("ShelfPulseSyncQA", "secure_sync_fixture_passed")
         Unit
     }

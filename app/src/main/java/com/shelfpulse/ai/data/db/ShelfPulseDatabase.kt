@@ -21,6 +21,7 @@ abstract class ShelfPulseDatabase : RoomDatabase() {
 
     abstract fun inventoryDao(): InventoryDao
     abstract fun productCatalogDao(): ProductCatalogDao
+    abstract fun portableInventoryDao(): PortableInventoryDao
 
     companion object {
         @Volatile
