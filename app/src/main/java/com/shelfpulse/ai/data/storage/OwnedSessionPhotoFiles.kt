@@ -52,7 +52,7 @@ internal object OwnedSessionPhotoFiles {
         }
         Files.newDirectoryStream(directory).use { entries ->
             for (entry in entries) {
-                removeIfUnreferenced(filesDir, entry.toAbsolutePath().toString(), isReferenced)
+                removeIfUnreferenced(filesDir, entry.toAbsolutePath().toString(), isReferenced = isReferenced)
             }
         }
     }
