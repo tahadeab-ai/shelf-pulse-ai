@@ -49,7 +49,9 @@ internal class PortableInventoryDocuments(private val context: Context) {
         }
     }
 
-    suspend fun prepareSelectedImport(selectedDocument: Uri, passphrase: CharArray): PreparedInventoryRestore {
+    suspend fun prepareSelectedImport(
+        selectedDocument: Uri, passphrase: CharArray, onCleanupFailure: () -> Unit = {}
+    ): PreparedInventoryRestore {
         var prepared: PreparedInventoryRestore? = null
         try {
             return withContext(Dispatchers.IO) {
@@ -58,7 +60,7 @@ internal class PortableInventoryDocuments(private val context: Context) {
                 val input = resolver.openInputStream(selectedDocument)
                     ?: throw IOException("Backup source unavailable")
                 input.use {
-                    PortableInventoryImport.prepare(context, it, passphrase) { job.ensureActive() }
+                    PortableInventoryImport.prepare(context, it, passphrase, onCleanupFailure) { job.ensureActive() }
                         .also { result -> prepared = result }
                 }
             }
@@ -70,6 +72,7 @@ internal class PortableInventoryDocuments(private val context: Context) {
             } catch (_: Exception) {
                 // Startup reaper may reclaim the known orphan. No raw
                 // provider/path details are exposed to the UI.
+                onCleanupFailure()
                 android.util.Log.w("ShelfPulseBackup", "Private import staging cleanup incomplete")
             }
             if (failure is CancellationException) throw failure

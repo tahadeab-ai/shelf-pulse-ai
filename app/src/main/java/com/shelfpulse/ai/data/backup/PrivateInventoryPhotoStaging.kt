@@ -186,11 +186,21 @@ internal class PreparedInventoryRestore internal constructor(
 internal object PortableInventoryImport {
     fun prepare(
         context: Context, input: InputStream, passphrase: CharArray, checkCancelled: () -> Unit = {}
+    ): PreparedInventoryRestore = prepare(context, input, passphrase, {}, checkCancelled)
+
+    fun prepare(
+        context: Context, input: InputStream, passphrase: CharArray,
+        onCleanupFailure: () -> Unit, checkCancelled: () -> Unit
     ): PreparedInventoryRestore =
-        prepareInPrivateRoot(context.noBackupFilesDir, input, passphrase, checkCancelled)
+        prepareInPrivateRoot(context.noBackupFilesDir, input, passphrase, onCleanupFailure, checkCancelled)
 
     internal fun prepareInPrivateRoot(
         noBackupDirectory: File, input: InputStream, passphrase: CharArray, checkCancelled: () -> Unit = {}
+    ): PreparedInventoryRestore = prepareInPrivateRoot(noBackupDirectory, input, passphrase, {}, checkCancelled)
+
+    internal fun prepareInPrivateRoot(
+        noBackupDirectory: File, input: InputStream, passphrase: CharArray,
+        onCleanupFailure: () -> Unit, checkCancelled: () -> Unit
     ): PreparedInventoryRestore {
         checkCancelled()
         val staging = PrivateInventoryPhotoStaging.create(noBackupDirectory)
@@ -200,6 +210,9 @@ internal object PortableInventoryImport {
             return PreparedInventoryRestore(snapshot, staging)
         } catch (failure: Throwable) {
             try { staging.discard() } catch (cleanup: Throwable) {
+                // Report failure out-of-band before throwing: cancellation can
+                // replace the exception at a dispatcher boundary.
+                onCleanupFailure()
                 if (cleanup !== failure) failure.addSuppressed(cleanup)
             }
             throw failure

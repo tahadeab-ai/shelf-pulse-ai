@@ -21,6 +21,8 @@ internal data class BackupState(
 internal interface BackupExportHandle : AutoCloseable { val counts: BackupCounts }
 internal interface BackupImportHandle : AutoCloseable { val counts: BackupCounts }
 internal interface BackupOperations {
+    // Report preparation cleanup failure even if cancellation masks its exception.
+    fun hasCleanupFailure(): Boolean = false
     suspend fun prepareExport(passphrase: CharArray): BackupExportHandle
     suspend fun writeExport(uri: Uri, handle: BackupExportHandle)
     suspend fun prepareImport(uri: Uri, passphrase: CharArray): BackupImportHandle
@@ -29,6 +31,8 @@ internal interface BackupOperations {
 private class AndroidBackupOperations(context: Context, database: ShelfPulseDatabase) : BackupOperations {
     private val app = context.applicationContext
     private val docs = PortableInventoryDocuments(app)
+    private val failedPreparationCleanup = java.util.concurrent.atomic.AtomicBoolean(false)
+    override fun hasCleanupFailure() = failedPreparationCleanup.get()
     private val exporter = RoomPortableInventoryExport(database, app.filesDir, app.noBackupFilesDir)
     private val restorer = RoomPortableInventoryRestore(database, app.filesDir)
     private class Export(val value: PreparedEncryptedInventoryBackup) : BackupExportHandle {
@@ -41,7 +45,7 @@ private class AndroidBackupOperations(context: Context, database: ShelfPulseData
     }
     override suspend fun prepareExport(passphrase: CharArray): BackupExportHandle = Export(exporter.prepare(passphrase))
     override suspend fun writeExport(uri: Uri, handle: BackupExportHandle) = docs.writeNewDocument(uri, (handle as Export).value)
-    override suspend fun prepareImport(uri: Uri, passphrase: CharArray): BackupImportHandle = Import(docs.prepareSelectedImport(uri, passphrase))
+    override suspend fun prepareImport(uri: Uri, passphrase: CharArray): BackupImportHandle = Import(docs.prepareSelectedImport(uri, passphrase) { failedPreparationCleanup.set(true) })
     override suspend fun restore(handle: BackupImportHandle) {
         restorer.restoreConfirmed((handle as Import).value, confirmed = true)
     }
@@ -72,9 +76,15 @@ internal class PortableBackupViewModel(
     // A provider may return even after cancellation. Keep its result handle
     // for cleanup, but never publish a transient ready/success state.
     private fun publish(value: BackupState) {
-        if (!retired && !cancelling) mutable.value = value
+        if (!retired && !cancelling) {
+            mutable.value = if (cleanupFailed()) {
+                value.copy(cleanupWarning = true, notice = if (value.phase == BackupPhase.IDLE)
+                    BackupNotice.CLEANUP_WARNING else value.notice)
+            } else value
+        }
     }
-    private fun available(phase: BackupPhase) = !retired && mutable.value.phase == phase && running?.isCompleted != false && mutable.value.notice != BackupNotice.CLEANUP_WARNING && !cleanupError.get()
+    private fun cleanupFailed() = cleanupError.get() || operations.hasCleanupFailure()
+    private fun available(phase: BackupPhase) = !retired && mutable.value.phase == phase && running?.isCompleted != false && mutable.value.notice != BackupNotice.CLEANUP_WARNING && !cleanupFailed()
 
     fun prepareExport(passphrase: CharArray) {
         if (!available(BackupPhase.IDLE) || passphrase.size !in 12..256) {
@@ -185,7 +195,7 @@ internal class PortableBackupViewModel(
                     BackupPhase.RESTORING -> BackupNotice.RESTORE_UNCERTAIN
                     else -> BackupNotice.CANCELLED
                 }
-                mutable.value = BackupState(BackupPhase.COMPLETE, counts, notice, cleanupError.get() || !cleanExport || !cleanImport)
+                mutable.value = BackupState(BackupPhase.COMPLETE, counts, notice, cleanupFailed() || !cleanExport || !cleanImport)
             }
         }
         return true
@@ -194,7 +204,7 @@ internal class PortableBackupViewModel(
     fun discard(): Boolean {
         if (retired || running?.isCompleted == false || mutable.value.phase in setOf(BackupPhase.EXPORT_PICKER, BackupPhase.IMPORT_PICKER)) return false
         input = null
-        val previousWarning = cleanupError.get() || mutable.value.cleanupWarning || mutable.value.notice == BackupNotice.CLEANUP_WARNING
+        val previousWarning = cleanupFailed() || mutable.value.cleanupWarning || mutable.value.notice == BackupNotice.CLEANUP_WARNING
         mutable.value = BackupState(BackupPhase.CLEANING)
         start {
             val cleanExport = closeHandle(export)

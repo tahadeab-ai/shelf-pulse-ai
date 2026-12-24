@@ -53,7 +53,9 @@ internal fun PortableBackupDialog(owner: PortableBackupViewModel, visible: Boole
                         BackupNotice.NONE -> R.string.backup_description
                     }))
                 }
-                if (state.cleanupWarning) Text(stringResource(R.string.backup_cleanup_warning))
+                if (state.cleanupWarning && state.notice != BackupNotice.CLEANUP_WARNING) {
+                    Text(stringResource(R.string.backup_cleanup_warning))
+                }
                 when (state.phase) {
                     BackupPhase.IDLE -> {
                         Text(stringResource(R.string.backup_passphrase_hint))

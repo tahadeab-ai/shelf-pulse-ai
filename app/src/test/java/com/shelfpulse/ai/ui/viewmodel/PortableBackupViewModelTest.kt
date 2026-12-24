@@ -16,10 +16,20 @@ class PortableBackupViewModelTest {
     private class Fake : BackupOperations {
         val handle = Handle()
         var prepares = 0
+        var cleanupFailed = false
+        var failPreparation = false
+        override fun hasCleanupFailure() = cleanupFailed
         var wait: CompletableDeferred<Unit>? = null
         override suspend fun prepareExport(passphrase: CharArray): BackupExportHandle {
             prepares++
-            wait?.let { withContext(NonCancellable) { it.await() } }
+            wait?.let { withContext(NonCancellable) {
+                it.await()
+                if (failPreparation) cleanupFailed = true
+            } }
+            if (failPreparation) {
+                cleanupFailed = true
+                error("Synthetic preparation cleanup failure")
+            }
             return handle
         }
         override suspend fun writeExport(uri: Uri, handle: BackupExportHandle) { error("unexpected write") }
@@ -94,6 +104,44 @@ class PortableBackupViewModelTest {
         owner.retire()
         runCurrent()
         assertEquals(1, fake.handle.closes)
+    }
+
+    @Test fun preparationCleanupFailureIsStickyEvenAfterGenericError() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val fake = Fake().apply { failPreparation = true }
+        val owner = PortableBackupViewModel(fake, CoroutineScope(SupervisorJob() + dispatcher), dispatcher)
+        owner.prepareExport("long-passphrase".toCharArray())
+        runCurrent()
+        assertEquals(BackupPhase.IDLE, owner.state.value.phase)
+        assertEquals(BackupNotice.CLEANUP_WARNING, owner.state.value.notice)
+        assertTrue(owner.state.value.cleanupWarning)
+        assertFalse(owner.requestImportPicker())
+        val secret = "another-passphrase".toCharArray()
+        owner.prepareExport(secret)
+        assertTrue(secret.all { it == '\u0000' })
+        assertEquals(1, fake.prepares)
+        owner.retire()
+        runCurrent()
+    }
+
+    @Test fun preparationCleanupFailureSurvivesCancellationMaskingOriginalError() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val fake = Fake().apply { wait = CompletableDeferred(); failPreparation = true }
+        val owner = PortableBackupViewModel(fake, CoroutineScope(SupervisorJob() + dispatcher), dispatcher)
+        owner.prepareExport("long-passphrase".toCharArray())
+        runCurrent()
+        assertTrue(owner.cancelWork())
+        runCurrent()
+        fake.wait!!.complete(Unit)
+        runCurrent()
+        assertEquals(BackupPhase.COMPLETE, owner.state.value.phase)
+        assertTrue(owner.state.value.cleanupWarning)
+        assertTrue(owner.discard())
+        runCurrent()
+        assertEquals(BackupNotice.CLEANUP_WARNING, owner.state.value.notice)
+        assertFalse(owner.requestImportPicker())
+        owner.retire()
+        runCurrent()
     }
 
     @Test fun finalRetirementDuringCancellationStillJoinsOriginalWorker() = runTest {
