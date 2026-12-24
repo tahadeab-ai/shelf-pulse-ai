@@ -246,7 +246,7 @@ def check_outputs(logits, boxes):
     # and actual un-clipped processor coordinates, rather than masking discrepancies.
 
 
-def parity(processor, reference, candidate, variant):
+def parity(processor, reference, candidate, variant, stage="ORT_CPU"):
     import numpy as np
     import torch
     from types import SimpleNamespace
@@ -279,7 +279,7 @@ def parity(processor, reference, candidate, variant):
         official.append(restored.numpy())
     corner_error = float(np.max(np.abs(official[0] - official[1])))
     require(corner_error <= CORNER_ATOL_PX, f"Postprocessed coordinate parity failed: {corner_error}")
-    print("DFINE_ORT_CPU_PARITY", variant, {
+    print(f"DFINE_{stage}_PARITY", variant, {
         "logit_max_abs": logit_error, "score_max_abs": score_error,
         "normalized_box_max_abs": box_error, "xyxy_pixel_max_abs": corner_error,
         "admitted_at_0.5": int(rt_mask.sum()), "all_queries_compared": CAP,
@@ -287,10 +287,12 @@ def parity(processor, reference, candidate, variant):
 
 
 def export_smoke(directory):
+    import copy
     import numpy as np
     import torch
     import onnx
     import onnxruntime as ort
+    from transformers.models.d_fine.modeling_d_fine import DFineSinePositionEmbedding
 
     require(onnx.__version__ == "1.20.1" and ort.__version__ == "1.24.3", "Wrong ONNX/ORT versions")
     model, processor = setup(directory)  # fresh, even if backward smoke failed
@@ -306,11 +308,80 @@ def export_smoke(directory):
             return result.logits, result.pred_boxes
 
     wrapper = Raw(model).eval()
+    export_wrapper = copy.deepcopy(wrapper).eval()
     a, b = pixels(processor, (0,)), pixels(processor, (1,))
+    # ORT 1.24.3 cannot run the upstream float64 Cos(7). AIFI's positional
+    # embedding depends only on the fixed feature grid/device/dtype. Preserve
+    # the exact upstream eager FP32 output, not a rewritten trig approximation.
+    name = "core.model.encoder.aifi.0.position_embedding"
+    modules = [(n, m) for n, m in wrapper.named_modules()
+               if isinstance(m, DFineSinePositionEmbedding)]
+    require(len(modules) == 1 and modules[0][0] == name, "Unexpected positional module layout")
+    original = modules[0][1]
+    observed = []
+
+    def capture(module, args, kwargs, output):
+        require(module is original and not args and set(kwargs) == {"width", "height", "device", "dtype"},
+                "Unexpected positional invocation")
+        width, height = int(kwargs["width"]), int(kwargs["height"])
+        require(torch.device(kwargs["device"]).type == "cpu" and kwargs["dtype"] == torch.float32,
+                "Unexpected positional device/dtype")
+        require(output.shape == (1, height * width, module.embed_dim)
+                and output.device.type == "cpu" and output.dtype == torch.float32
+                and torch.isfinite(output).all(), "Invalid original positional tensor")
+        observed.append((width, height, output.detach().clone()))
+
+    hook = original.register_forward_hook(capture, with_kwargs=True)
+    references = []
+    try:
+        with torch.no_grad():
+            for index, tensor in enumerate((a, b)):
+                references.append(tuple(v.detach().cpu().numpy().copy() for v in wrapper(tensor)))
+                require(len(observed) == index + 1, "Expected exactly one positional call per input")
+                check_outputs(*references[-1])
+    finally:
+        hook.remove()
+    width, height, frozen = observed[0]
+    width_b, height_b, output_b = observed[1]
+    require((width, height) == (width_b, height_b) and frozen.shape == output_b.shape
+            and frozen.dtype == output_b.dtype and torch.equal(frozen, output_b),
+            "Positional output differs between fixed-size inputs")
+    require(not torch.equal(a, b), "Synthetic input variants identical")
+    tensor_sha = hashlib.sha256(frozen.contiguous().numpy().tobytes()).hexdigest()
+    print("DFINE_ORIGINAL_POSITION_EXACT_FIXED_GRID", width, height, tuple(frozen.shape),
+          str(frozen.dtype), tensor_sha, flush=True)
+
+    class FrozenFixedPosition(torch.nn.Module):
+        def __init__(self, value):
+            super().__init__()
+            self.register_buffer("position", value.detach().clone())
+
+        def forward(self, width, height, device, dtype):
+            require(int(width) == expected_width and int(height) == expected_height
+                    and torch.device(device).type == "cpu" and dtype == torch.float32,
+                    "Fixed positional export received a different grid/device/dtype")
+            return self.position
+
+    expected_width, expected_height = width, height
+    to_replace = export_wrapper.get_submodule(name)
+    require(type(to_replace) is type(original) and not list(to_replace.parameters())
+            and not list(to_replace.buffers()), "Unexpected learned positional state")
+    replacement = FrozenFixedPosition(frozen).eval()
+    export_wrapper.set_submodule(name, replacement, strict=True)
+    require(wrapper.get_submodule(name) is original
+            and export_wrapper.get_submodule(name) is replacement, "Export replacement scope changed")
+    require(torch.equal(replacement.position, frozen), "Frozen buffer differs from original")
+    with torch.no_grad():
+        for variant, tensor in enumerate((a, b)):
+            candidate = tuple(v.detach().cpu().numpy() for v in export_wrapper(tensor))
+            parity(processor, references[variant], candidate, variant, stage="FROZEN_EAGER")
+            require(all(np.array_equal(rt, fr) for rt, fr in zip(references[variant], candidate)),
+                    f"Frozen eager not bit-exact to original variant={variant}")
+    print("DFINE_FROZEN_EAGER_EXACT_BOTH_INPUTS", flush=True)
     with tempfile.TemporaryDirectory(prefix="dfine-cpu-probe-") as temporary:
         path = Path(temporary) / "probe.onnx"
         with torch.no_grad():
-            torch.onnx.export(wrapper, (a,), str(path), input_names=["pixel_values"],
+            torch.onnx.export(export_wrapper, (a,), str(path), input_names=["pixel_values"],
                               output_names=["logits", "pred_boxes"], opset_version=16,
                               dynamo=False, dynamic_axes=None, external_data=False)
         require(path.is_file() and 0 < path.stat().st_size < 128 * 1024 * 1024, "Missing/oversized export")
@@ -320,6 +391,8 @@ def export_smoke(directory):
                 "Wrong ONNX opset")
         require(all(v.domain in ("", "ai.onnx") for v in graph.opset_import), "Non-standard ONNX op domain")
         onnx.checker.check_model(graph)
+        require(not any(node.op_type in ("Cos", "Sin") for node in graph.graph.node
+                        if "position_embedding" in node.name), "Positional trig survived export")
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = 2
         opts.inter_op_num_threads = 1
@@ -329,10 +402,8 @@ def export_smoke(directory):
                 and session.get_inputs()[0].shape == [1, 3, SIZE, SIZE], "Wrong fixed ONNX input")
         require([o.name for o in session.get_outputs()] == ["logits", "pred_boxes"], "Wrong raw ONNX outputs")
         for variant, tensor in enumerate((a, b)):
-            with torch.no_grad():
-                reference = tuple(v.detach().cpu().numpy() for v in wrapper(tensor))
             candidate = tuple(session.run(["logits", "pred_boxes"], {"pixel_values": tensor.numpy()}))
-            parity(processor, reference, candidate, variant)
+            parity(processor, references[variant], candidate, variant)
         # Temporary ONNX deleted; no artifact upload.
         print("DFINE_FIXED_ONNX_OPSET16_ORT_CPU_PARITY_PASSED", flush=True)
 
