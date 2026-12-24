@@ -90,6 +90,14 @@ internal object PortableBackupUiFixture {
                         error("Backup action unavailable ($language)")
                     }
                     fun click(resource: Int) = clickText(localized.getString(resource))
+                    fun dismissNotice(resource: Int) {
+                        await(resource)
+                        click(R.string.btn_close)
+                        check(device.wait(Until.gone(label(resource)), 10_000)) {
+                            "History notice did not dismiss ($language)"
+                        }
+                        device.waitForIdle(5_000)
+                    }
                     // Deliberately force same-process Activity recreation. The
                     // manifest handles physical orientation changes separately, so
                     // this is a stronger owner-recreation check, not a rotation claim.
@@ -176,6 +184,23 @@ internal object PortableBackupUiFixture {
                     activity = instrumentation.startActivitySync(
                         Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                     ) as MainActivity
+                    // This suite follows the constrained History fixtures in
+                    // the integrated run. Verify the actual normal configuration,
+                    // not merely the host settings commands.
+                    var observedFont = 0f
+                    var observedOrientation = 0
+                    instrumentation.runOnMainSync {
+                        val config = requireNotNull(activity).resources.configuration
+                        observedFont = config.fontScale
+                        observedOrientation = config.orientation
+                    }
+                    check(kotlin.math.abs(observedFont - 1f) < 0.01f &&
+                        observedOrientation == Configuration.ORIENTATION_PORTRAIT &&
+                        device.displayWidth < device.displayHeight) {
+                        "Backup History requires restored portrait and font 1.0 ($language): font=$observedFont orientation=$observedOrientation display=${device.displayWidth}x${device.displayHeight}"
+                    }
+                    android.util.Log.i("ShelfPulseSyncQA",
+                        "backup_history_config_${language}_normal_verified")
                     click(R.string.tab_history)
                     await(R.string.history_title)
                     click(R.string.backup_title)
@@ -254,6 +279,12 @@ internal object PortableBackupUiFixture {
                         error("History row not reachable ($language)")
                     }
                     fun confirmHistoryDeletion() {
+                        // A background semantics node may remain discoverable
+                        // while a notice or dialog is animating away. Do not
+                        // dispatch against an overlay from the prior action.
+                        check(device.wait(Until.gone(label(R.string.sync_settle_recorded)), 10_000))
+                        check(device.wait(Until.gone(label(R.string.inventory_delete_protected)), 10_000))
+                        device.waitForIdle(5_000)
                         val deleteIcon = By.desc(localized.getString(R.string.history_delete_session)).pkg(app.packageName)
                         var clicked = false
                         repeat(8) {
@@ -314,8 +345,7 @@ internal object PortableBackupUiFixture {
                     check(db.inventoryDao().getSessionWithUncertainty(protectedId) == before)
                     check(candidate.readBytes().contentEquals(bytes))
                     check(dao.countRestoreSessions() == 1L && dao.countRestoreUncertainties() == 2L)
-                    click(R.string.btn_close)
-                    check(device.wait(Until.gone(label(R.string.inventory_delete_protected)), 10_000))
+                    dismissNotice(R.string.inventory_delete_protected)
 
                     // Cancel an actual confirmation, then settle exactly one
                     // recipient; protection remains for the unresolved unknown.
@@ -323,7 +353,9 @@ internal object PortableBackupUiFixture {
                     click(R.string.sync_unresolved_history)
                     clickText(localized.getString(R.string.sync_settle_recipient, "fixture-recipient"))
                     await(R.string.sync_settle_explanation)
-                    device.pressBack()
+                    check(device.pressBack())
+                    check(device.wait(Until.gone(label(R.string.sync_settle_explanation)), 10_000))
+                    device.waitForIdle(5_000)
                     check(db.inventoryDao().getSessionWithUncertainty(protectedId) == before)
                     click(R.string.sync_unresolved_history)
                     clickText(localized.getString(R.string.sync_settle_recipient, "fixture-recipient"))
@@ -333,11 +365,11 @@ internal object PortableBackupUiFixture {
                     check(partial.uncertainRecipients.single().connectionKey == com.shelfpulse.ai.data.db.UNKNOWN_SYNC_CONNECTION)
                     check(partial.settlementCount == 1L && partial.session.syncStatus == "UNCERTAIN")
                     check(candidate.readBytes().contentEquals(bytes))
-                    click(R.string.btn_close)
+                    dismissNotice(R.string.sync_settle_recorded)
                     awaitHistoryMarker(protectedMarker)
                     confirmHistoryDeletion()
                     await(R.string.inventory_delete_protected)
-                    click(R.string.btn_close)
+                    dismissNotice(R.string.inventory_delete_protected)
                     awaitHistoryMarker(protectedMarker)
                     click(R.string.sync_unresolved_history)
                     clickText(localized.getString(R.string.sync_settle_recipient,
@@ -358,8 +390,10 @@ internal object PortableBackupUiFixture {
                     check(candidate.readBytes().contentEquals(bytes))
                     check(dao.captureSessions().single().priorDeliveryPossible)
                     check(db.inventoryDao().getPendingSyncSessions().isEmpty())
-                    click(R.string.btn_close)
+                    dismissNotice(R.string.sync_settle_recorded)
                     awaitHistoryMarker(protectedMarker)
+                    android.util.Log.i("ShelfPulseSyncQA",
+                        "history_settlement_${language}_notice_dismissed_before_delete")
                     confirmHistoryDeletion()
                     val settlementDeleteDeadline = SystemClock.uptimeMillis() + 10_000
                     while ((db.inventoryDao().getSessionById(protectedId) != null || candidate.exists()) &&

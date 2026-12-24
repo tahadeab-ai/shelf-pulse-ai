@@ -252,13 +252,20 @@ jobs:
           # and durable binding fixture. No actual ERP/webhook call.
           adb logcat -c
           security_report="$RUNNER_TEMP/shelfpulse-security-report.txt"
-          timeout 240 "$adb_bin" -s "$serial" shell am instrument -w -r \
+          security_failed=0
+          if ! timeout 240 "$adb_bin" -s "$serial" shell am instrument -w -r \
             -e class com.shelfpulse.ai.SyncSecurityFixtureTest \
-            "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$security_report"
-          grep -Fx 'OK (1 test)' "$security_report"
-          grep -Fx 'INSTRUMENTATION_CODE: -1' "$security_report"
+            "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$security_report"; then
+            security_failed=1
+          fi
           security_proof="$RUNNER_TEMP/shelfpulse-security-proof.txt"
           adb logcat -d -v brief -s ShelfPulseSyncQA:I > "$security_proof"
+          # Retain only dedicated synthetic fixture stage markers even on failure;
+          # do not dump unfiltered logs or treat a failed fixture as success.
+          grep -E '(backup_history_config_(en|ar)_normal_verified|history_settlement_(en|ar)_notice_dismissed_before_delete|history_settlement_(en|ar)_confirmed_and_protected_verified)$' "$security_proof" || true
+          test "$security_failed" = 0
+          grep -Fx 'OK (1 test)' "$security_report"
+          grep -Fx 'INSTRUMENTATION_CODE: -1' "$security_report"
           for marker in portable_pending_photo_capture_fence_verified portable_startup_orphan_helper_verified recipient_settlement_cas_and_archive_verified recipient_settlement_migration_7_8_verified secure_sync_fixture_passed; do
             test "$(grep -c "${marker}$" "$security_proof")" = 1
             grep "${marker}$" "$security_proof"
@@ -268,7 +275,7 @@ jobs:
           # Require both bilingual History protections and settlement
           # confirmation in addition to the original full integrated fixtures.
           for language in en ar; do
-            for marker in "history_delete_${language}_protected_and_local_verified" "history_settlement_${language}_confirmed_and_protected_verified"; do
+            for marker in "backup_history_config_${language}_normal_verified" "history_settlement_${language}_notice_dismissed_before_delete" "history_delete_${language}_protected_and_local_verified" "history_settlement_${language}_confirmed_and_protected_verified"; do
               test "$(grep -c "${marker}$" "$security_proof")" = 1
               grep "${marker}$" "$security_proof"
             done
