@@ -2,6 +2,7 @@ package com.shelfpulse.ai
 
 import android.app.LocaleManager
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.LocaleList
 import androidx.lifecycle.ViewModelProvider
@@ -16,6 +17,7 @@ import com.shelfpulse.ai.data.db.InventorySessionEntity
 import com.shelfpulse.ai.data.sync.SyncPreferences
 import com.shelfpulse.ai.ui.MainActivity
 import com.shelfpulse.ai.ui.viewmodel.HistoryViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -68,6 +70,11 @@ class HistoryLargeFontFixtureTest {
         }
 
         try {
+            // Shell settings alone did not produce landscape on the prior run.
+            // Freeze through the instrumentation API as well as explicitly
+            // requesting the app window orientation after Activity launch.
+            if (orientation == "portrait") device.setOrientationNatural()
+            else device.setOrientationLeft()
             for (language in listOf("en", "ar")) {
                 check(port.countRestoreSessions() == 0L)
                 val locales = LocaleList.forLanguageTags(language)
@@ -89,22 +96,47 @@ class HistoryLargeFontFixtureTest {
                     ) as MainActivity
                     activity = opened
                     lateinit var actual: Configuration
+                    var windowWidth = 0
+                    var windowHeight = 0
                     lateinit var owner: HistoryViewModel
                     instrumentation.runOnMainSync {
-                        actual = Configuration(opened.resources.configuration)
-                        owner = ViewModelProvider(opened)[HistoryViewModel::class.java]
+                        opened.requestedOrientation = if (orientation == "portrait")
+                            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                     }
-                    check(kotlin.math.abs(actual.fontScale - 2f) < 0.01f)
-                    check(actual.locales[0].language == language)
-                    if (orientation == "portrait") {
-                        check(actual.orientation == Configuration.ORIENTATION_PORTRAIT)
-                        check(actual.screenWidthDp in 270..350)
-                    } else {
-                        check(actual.orientation == Configuration.ORIENTATION_LANDSCAPE)
-                        check(actual.screenHeightDp in 200..350)
+
+                    fun validWindow(): Boolean {
+                        val matching = if (orientation == "portrait")
+                            actual.orientation == Configuration.ORIENTATION_PORTRAIT &&
+                                actual.screenWidthDp in 270..350 && windowWidth < windowHeight
+                        else actual.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+                            actual.screenHeightDp in 200..350 && windowWidth > windowHeight
+                        return matching && windowWidth > 0 && windowHeight > 0 &&
+                            kotlin.math.abs(actual.fontScale - 2f) < 0.01f &&
+                            actual.locales[0].language == language
+                    }
+                    // Orientation/configuration propagation is asynchronous.
+                    // Read actual resources and laid-out window on the main
+                    // thread rather than assuming a settings write succeeded.
+                    var matched = false
+                    for (attempt in 0 until 50) {
+                        instrumentation.runOnMainSync {
+                            check(!opened.isDestroyed && !opened.isFinishing)
+                            actual = Configuration(opened.resources.configuration)
+                            windowWidth = opened.window.decorView.width
+                            windowHeight = opened.window.decorView.height
+                        }
+                        if (validWindow()) {
+                            matched = true
+                            break
+                        }
+                        delay(200)
                     }
                     android.util.Log.i("ShelfPulseHistoryQA",
-                        "history_config_${language}_${orientation} font=${actual.fontScale} width=${actual.screenWidthDp} height=${actual.screenHeightDp}")
+                        "history_config_${language}_${orientation} font=${actual.fontScale} width=${actual.screenWidthDp} height=${actual.screenHeightDp} actualOrientation=${actual.orientation} window=${windowWidth}x${windowHeight} matched=$matched")
+                    check(matched) { "Requested orientation/font/window configuration was not observed; no layout conclusion ($language/$orientation)" }
+                    instrumentation.runOnMainSync {
+                        owner = ViewModelProvider(opened)[HistoryViewModel::class.java]
+                    }
 
                     val historyLabel = localized.getString(R.string.tab_history)
                     val historyTab = device.wait(Until.findObject(
@@ -145,6 +177,7 @@ class HistoryLargeFontFixtureTest {
             }
         } finally {
             localeManager.applicationLocales = original
+            device.unfreezeRotation()
         }
         check(failures.isEmpty()) { failures.joinToString("; ") }
     }

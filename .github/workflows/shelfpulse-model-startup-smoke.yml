@@ -2,7 +2,7 @@ name: ShelfPulse Model Startup Smoke
 
 on:
   push:
-    branches: [test/cloud-video-tracker-ownership]
+    branches: [test/cloud-video-tracker-ownership, test/cloud-history-large-font]
 
 permissions:
   contents: read
@@ -154,9 +154,9 @@ jobs:
           for orientation in portrait landscape; do
             adb shell am force-stop "$app"
             if [[ "$orientation" == portrait ]]; then
-              adb shell settings put system user_rotation 0
+              adb shell wm user-rotation lock 0
             else
-              adb shell settings put system user_rotation 1
+              adb shell wm user-rotation lock 1
             fi
             sleep 2
             adb logcat -c
@@ -176,17 +176,27 @@ jobs:
               history_failed=1
             fi
             for language in en ar; do
-              if ! grep -Fq "history_accessibility_${language}_${orientation}_backup=true_dialog=true_row=true" "$proof"; then
+              if ! grep -E "history_config_${language}_${orientation} .*matched=true$" "$proof" ||
+                 ! grep -Fq "history_accessibility_${language}_${orientation}_backup=true_dialog=true_row=true" "$proof"; then
                 history_failed=1
               fi
             done
           done
           adb shell am force-stop "$app"
-          adb shell settings put system user_rotation 0
+          adb shell wm user-rotation lock 0
+          adb shell wm user-rotation free
           adb shell settings put system accelerometer_rotation 1
           adb shell settings put system font_scale 1.0
           adb shell wm size 480x800
           sleep 2
+          # Dedicated regression branch deliberately runs the History probe
+          # only. The established integrated branch below still runs every
+          # original security/native/restore fixture and requires History pass.
+          if [[ "${{ github.ref_name }}" == "test/cloud-history-large-font" ]]; then
+            test "$history_failed" = 0
+            echo "Verified History only (not the integrated smoke suite)"
+            exit 0
+          fi
           # Isolated offline Keystore, explicit revoke, v6->v7 DB migration,
           # and durable binding fixture. No actual ERP/webhook call.
           adb logcat -c
