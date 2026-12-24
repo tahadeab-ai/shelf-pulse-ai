@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.shelfpulse.ai.data.db.ProductCatalogEntity
 import com.shelfpulse.ai.data.repository.InventoryRepository
 import com.shelfpulse.ai.data.repository.processCatalogWriteFence
+import com.shelfpulse.ai.data.repository.processInventorySnapshotFence
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.domain.model.DetectionResult
 import com.shelfpulse.ai.domain.model.InventorySession
@@ -717,36 +718,39 @@ class LiveScanViewModel(
             )
         }
 
-        val sessionId = repository.saveSession(session, records)
-        runCatching {
-            // Detached review keeps historical SKU details in the session only;
-            // it cannot overwrite a newer catalog entry. The session + records
-            // are already inserted together in InventoryDao.saveFullSession.
-            if (updateCatalog && state.linkedBarcode != null && state.linkedProductName != null) {
-                repository.upsertProductFromReview(
-                    ProductCatalogEntity(
-                        barcode = state.linkedBarcode,
-                        name = state.linkedProductName,
-                        brand = state.linkedBrand ?: "",
-                        expectedStock = state.linkedExpectedStock ?: 0,
-                        unitPrice = state.linkedUnitPrice ?: 0.0,
-                        updatedAt = confirmation.wallTimeMs
-                    ), confirmation
-                )
-            }
-        }.onFailure {
-            android.util.Log.w("InventoryReview", "Catalog refresh skipped: ${it.javaClass.simpleName}")
-        }
-
-        if (context != null && capturedBmp != null) {
-            // Inventory is already committed. Optional photo failure must not
-            // cause a duplicate inventory retry.
+        // Publish the confirmed session only after its optional photo link settles.
+        return processInventorySnapshotFence.withStableInventory {
+            val sessionId = repository.saveSession(session, records)
             runCatching {
-                val savedPath = SessionPhotoStore.savePhoto(context, sessionId, capturedBmp)
-                if (savedPath != null) repository.updatePhotoPath(sessionId, savedPath)
+                // Detached review keeps historical SKU details in the session only;
+                // it cannot overwrite a newer catalog entry. The session + records
+                // are already inserted together in InventoryDao.saveFullSession.
+                if (updateCatalog && state.linkedBarcode != null && state.linkedProductName != null) {
+                    repository.upsertProductFromReview(
+                        ProductCatalogEntity(
+                            barcode = state.linkedBarcode,
+                            name = state.linkedProductName,
+                            brand = state.linkedBrand ?: "",
+                            expectedStock = state.linkedExpectedStock ?: 0,
+                            unitPrice = state.linkedUnitPrice ?: 0.0,
+                            updatedAt = confirmation.wallTimeMs
+                        ), confirmation
+                    )
+                }
+            }.onFailure {
+                android.util.Log.w("InventoryReview", "Catalog refresh skipped: ${it.javaClass.simpleName}")
             }
+
+            if (context != null && capturedBmp != null) {
+                // Inventory is already committed. Optional photo failure must not
+                // cause a duplicate inventory retry.
+                runCatching {
+                    val savedPath = SessionPhotoStore.savePhoto(context, sessionId, capturedBmp)
+                    if (savedPath != null) repository.updatePhotoPath(sessionId, savedPath)
+                }
+            }
+            sessionId
         }
-        return sessionId
 
     }
 }

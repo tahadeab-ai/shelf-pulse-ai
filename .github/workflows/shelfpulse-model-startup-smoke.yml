@@ -2,7 +2,7 @@ name: ShelfPulse Model Startup Smoke
 
 on:
   push:
-    branches: [test/cloud-video-tracker-ownership, test/cloud-history-large-font, test/cloud-backup-integrity]
+    branches: [test/cloud-video-tracker-ownership, test/cloud-history-large-font, test/cloud-backup-integrity, test/cloud-photo-publication-integrity]
 
 permissions:
   contents: read
@@ -144,6 +144,53 @@ jobs:
           adb shell pm grant "$app" android.permission.CAMERA
           adb shell input keyevent 82
           adb install --no-streaming app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          # These fixtures use separate fresh app processes and only synthetic data.
+          # The dedicated regression branch stops here; the integrated branch
+          # still requires every original History/security/native/restore gate.
+          if [[ "${{ github.ref_name }}" == "test/cloud-photo-publication-integrity" ||
+                "${{ github.ref_name }}" == "test/cloud-video-tracker-ownership" ]]; then
+            reset_fixture_app() {
+              adb shell am force-stop "$app"
+              adb shell pm clear "$app" | tr -d '\r' | grep -Fx 'Success'
+              adb shell pm grant "$app" android.permission.CAMERA
+            }
+            run_publication_fixture() {
+              local name="$1" class="$2" method="$3" tag="$4"
+              shift 4
+              local report="$RUNNER_TEMP/shelfpulse-$name-report.txt"
+              local proof="$RUNNER_TEMP/shelfpulse-$name-proof.txt"
+              reset_fixture_app
+              adb logcat -c
+              if ! timeout 180 "$adb_bin" -s "$serial" shell am instrument -w -r \
+                -e class "$class#$method" "$app.test/androidx.test.runner.AndroidJUnitRunner" |
+                tr -d '\r' | tee "$report"; then
+                adb logcat -d -v brief -s "$tag:I" AndroidRuntime:E | tail -n 80 || true
+                return 1
+              fi
+              adb logcat -d -v brief -s "$tag:I" > "$proof"
+              cat "$proof"
+              grep -Fxq "INSTRUMENTATION_STATUS: test=$method" "$report"
+              grep -Fxq 'OK (1 test)' "$report"
+              grep -Fxq 'INSTRUMENTATION_CODE: -1' "$report"
+              if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Short Msg:' "$report"; then
+                return 1
+              fi
+              for marker in "$@"; do
+                test "$(grep -c "${marker}$" "$proof")" = 1
+                grep "${marker}$" "$proof"
+              done
+              reset_fixture_app
+            }
+            run_publication_fixture photo-publication com.shelfpulse.ai.LiveVideoPendingPhotoFixtureTest \
+              liveAndVideoCaptureWaitUntilConfirmedPhotoLinkSettles ShelfPulsePublicationQA \
+              live_scan_pending_photo_capture_fence_verified video_audit_pending_photo_capture_fence_verified
+            run_publication_fixture history-deletion com.shelfpulse.ai.HistoryDeletionFixtureTest \
+              historyDeletionDatabaseFirst ShelfPulseFixture HISTORY_DELETION_DB_FIRST_OK
+            if [[ "${{ github.ref_name }}" == "test/cloud-photo-publication-integrity" ]]; then
+              echo 'Verified isolated publication and History deletion fixtures (not the integrated smoke suite)'
+              exit 0
+            fi
+          fi
           history_failed=0
           if [[ "${{ github.ref_name }}" != "test/cloud-backup-integrity" ]]; then
           # Probe constrained History with one synthetic row before the longer

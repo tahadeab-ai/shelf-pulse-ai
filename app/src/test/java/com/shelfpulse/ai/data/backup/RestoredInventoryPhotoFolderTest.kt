@@ -1,5 +1,6 @@
 package com.shelfpulse.ai.data.backup
 
+import com.shelfpulse.ai.data.db.PortablePhotoReferenceBudget
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -110,4 +111,80 @@ class RestoredInventoryPhotoFolderTest {
         RestoredInventoryPhotoFolder.reconcile(base) { false }
         assertEquals(0, File(base, RestoredInventoryPhotoFolder.ROOT_NAME).listFiles()!!.size)
     }
+    private fun referenceBudget(paths: List<String>): PortablePhotoReferenceBudget {
+        val sizes = paths.map { it.toByteArray(Charsets.UTF_8).size.toLong() }
+        return PortablePhotoReferenceBudget(paths.size.toLong(), sizes.sum(), sizes.maxOrNull() ?: 0L)
+    }
+
+    @Test fun oneBoundedSnapshotPreservesDuplicateExactReferencesOnly() = runBlocking {
+        val base = temp.newFolder()
+        val committed = RestoredInventoryPhotoFolder.create(base)
+            .copy(descriptor(5), ByteArrayInputStream(bytes)) {}
+        val orphan = RestoredInventoryPhotoFolder.create(base)
+            .copy(descriptor(5), ByteArrayInputStream(bytes)) {}
+        // A different string is not a DB reference to the canonical path.
+        // Duplicate Session references still preserve the committed photo.
+        val rows = listOf(committed, committed, orphan.uppercase(java.util.Locale.ROOT))
+        var budgetReads = 0
+        var pathReads = 0
+        val references = readBoundedRestorePhotoReferences(
+            { budgetReads++; referenceBudget(rows) },
+            { limit ->
+                pathReads++
+                assertEquals(PortableInventorySnapshot.MAX_SESSIONS + 1, limit)
+                rows
+            }
+        )
+        assertEquals(2, references.size)
+        assertTrue(committed in references)
+        assertFalse(orphan in references)
+        RestoredInventoryPhotoFolder.reconcile(base) { it in references }
+        assertEquals(1, budgetReads)
+        assertEquals(1, pathReads)
+        assertArrayEquals(bytes, File(committed).readBytes())
+        assertFalse(File(orphan).exists())
+    }
+
+    @Test fun oversizedReferencesFailBeforePathAllocationOrPhotoRemoval() = runBlocking {
+        val base = temp.newFolder()
+        val candidate = File(RestoredInventoryPhotoFolder.create(base)
+            .copy(descriptor(9), ByteArrayInputStream(bytes)) {})
+        val unsupported = listOf(
+            PortablePhotoReferenceBudget(PortableInventorySnapshot.MAX_SESSIONS.toLong() + 1, 100, 100),
+            PortablePhotoReferenceBudget(1, PortableCaptureLimits.MAX_PATH_BYTES + 1, 100),
+            PortablePhotoReferenceBudget(1, 4097, 4097)
+        )
+        for (budget in unsupported) {
+            var pathReads = 0
+            try {
+                val references = readBoundedRestorePhotoReferences(
+                    { budget }, { pathReads++; emptyList() }
+                )
+                RestoredInventoryPhotoFolder.reconcile(base) { it in references }
+                fail("Oversized reference snapshot admitted")
+            } catch (_: IllegalArgumentException) { }
+            assertEquals(0, pathReads)
+            assertArrayEquals(bytes, candidate.readBytes())
+        }
+    }
+
+    @Test fun changedReferenceSnapshotNeverReachesDeletionAndLaterReconciliationCanRecover() = runBlocking {
+        val base = temp.newFolder()
+        val candidate = File(RestoredInventoryPhotoFolder.create(base)
+            .copy(descriptor(9), ByteArrayInputStream(bytes)) {})
+        val budget = referenceBudget(listOf(candidate.absolutePath))
+        val inconsistent = listOf(emptyList(), listOf(candidate.absolutePath + "x"))
+        for (rows in inconsistent) {
+            try {
+                val references = readBoundedRestorePhotoReferences({ budget }, { rows })
+                RestoredInventoryPhotoFolder.reconcile(base) { it in references }
+                fail("Inconsistent reference snapshot admitted")
+            } catch (_: IllegalStateException) { }
+            assertArrayEquals(bytes, candidate.readBytes())
+        }
+        val empty = readBoundedRestorePhotoReferences({ referenceBudget(emptyList()) }, { emptyList() })
+        RestoredInventoryPhotoFolder.reconcile(base) { it in empty }
+        assertFalse(candidate.exists())
+    }
+
 }

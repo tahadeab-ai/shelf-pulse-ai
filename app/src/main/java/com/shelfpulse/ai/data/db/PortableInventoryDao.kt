@@ -99,6 +99,21 @@ interface PortableInventoryDao {
     @Query("SELECT COUNT(*) FROM inventory_sessions WHERE photoPath = :path")
     suspend fun countPhotoReferences(path: String): Long
 
+    // Cleanup is a single bounded snapshot, not one unindexed table scan
+    // per filesystem entry. The caller validates this aggregate before
+    // allocating any rows and reads the paths in the same Room transaction.
+    @Query("""
+        SELECT COUNT(*) AS rowCount,
+            COALESCE(SUM(length(CAST(photoPath AS BLOB))), 0) AS totalBytes,
+            COALESCE(MAX(length(CAST(photoPath AS BLOB))), 0) AS maxPathBytes
+        FROM inventory_sessions WHERE photoPath IS NOT NULL
+    """)
+    suspend fun photoReferenceBudget(): PortablePhotoReferenceBudget
+
+    @Query("SELECT photoPath FROM inventory_sessions WHERE photoPath IS NOT NULL LIMIT :limit")
+    suspend fun photoReferencePaths(limit: Int): List<String>
+
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertRestoreSession(session: InventorySessionEntity): Long
 
@@ -114,6 +129,13 @@ interface PortableInventoryDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertRestoreUncertainty(recipient: SyncUncertainRecipientEntity)
 }
+
+/** Only counts and byte lengths; no paths are materialized during preflight. */
+data class PortablePhotoReferenceBudget(
+    val rowCount: Long,
+    val totalBytes: Long,
+    val maxPathBytes: Long
+)
 
 /** Internal export projection. photoPath is for trusted private staging only. */
 data class PortableCaptureSessionRow(

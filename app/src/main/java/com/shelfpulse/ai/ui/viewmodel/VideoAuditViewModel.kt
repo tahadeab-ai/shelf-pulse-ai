@@ -12,6 +12,7 @@ import androidx.lifecycle.viewModelScope
 import com.shelfpulse.ai.data.db.ProductCatalogEntity
 import com.shelfpulse.ai.data.repository.InventoryRepository
 import com.shelfpulse.ai.data.repository.processCatalogWriteFence
+import com.shelfpulse.ai.data.repository.processInventorySnapshotFence
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.domain.model.DetectionResult
 import com.shelfpulse.ai.domain.model.InventorySession
@@ -412,34 +413,37 @@ class VideoAuditViewModel(
                                 depthMultiplier = depth
                             )
 
-                            val sessionId = repository.saveSession(session, records)
-                            runCatching {
-                                if (state.linkedBarcode != null && state.linkedProductName != null) {
-                                    repository.upsertProductFromReview(
-                                        ProductCatalogEntity(
-                                            barcode = state.linkedBarcode,
-                                            name = state.linkedProductName,
-                                            brand = state.linkedBrand ?: "",
-                                            expectedStock = state.linkedExpectedStock ?: 0,
-                                            unitPrice = state.linkedUnitPrice ?: 0.0,
-                                            updatedAt = confirmation.wallTimeMs
-                                        ), confirmation
-                                    )
-                                }
-                            }.onFailure {
-                                Log.w("InventoryReview", "Catalog refresh skipped: ${it.javaClass.simpleName}")
-                            }
-
-                            if (appContext != null && bestFrame != null) {
+                            // Keep the confirmed row and optional photo-link attempt indivisible for capture.
+                            processInventorySnapshotFence.withStableInventory {
+                                val sessionId = repository.saveSession(session, records)
                                 runCatching {
-                                    val savedPath = SessionPhotoStore.savePhoto(appContext, sessionId, bestFrame)
-                                    if (savedPath != null) {
-                                        repository.updatePhotoPath(sessionId, savedPath)
+                                    if (state.linkedBarcode != null && state.linkedProductName != null) {
+                                        repository.upsertProductFromReview(
+                                            ProductCatalogEntity(
+                                                barcode = state.linkedBarcode,
+                                                name = state.linkedProductName,
+                                                brand = state.linkedBrand ?: "",
+                                                expectedStock = state.linkedExpectedStock ?: 0,
+                                                unitPrice = state.linkedUnitPrice ?: 0.0,
+                                                updatedAt = confirmation.wallTimeMs
+                                            ), confirmation
+                                        )
+                                    }
+                                }.onFailure {
+                                    Log.w("InventoryReview", "Catalog refresh skipped: ${it.javaClass.simpleName}")
+                                }
+
+                                if (appContext != null && bestFrame != null) {
+                                    runCatching {
+                                        val savedPath = SessionPhotoStore.savePhoto(appContext, sessionId, bestFrame)
+                                        if (savedPath != null) {
+                                            repository.updatePhotoPath(sessionId, savedPath)
+                                        }
                                     }
                                 }
-                            }
 
-                            sessionId
+                                sessionId
+                            }
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
