@@ -21,10 +21,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shelfpulse.ai.R
@@ -71,106 +73,115 @@ fun HistoryScreen(
     var syncNotice by remember { mutableStateOf<Int?>(null) }
     val readyNotice = R.string.sync_confirmation_unavailable
 
-    Column(
+    // Keep all history content in one vertical scroll owner. A fixed header
+    // can consume the entire viewport at large font scales or in landscape.
+    LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(Slate900)
-            .padding(16.dp),
+            .background(Slate900),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Header Row: Title, Language Switcher & Settings Gear Button
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.history_title),
-                style = MaterialTheme.typography.headlineMedium,
-                color = Slate100,
-                fontWeight = FontWeight.Bold
-            )
-
+        item(key = "history-header") {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LanguageSwitcherTopBarButton()
+                Text(
+                    text = stringResource(R.string.history_title),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Slate100,
+                    fontWeight = FontWeight.Bold
+                )
 
-                IconButton(
-                    onClick = { showIntegrationsSheet = true },
-                    modifier = Modifier
-                        .size(40.dp)
-                        .background(Slate800, RoundedCornerShape(10.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = stringResource(R.string.sheet_integrations_title),
-                        tint = Emerald400,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    LanguageSwitcherTopBarButton()
+
+                    IconButton(
+                        onClick = { showIntegrationsSheet = true },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(Slate800, RoundedCornerShape(10.dp))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = stringResource(R.string.sheet_integrations_title),
+                            tint = Emerald400,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
 
-        Text(
-            text = stringResource(R.string.inventory_local_retention),
-            color = Slate400,
-            style = MaterialTheme.typography.bodySmall
-        )
+        item(key = "inventory-retention") {
+            Text(
+                text = stringResource(R.string.inventory_local_retention),
+                color = Slate400,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
 
         if (onBackup != null) {
-            OutlinedButton(onClick = onBackup, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.backup_title))
+            item(key = "inventory-backup") {
+                OutlinedButton(onClick = onBackup, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.backup_title))
+                }
             }
         }
 
         if (sessions.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            item(key = "inventory-empty") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Inventory2,
-                        contentDescription = null,
-                        tint = Slate600,
-                        modifier = Modifier.size(64.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.txt_no_records),
-                        color = Slate400,
-                        fontSize = 14.sp
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Inventory2,
+                            contentDescription = null,
+                            tint = Slate600,
+                            modifier = Modifier.size(64.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.txt_no_records),
+                            color = Slate400,
+                            fontSize = 14.sp
+                        )
+                    }
                 }
             }
         } else {
-            StoreSummaryBar(
-                sessions = sessions,
-                onExportAllCsv = { viewModel.exportAndShareAllSessionsCsv(context) }
-            )
+            item(key = "inventory-summary") {
+                StoreSummaryBar(
+                    sessions = sessions,
+                    onExportAllCsv = { viewModel.exportAndShareAllSessionsCsv(context) }
+                )
+            }
 
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(sessions, key = { it.id }) { session ->
-                    SessionCard(
-                        session = session,
-                        onExportClick = { selectedSessionForExport = session },
-                        onPhotoClick = { selectedPhotoSessionForViewer = session },
-                        onDelete = { pendingDelete = session },
-                        onSyncClick = {
-                            val binding = SyncPreferences(context).captureManualBinding()
-                            if (binding == null || session.syncStatus in setOf("SYNCED", "QUEUED", "SENDING")) {
-                                syncNotice = readyNotice
-                            } else pendingSync = session to binding
-                        }
-                    )
-                }
+            items(sessions, key = { it.id }) { session ->
+                SessionCard(
+                    session = session,
+                    onExportClick = { selectedSessionForExport = session },
+                    onPhotoClick = { selectedPhotoSessionForViewer = session },
+                    onDelete = { pendingDelete = session },
+                    onSyncClick = {
+                        val binding = SyncPreferences(context).captureManualBinding()
+                        if (binding == null || session.syncStatus in setOf("SYNCED", "QUEUED", "SENDING")) {
+                            syncNotice = readyNotice
+                        } else pendingSync = session to binding
+                    }
+                )
             }
         }
     }
@@ -477,83 +488,96 @@ private fun SessionCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header Row: Shelf Location & Count Badge + Sync Status Pill
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = session.shelfLocation,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Slate100,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = formattedDate,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Slate400,
-                        fontSize = 12.sp
-                    )
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Sync Status Pill
-                    val (syncColor, syncBg, syncText) = when (session.syncStatus) {
-                        "SYNCED" -> Triple(Emerald400, Emerald500.copy(alpha = 0.15f), stringResource(R.string.sync_status_synced))
-                        "QUEUED" -> Triple(Amber400, Amber500.copy(alpha = 0.15f), stringResource(R.string.sync_status_queued))
-                        "FAILED" -> Triple(Rose500, Rose500.copy(alpha = 0.15f), stringResource(R.string.sync_status_failed))
-                        "HELD" -> Triple(Amber400, Amber500.copy(alpha = 0.15f), stringResource(R.string.sync_status_held))
-                        "SENDING" -> Triple(Amber400, Amber500.copy(alpha = 0.15f), stringResource(R.string.sync_status_sending))
-                        "UNCERTAIN" -> Triple(Rose500, Rose500.copy(alpha = 0.15f), stringResource(R.string.sync_status_uncertain))
-                        else -> Triple(Slate400, Slate700, stringResource(R.string.sync_status_local))
-                    }
-
-                    Surface(
-                        color = syncBg,
-                        shape = RoundedCornerShape(8.dp),
-                        border = androidx.compose.foundation.BorderStroke(0.5.dp, syncColor.copy(alpha = 0.5f)),
-                        modifier = Modifier.clickable { onSyncClick() }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            val syncIcon = when (session.syncStatus) {
-                                "SYNCED" -> Icons.Default.CloudDone
-                                "QUEUED" -> Icons.Default.CloudSync
-                                "FAILED", "UNCERTAIN", "HELD" -> Icons.Default.SyncProblem
-                                "SENDING" -> Icons.Default.CloudSync
-                                else -> Icons.Default.CloudOff
-                            }
-                            Icon(syncIcon, contentDescription = null, tint = syncColor, modifier = Modifier.size(11.dp))
-                            Text(text = syncText, color = syncColor, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-
-                    // Count Badge
-                    Surface(
-                        color = Emerald500.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500)
-                    ) {
-                        val countText = if (session.depthMultiplier > 1) {
-                            "${session.totalCount} items (${session.frontFacings}×${session.depthMultiplier})"
-                        } else {
-                            stringResource(R.string.txt_items_counted, session.totalCount)
-                        }
+            // At large text sizes let the title and status/count take
+            // separate lines instead of competing for the same fixed width.
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val compact = stackHistoryContent(maxWidth)
+                val heading: @Composable (Modifier) -> Unit = { titleModifier ->
+                    Column(modifier = titleModifier) {
                         Text(
-                            text = countText,
-                            color = Emerald400,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            text = session.shelfLocation,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Slate100,
+                            fontWeight = FontWeight.Bold
                         )
+                        Text(
+                            text = formattedDate,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Slate400,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+                val badges: @Composable () -> Unit = {
+                    HistoryBadgeGroup(compact, 6.dp) {
+                        // Sync Status Pill
+                        val (syncColor, syncBg, syncText) = when (session.syncStatus) {
+                            "SYNCED" -> Triple(Emerald400, Emerald500.copy(alpha = 0.15f), stringResource(R.string.sync_status_synced))
+                            "QUEUED" -> Triple(Amber400, Amber500.copy(alpha = 0.15f), stringResource(R.string.sync_status_queued))
+                            "FAILED" -> Triple(Rose500, Rose500.copy(alpha = 0.15f), stringResource(R.string.sync_status_failed))
+                            "HELD" -> Triple(Amber400, Amber500.copy(alpha = 0.15f), stringResource(R.string.sync_status_held))
+                            "SENDING" -> Triple(Amber400, Amber500.copy(alpha = 0.15f), stringResource(R.string.sync_status_sending))
+                            "UNCERTAIN" -> Triple(Rose500, Rose500.copy(alpha = 0.15f), stringResource(R.string.sync_status_uncertain))
+                            else -> Triple(Slate400, Slate700, stringResource(R.string.sync_status_local))
+                        }
+
+                        Surface(
+                            color = syncBg,
+                            shape = RoundedCornerShape(8.dp),
+                            border = androidx.compose.foundation.BorderStroke(0.5.dp, syncColor.copy(alpha = 0.5f)),
+                            modifier = Modifier.clickable { onSyncClick() }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                val syncIcon = when (session.syncStatus) {
+                                    "SYNCED" -> Icons.Default.CloudDone
+                                    "QUEUED" -> Icons.Default.CloudSync
+                                    "FAILED", "UNCERTAIN", "HELD" -> Icons.Default.SyncProblem
+                                    "SENDING" -> Icons.Default.CloudSync
+                                    else -> Icons.Default.CloudOff
+                                }
+                                Icon(syncIcon, contentDescription = null, tint = syncColor, modifier = Modifier.size(11.dp))
+                                Text(text = syncText, color = syncColor, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        // Count Badge
+                        Surface(
+                            color = Emerald500.copy(alpha = 0.15f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500)
+                        ) {
+                            val countText = if (session.depthMultiplier > 1) {
+                                "${session.totalCount} items (${session.frontFacings}×${session.depthMultiplier})"
+                            } else {
+                                stringResource(R.string.txt_items_counted, session.totalCount)
+                            }
+                            Text(
+                                text = countText,
+                                color = Emerald400,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                if (compact) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        heading(Modifier.fillMaxWidth())
+                        badges()
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        heading(Modifier.weight(1f))
+                        badges()
                     }
                 }
             }
@@ -1088,102 +1112,133 @@ private fun StoreSummaryBar(
         colors = CardDefaults.cardColors(containerColor = Slate800),
         border = CardDefaults.outlinedCardBorder().copy(brush = androidx.compose.ui.graphics.SolidColor(Slate700))
     ) {
-        Row(
-            modifier = Modifier
+        BoxWithConstraints(
+            Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
-            // Metrics (Sessions, Units, optional Financial Value)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Sessions
-                Column {
-                    Text(
-                        text = "${sessions.size}",
-                        color = Slate100,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
-                    )
-                    Text(
-                        text = stringResource(R.string.lbl_sessions_count),
-                        color = Slate400,
-                        fontSize = 10.sp
-                    )
-                }
+            val compact = stackHistoryContent(maxWidth)
+            val metrics: @Composable () -> Unit = {
+                HistoryBadgeGroup(compact, 10.dp) {
+                    // Sessions
+                    Column {
+                        Text(
+                            text = "${sessions.size}",
+                            color = Slate100,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                        Text(
+                            text = stringResource(R.string.lbl_sessions_count),
+                            color = Slate400,
+                            fontSize = 10.sp
+                        )
+                    }
 
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(20.dp)
-                        .background(Slate700)
-                )
-
-                // Total Units
-                Column {
-                    Text(
-                        text = String.format(Locale.US, "%,d", totalUnits),
-                        color = Emerald400,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
-                    )
-                    Text(
-                        text = stringResource(R.string.txt_units),
-                        color = Slate400,
-                        fontSize = 10.sp
-                    )
-                }
-
-                if (hasPricing) {
-                    Box(
+                    if (!compact) Box(
                         modifier = Modifier
                             .width(1.dp)
                             .height(20.dp)
                             .background(Slate700)
                     )
 
-                    // Total Value
+                    // Total Units
                     Column {
                         Text(
-                            text = String.format(Locale.US, "$%,.2f", totalFinancialValue),
-                            color = Amber400,
+                            text = String.format(Locale.US, "%,d", totalUnits),
+                            color = Emerald400,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
                         Text(
-                            text = stringResource(R.string.lbl_total_value),
+                            text = stringResource(R.string.txt_units),
                             color = Slate400,
                             fontSize = 10.sp
                         )
                     }
+
+                    if (hasPricing) {
+                        if (!compact) Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(20.dp)
+                                .background(Slate700)
+                        )
+
+                        // Total Value
+                        Column {
+                            Text(
+                                text = String.format(Locale.US, "$%,.2f", totalFinancialValue),
+                                color = Amber400,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                            Text(
+                                text = stringResource(R.string.lbl_total_value),
+                                color = Slate400,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
                 }
             }
-
-            // Export All CSV button
-            FilledTonalButton(
-                onClick = onExportAllCsv,
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = Emerald500.copy(alpha = 0.2f),
-                    contentColor = Emerald400
-                ),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.FileDownload,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = stringResource(R.string.btn_export_all_csv),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+            val export: @Composable () -> Unit = {
+                FilledTonalButton(
+                    onClick = onExportAllCsv,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = Emerald500.copy(alpha = 0.2f),
+                        contentColor = Emerald400
+                    ),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FileDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.btn_export_all_csv),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+            if (compact) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    metrics()
+                    export()
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    metrics()
+                    export()
+                }
             }
         }
+    }
+}
+
+// Below this width enlarged labels can otherwise consume the title or CSV
+// button's space. The ordinary-size and wide-screen layouts remain horizontal.
+private val HistoryCompactBreakpoint = 480.dp
+private const val HistoryLargeFontScale = 1.5f
+
+@Composable
+private fun stackHistoryContent(width: Dp): Boolean =
+    LocalDensity.current.fontScale >= HistoryLargeFontScale && width < HistoryCompactBreakpoint
+
+/** Preserve horizontal badges/metrics at ordinary sizes; stack without clipping at large text. */
+@Composable
+private fun HistoryBadgeGroup(compact: Boolean, spacing: Dp, content: @Composable () -> Unit) {
+    if (compact) {
+        Column(verticalArrangement = Arrangement.spacedBy(spacing)) { content() }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(spacing), verticalAlignment = Alignment.CenterVertically) { content() }
     }
 }
