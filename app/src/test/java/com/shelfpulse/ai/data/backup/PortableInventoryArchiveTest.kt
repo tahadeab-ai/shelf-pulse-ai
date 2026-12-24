@@ -63,8 +63,8 @@ class PortableInventoryArchiveTest {
         assertEquals(photos.keys, staging.staged.keys)
         photos.forEach { (id, bytes) -> assertArrayEquals(bytes, staging.staged[id]) }
         assertFalse(staging.discarded)
-        assertEquals("UNCERTAIN", recovered.sessions.first().restoredEntity("/private/photo").syncStatus)
-        assertNull(recovered.sessions.first().restoredEntity("/private/photo").syncConnectionId)
+        assertEquals("UNCERTAIN", recovered.sessions.first().freshRestoreInsert().syncStatus)
+        assertNull(recovered.sessions.first().freshRestoreInsert().syncConnectionId)
     }
 
     @Test fun wrongPasswordHeaderLengthAndMetadataTamperNeverStagePhotos() {

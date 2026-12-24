@@ -1,5 +1,9 @@
 package com.shelfpulse.ai.data.backup
 
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -75,4 +79,53 @@ class PrivateEncryptedInventoryExportTest {
             pass.fill('\u0000')
         }
     }
+
+    @Test fun cancelledPreparationReportsFailedPrivateCleanup() {
+        val files = tmp.newFolder("files3")
+        val privateDir = tmp.newFolder("private3")
+        val root = File(privateDir, PrivateEncryptedInventoryExport.ROOT_NAME)
+        var cleanupFailure = false
+        val pass = "test-archive-passphrase".toCharArray()
+        try {
+            val thrown = assertThrows(CancellationException::class.java) {
+                PrivateEncryptedInventoryExport.prepare(rows(files), files, privateDir, pass,
+                    onCleanupFailure = { cleanupFailure = true }) {
+                    root.listFiles()?.singleOrNull()?.let { stage ->
+                        File(stage, "unknown-fixture").writeText("must not be deleted")
+                        throw CancellationException("fixture stop")
+                    }
+                }
+            }
+            assertTrue(cleanupFailure)
+            assertTrue(thrown.suppressed.isNotEmpty())
+            assertEquals("must not be deleted", File(root.listFiles()!!.single(), "unknown-fixture").readText())
+            assertFalse(File(root.listFiles()!!.single(), "inventory.spia").exists())
+        } finally { pass.fill('\u0000') }
+    }
+
+    @Test fun promptCancellationAfterPreparedHandleReportsCloseFailure() = runTest {
+        val files = tmp.newFolder("files4")
+        val privateDir = tmp.newFolder("private4")
+        val root = File(privateDir, PrivateEncryptedInventoryExport.ROOT_NAME)
+        val pass = "test-archive-passphrase".toCharArray()
+        val io = StandardTestDispatcher(testScheduler)
+        var cleanupFailure = false
+        var delivered = false
+        try {
+            try {
+                prepareExportWithHandoff(io, { cleanupFailure = true }) {
+                    val handle = PrivateEncryptedInventoryExport.prepare(rows(files), files, privateDir, pass)
+                    File(root.listFiles()!!.single(), "unknown-fixture").writeText("keep")
+                    currentCoroutineContext().cancel()
+                    handle
+                }
+                delivered = true
+            } catch (_: CancellationException) { }
+            assertFalse(delivered)
+            assertTrue(cleanupFailure)
+            assertEquals("keep", File(root.listFiles()!!.single(), "unknown-fixture").readText())
+            assertFalse(File(root.listFiles()!!.single(), "inventory.spia").exists())
+        } finally { pass.fill('\u0000') }
+    }
+
 }

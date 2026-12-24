@@ -44,9 +44,9 @@ class PortableInventoryCaptureTest {
         val metadata = PortableInventoryMetadataCodec.encode(snapshot)
         assertFalse(String(metadata, Charsets.UTF_8).contains(row.photoPath!!))
         assertEquals("رف", snapshot.sessions.single().shelfLocation)
-        assertEquals("UNCERTAIN", session.restoredEntity("/new/private/fixture.jpg").syncStatus)
+        assertEquals("UNCERTAIN", session.freshRestoreInsert().syncStatus)
         val held = RoomPortableInventoryCapture.portableSession(row.copy(photoPath = null, priorDeliveryPossible = false))
         assertFalse(held.hasPhoto)
-        assertEquals("HELD", held.restoredEntity(null).syncStatus)
+        assertEquals("HELD", held.freshRestoreInsert().syncStatus)
     }
 }

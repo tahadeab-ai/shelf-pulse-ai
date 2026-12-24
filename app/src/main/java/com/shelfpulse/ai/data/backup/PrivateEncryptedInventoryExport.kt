@@ -1,6 +1,7 @@
 package com.shelfpulse.ai.data.backup
 
 import com.shelfpulse.ai.data.db.ShelfPulseDatabase
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -88,6 +89,7 @@ internal object PrivateEncryptedInventoryExport {
         filesDir: File,
         noBackupDir: File,
         passphrase: CharArray,
+        onCleanupFailure: () -> Unit = {},
         checkCancelled: () -> Unit = {}
     ): PreparedEncryptedInventoryBackup {
         checkCancelled()
@@ -158,6 +160,7 @@ internal object PrivateEncryptedInventoryExport {
                 snapshot.sessions.size, snapshot.records.size, snapshot.catalog.size, snapshot.photos.size)
         } catch (failure: Throwable) {
             try { discardPreparedArchive(directory, file) } catch (cleanup: Throwable) {
+                onCleanupFailure()
                 if (cleanup !== failure) failure.addSuppressed(cleanup)
             }
             throw failure
@@ -171,26 +174,33 @@ internal class RoomPortableInventoryExport(
     private val filesDir: File,
     private val noBackupDir: File
 ) {
-    suspend fun prepare(passphrase: CharArray): PreparedEncryptedInventoryBackup {
-        // withContext can finish I/O yet lose the result to prompt cancellation
-        // on return. Retain the private handle until its caller receives it.
-        var prepared: PreparedEncryptedInventoryBackup? = null
-        try {
-            return withContext(Dispatchers.IO) {
-                val context = currentCoroutineContext()
-                val rows = RoomPortableInventoryCapture(database).captureRows()
-                PrivateEncryptedInventoryExport.prepare(rows, filesDir, noBackupDir, passphrase) {
-                    context.ensureActive()
-                }.also { prepared = it }
+    suspend fun prepare(passphrase: CharArray, onCleanupFailure: () -> Unit = {}): PreparedEncryptedInventoryBackup =
+        prepareExportWithHandoff(onCleanupFailure = onCleanupFailure) {
+            val context = currentCoroutineContext()
+            val rows = RoomPortableInventoryCapture(database).captureRows()
+            PrivateEncryptedInventoryExport.prepare(rows, filesDir, noBackupDir, passphrase, onCleanupFailure) {
+                context.ensureActive()
             }
-        } catch (failure: Throwable) {
-            try {
-                withContext(NonCancellable + Dispatchers.IO) { prepared?.close() }
-            } catch (cleanup: Throwable) {
-                if (cleanup !== failure) failure.addSuppressed(cleanup)
-            }
-            throw failure
         }
+}
+
+/** Retain a prepared handle across prompt cancellation of the IO handoff. */
+internal suspend fun prepareExportWithHandoff(
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    onCleanupFailure: () -> Unit,
+    prepare: suspend () -> PreparedEncryptedInventoryBackup
+): PreparedEncryptedInventoryBackup {
+    var prepared: PreparedEncryptedInventoryBackup? = null
+    try {
+        return withContext(dispatcher) { prepare().also { prepared = it } }
+    } catch (failure: Throwable) {
+        try {
+            withContext(NonCancellable + dispatcher) { prepared?.close() }
+        } catch (cleanup: Throwable) {
+            onCleanupFailure()
+            if (cleanup !== failure) failure.addSuppressed(cleanup)
+        }
+        throw failure
     }
 }
 

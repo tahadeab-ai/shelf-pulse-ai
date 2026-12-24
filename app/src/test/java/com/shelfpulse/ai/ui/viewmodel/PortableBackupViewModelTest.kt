@@ -11,7 +11,11 @@ class PortableBackupViewModelTest {
     private class Handle : BackupExportHandle {
         override val counts = BackupCounts(2, 3, 4, 1)
         var closes = 0
-        override fun close() { closes++ }
+        var failClose = false
+        override fun close() {
+            closes++
+            if (failClose) error("Synthetic cleanup failure")
+        }
     }
     private class Fake : BackupOperations {
         val handle = Handle()
@@ -159,4 +163,31 @@ class PortableBackupViewModelTest {
         runCurrent()
         assertEquals(1, fake.handle.closes)
     }
+
+    @Test fun cancelledExportWithReturnedHandleAndFailedCloseBlocksNextBackup() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val fake = Fake().apply { wait = CompletableDeferred(); handle.failClose = true }
+        val owner = PortableBackupViewModel(fake, CoroutineScope(SupervisorJob() + dispatcher), dispatcher)
+        val first = "long-passphrase".toCharArray()
+        owner.prepareExport(first)
+        runCurrent()
+        assertTrue(owner.cancelWork())
+        runCurrent()
+        fake.wait!!.complete(Unit)
+        runCurrent()
+        assertEquals(1, fake.handle.closes)
+        assertTrue(first.all { it == '\u0000' })
+        assertTrue(owner.state.value.cleanupWarning)
+        assertTrue(owner.discard())
+        runCurrent()
+        assertEquals(BackupNotice.CLEANUP_WARNING, owner.state.value.notice)
+        val second = "another-passphrase".toCharArray()
+        owner.prepareExport(second)
+        assertTrue(second.all { it == '\u0000' })
+        assertEquals(1, fake.prepares)
+        assertFalse(owner.requestImportPicker())
+        owner.retire()
+        runCurrent()
+    }
+
 }

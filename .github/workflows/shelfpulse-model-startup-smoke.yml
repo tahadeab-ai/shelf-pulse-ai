@@ -144,6 +144,49 @@ jobs:
           adb shell pm grant "$app" android.permission.CAMERA
           adb shell input keyevent 82
           adb install --no-streaming app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          # Probe constrained History with one synthetic row before the longer
+          # suite. Run both window configurations even if the first fails.
+          # Never retain these display overrides for the established fixtures.
+          adb shell settings put system font_scale 2.0
+          adb shell settings put system accelerometer_rotation 0
+          adb shell wm size 320x640
+          history_failed=0
+          for orientation in portrait landscape; do
+            adb shell am force-stop "$app"
+            if [[ "$orientation" == portrait ]]; then
+              adb shell settings put system user_rotation 0
+            else
+              adb shell settings put system user_rotation 1
+            fi
+            sleep 2
+            adb logcat -c
+            report="$RUNNER_TEMP/shelfpulse-history-$orientation.log"
+            proof="$RUNNER_TEMP/shelfpulse-history-proof-$orientation.log"
+            if timeout 150 "$adb_bin" -s "$serial" shell am instrument -w -r \
+              -e historyOrientation "$orientation" \
+              -e class com.shelfpulse.ai.HistoryLargeFontFixtureTest \
+              "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report"; then
+              :
+            else
+              history_failed=1
+            fi
+            adb logcat -d -v brief -s ShelfPulseHistoryQA:I > "$proof"
+            cat "$proof"
+            if ! grep -Fxq 'OK (1 test)' "$report" || ! grep -Fxq 'INSTRUMENTATION_CODE: -1' "$report"; then
+              history_failed=1
+            fi
+            for language in en ar; do
+              if ! grep -Fq "history_accessibility_${language}_${orientation}_backup=true_dialog=true_row=true" "$proof"; then
+                history_failed=1
+              fi
+            done
+          done
+          adb shell am force-stop "$app"
+          adb shell settings put system user_rotation 0
+          adb shell settings put system accelerometer_rotation 1
+          adb shell settings put system font_scale 1.0
+          adb shell wm size 480x800
+          sleep 2
           # Isolated offline Keystore, explicit revoke, v6->v7 DB migration,
           # and durable binding fixture. No actual ERP/webhook call.
           adb logcat -c
@@ -251,3 +294,5 @@ jobs:
           print(f"{lang}: verified recovery, actual camera release, offline draft saves, delayed save isolation, duplicate admission, owner-clear callback, newer live frame, paused tally guard, retained picker ticket and owner recovery")
           PYTHON
           done
+          # Report History accessibility independently after core fixtures complete.
+          test "$history_failed" = 0

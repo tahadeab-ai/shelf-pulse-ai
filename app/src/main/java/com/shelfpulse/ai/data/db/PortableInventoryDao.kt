@@ -102,6 +102,9 @@ interface PortableInventoryDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertRestoreSession(session: InventorySessionEntity): Long
 
+    @Query("UPDATE inventory_sessions SET photoPath = :path WHERE id = :localSessionId AND photoPath IS NULL")
+    suspend fun attachRestorePhoto(localSessionId: Long, path: String): Int
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertRestoreRecords(records: List<ShelfScanRecordEntity>)
 

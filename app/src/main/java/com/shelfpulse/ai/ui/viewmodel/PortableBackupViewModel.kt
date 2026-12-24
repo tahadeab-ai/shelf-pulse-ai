@@ -43,7 +43,7 @@ private class AndroidBackupOperations(context: Context, database: ShelfPulseData
         override val counts = with(value.snapshot) { BackupCounts(sessions.size, records.size, catalog.size, photos.size) }
         override fun close() = value.close()
     }
-    override suspend fun prepareExport(passphrase: CharArray): BackupExportHandle = Export(exporter.prepare(passphrase))
+    override suspend fun prepareExport(passphrase: CharArray): BackupExportHandle = Export(exporter.prepare(passphrase) { failedPreparationCleanup.set(true) })
     override suspend fun writeExport(uri: Uri, handle: BackupExportHandle) = docs.writeNewDocument(uri, (handle as Export).value)
     override suspend fun prepareImport(uri: Uri, passphrase: CharArray): BackupImportHandle = Import(docs.prepareSelectedImport(uri, passphrase) { failedPreparationCleanup.set(true) })
     override suspend fun restore(handle: BackupImportHandle) {

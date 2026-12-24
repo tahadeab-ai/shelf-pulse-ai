@@ -50,7 +50,7 @@ internal object PortableBackupUiFixture {
                 localeManager.applicationLocales = locales
                 val localized = app.createConfigurationContext(Configuration(app.resources.configuration).apply { setLocales(locales) })
                 val passphrase = "synthetic-backup-phrase-42"
-                val marker = "QA portable fixture $language"
+                val marker = "QA portable fixture $language ${UUID.randomUUID()}"
                 val filename = "shelfpulse-qa-$language-${UUID.randomUUID()}.spia"
                 val id = db.inventoryDao().insertSession(InventorySessionEntity(
                     timestamp = 42, shelfLocation = marker, totalCount = 3,
@@ -216,7 +216,10 @@ internal object PortableBackupUiFixture {
                     empty()
                     click(R.string.backup_confirm_restore)
                     await(R.string.backup_restore_complete, 20_000)
-                    val restored = requireNotNull(db.inventoryDao().getSessionById(id))
+                    check(db.inventoryDao().getSessionById(id) == null) { "Archived ID was reused" }
+                    val restoredId = dao.captureSessions().single { it.shelfLocation == marker }.id
+                    check(restoredId > id) { "Restore did not allocate a fresh local identity" }
+                    val restored = requireNotNull(db.inventoryDao().getSessionById(restoredId))
                     check(restored.shelfLocation == marker && restored.totalCount == 3)
                     check(restored.syncStatus == "HELD" && restored.syncConnectionId == null)
                     check(db.inventoryDao().getPendingSyncSessions().isEmpty())
@@ -229,8 +232,9 @@ internal object PortableBackupUiFixture {
                 } finally {
                     activity?.let { current -> instrumentation.runOnMainSync { current.finish() } }
                     // On failure do not clear the database indiscriminately.
-                    val row = db.inventoryDao().getSessionById(id)
-                    if (row?.shelfLocation == marker) db.inventoryDao().deleteSession(id)
+                    dao.captureSessions().filter { it.shelfLocation == marker }.forEach { owned ->
+                        db.inventoryDao().deleteSession(owned.id)
+                    }
                 }
                 empty()
             }
