@@ -30,25 +30,26 @@ class PortableInventorySnapshotTest {
     @Test fun restoreKeepsInventoryButNeverReplaysOldDelivery() {
         for (status in listOf("LOCAL_ONLY", "HELD", "QUEUED", "FAILED", "SENDING", "UNCERTAIN", "SYNCED", "UNKNOWN")) {
             val portable = PortableSession.capture(InventorySessionWithUncertainty(source(status), emptyList()))
-            val restored = portable.restoredEntity("/new/device/session_17.jpg")
-            assertEquals(17L, restored.id)
+            val restored = portable.freshRestoreInsert()
+            assertEquals(0L, restored.id)
             assertEquals("رف", restored.shelfLocation)
             assertEquals(12, restored.totalCount)
             assertEquals(2, restored.depthMultiplier)
-            assertEquals("/new/device/session_17.jpg", restored.photoPath)
+            assertNull(restored.photoPath)
             assertNull(restored.syncConnectionId)
             assertNull(restored.syncRecipientLabel)
             assertNull(restored.lastSyncedAt)
             assertEquals(0L, restored.syncRevision)
             val possible = status !in setOf("LOCAL_ONLY", "HELD")
             assertEquals(if (possible) "UNCERTAIN" else "HELD", restored.syncStatus)
-            assertEquals(if (possible) UNKNOWN_SYNC_CONNECTION else null, portable.restoredUncertainty()?.connectionKey)
-            assertNull(portable.restoredUncertainty()?.recipientLabel)
+            assertEquals(if (possible) UNKNOWN_SYNC_CONNECTION else null, portable.restoredUncertainty(91L)?.connectionKey)
+            assertNull(portable.restoredUncertainty(91L)?.recipientLabel)
+            assertEquals(if (possible) 91L else null, portable.restoredUncertainty(91L)?.sessionId)
         }
         val heldWithHistory = PortableSession.capture(InventorySessionWithUncertainty(source("HELD", false),
             listOf(SyncUncertainRecipientEntity(17, "old-id", "old-recipient"))))
-        assertEquals("UNCERTAIN", heldWithHistory.restoredEntity(null).syncStatus)
-        assertEquals(UNKNOWN_SYNC_CONNECTION, heldWithHistory.restoredUncertainty()?.connectionKey)
+        assertEquals("UNCERTAIN", heldWithHistory.freshRestoreInsert().syncStatus)
+        assertEquals(UNKNOWN_SYNC_CONNECTION, heldWithHistory.restoredUncertainty(91L)?.connectionKey)
     }
 
     @Test fun exactPhotoEntryAndLinkedRecordsAreValidated() {
@@ -57,6 +58,18 @@ class PortableInventorySnapshotTest {
         assertEquals("photos/session_17.jpg", snapshot.photos.single().entryName)
         assertArrayEquals(byteArrayOf(1, 2, 3), snapshot.records.single().embeddingBlob)
         assertEquals(17L, snapshot.records.single().sessionId)
+    }
+
+    @Test fun restoreAllocatesFreshRecordIdentityWithoutChangingArchiveGraph() {
+        val archived = snapshot().records.single()
+        val restored = archived.freshRestoreInsert(91L)
+        assertEquals(0L, restored.id)
+        assertEquals(91L, restored.sessionId)
+        assertEquals(31L, archived.id)
+        assertEquals(17L, archived.sessionId)
+        assertEquals(archived.x1, restored.x1, 0f)
+        assertEquals(archived.confidence, restored.confidence, 0f)
+        assertArrayEquals(archived.embeddingBlob, restored.embeddingBlob)
     }
 
     @Test fun invalidOrIncompleteGraphIsRejected() {

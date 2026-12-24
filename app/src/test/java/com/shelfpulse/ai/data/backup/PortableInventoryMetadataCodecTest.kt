@@ -40,7 +40,7 @@ class PortableInventoryMetadataCodecTest {
         assertEquals(a.skuId, b.skuId)
         assertArrayEquals(a.embeddingBlob, b.embeddingBlob)
         assertArrayEquals(encoded, PortableInventoryMetadataCodec.encode(recovered))
-        val local = recovered.sessions.single().restoredEntity("/trusted/local/session_5.jpg")
+        val local = recovered.sessions.single().freshRestoreInsert()
         assertEquals("UNCERTAIN", local.syncStatus)
         assertNull(local.syncConnectionId)
         assertNull(local.syncRecipientLabel)

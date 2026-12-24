@@ -155,30 +155,37 @@ internal class RoomPortableInventoryRestore(
                         RestoredInventoryPhotoFolder.reconcile(filesDir) { dao.countPhotoReferences(it) > 0 }
                         requireFreshInventory()
                     }
-                    val photoPaths = linkedMapOf<Long, String>()
-                    if (snapshot.photos.isNotEmpty()) {
-                        val operation = RestoredInventoryPhotoFolder.create(filesDir)
-                        folder = operation
-                        snapshot.photos.forEach { photo ->
-                            checkCancelled()
-                            prepared.openPhoto(photo.sessionId, checkCancelled).use { source ->
-                                photoPaths[photo.sessionId] = operation.copy(photo, source, checkCancelled)
-                            }
-                        }
-                    }
-                    // Recheck emptiness in the actual write transaction after
-                    // copying; another capture or catalog write may have occurred.
+                    // Recheck in the actual write transaction. Room allocates
+                    // AUTOINCREMENT IDs rather than reviving deleted local IDs
+                    // from an archive. Keep the map private until commit.
+                    val localIds = linkedMapOf<Long, Long>()
                     database.withTransaction {
                         requireFreshInventory()
                         snapshot.sessions.forEach { session ->
                             checkCancelled()
-                            val restored = session.restoredEntity(photoPaths[session.id])
-                            check(dao.insertRestoreSession(restored) == session.id) { "Restore session identity changed" }
-                            session.restoredUncertainty()?.let { dao.insertRestoreUncertainty(it) }
+                            val localId = dao.insertRestoreSession(session.freshRestoreInsert())
+                            check(localId > 0 && localIds.put(session.id, localId) == null)
+                            session.restoredUncertainty(localId)?.let { dao.insertRestoreUncertainty(it) }
+                        }
+                        if (snapshot.photos.isNotEmpty()) {
+                            val operation = RestoredInventoryPhotoFolder.create(filesDir)
+                            folder = operation
+                            snapshot.photos.forEach { photo ->
+                                checkCancelled()
+                                val localId = requireNotNull(localIds[photo.sessionId])
+                                // Read the authenticated archive by old key,
+                                // but name the private destination by local ID.
+                                prepared.openPhoto(photo.sessionId, checkCancelled).use { source ->
+                                    val path = operation.copy(photo.copy(sessionId = localId), source, checkCancelled)
+                                    check(dao.attachRestorePhoto(localId, path) == 1)
+                                }
+                            }
                         }
                         snapshot.records.chunked(256).forEach { batch ->
                             checkCancelled()
-                            dao.insertRestoreRecords(batch)
+                            dao.insertRestoreRecords(batch.map { record ->
+                                record.freshRestoreInsert(requireNotNull(localIds[record.sessionId]))
+                            })
                         }
                         snapshot.catalog.chunked(256).forEach { batch ->
                             checkCancelled()
@@ -186,7 +193,7 @@ internal class RoomPortableInventoryRestore(
                         }
                         checkCancelled()
                     }
-                    RestoredCounts(snapshot.sessions.size, snapshot.records.size, snapshot.catalog.size, photoPaths.size)
+                    RestoredCounts(snapshot.sessions.size, snapshot.records.size, snapshot.catalog.size, snapshot.photos.size)
                 } catch (failure: Throwable) {
                     // Even on cancellation, delete newly created files only
                     // when a fresh DB transaction proves they are unreferenced.

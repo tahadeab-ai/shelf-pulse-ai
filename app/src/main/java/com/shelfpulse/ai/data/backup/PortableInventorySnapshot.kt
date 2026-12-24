@@ -105,28 +105,27 @@ internal data class PortableSession(
                 .all { it.length <= PortableInventorySnapshot.MAX_TEXT }) { "Invalid inventory session" }
     }
 
-    /**
-     * Does not perform a write. The destination must be a fresh, verified
-     * inventory, or an explicit non-destructive import with remapped IDs.
-     * Photo paths are supplied by the trusted local staging owner, not archive.
-     */
-    fun restoredEntity(localPhotoPath: String?): InventorySessionEntity {
+    /** Fresh destination insert. The archive ID is only a relationship key,
+     * never a destination identity. The restore transaction attaches any
+     * verified photo after Room allocates the new local session ID. */
+    fun freshRestoreInsert(): InventorySessionEntity {
         validate()
-        require(hasPhoto == (localPhotoPath != null) && (localPhotoPath == null || localPhotoPath.isNotBlank())) { "Photo staging mismatch" }
         return InventorySessionEntity(
-            id = id, timestamp = timestamp, shelfLocation = shelfLocation, totalCount = totalCount,
+            id = 0, timestamp = timestamp, shelfLocation = shelfLocation, totalCount = totalCount,
             operatorNotes = operatorNotes, mode = mode, rawBoxCount = rawBoxCount,
             mergedBoxCount = mergedBoxCount, tileCount = tileCount, durationMs = durationMs,
             barcode = barcode, productName = productName, expectedStock = expectedStock,
-            unitPrice = unitPrice, depthMultiplier = depthMultiplier, photoPath = localPhotoPath,
+            unitPrice = unitPrice, depthMultiplier = depthMultiplier, photoPath = null,
             syncStatus = if (priorDeliveryPossible) "UNCERTAIN" else "HELD",
             lastSyncedAt = null, syncConnectionId = null, syncRevision = 0,
             syncRecipientLabel = null
         )
     }
 
-    fun restoredUncertainty(): SyncUncertainRecipientEntity? =
-        if (priorDeliveryPossible) SyncUncertainRecipientEntity(id, UNKNOWN_SYNC_CONNECTION, null) else null
+    fun restoredUncertainty(localSessionId: Long): SyncUncertainRecipientEntity? {
+        require(localSessionId > 0) { "Invalid local restore identity" }
+        return if (priorDeliveryPossible) SyncUncertainRecipientEntity(localSessionId, UNKNOWN_SYNC_CONNECTION, null) else null
+    }
 
     companion object {
         fun capture(row: InventorySessionWithUncertainty): PortableSession {
@@ -142,4 +141,10 @@ internal data class PortableSession(
             ).also { it.validate() }
         }
     }
+}
+
+/** Preserve authenticated record contents while allocating fresh local row identity. */
+internal fun ShelfScanRecordEntity.freshRestoreInsert(localSessionId: Long): ShelfScanRecordEntity {
+    require(localSessionId > 0) { "Invalid local restore identity" }
+    return copy(id = 0, sessionId = localSessionId)
 }
