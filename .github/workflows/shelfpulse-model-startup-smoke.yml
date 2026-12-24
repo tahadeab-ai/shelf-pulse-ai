@@ -2,7 +2,7 @@ name: ShelfPulse Model Startup Smoke
 
 on:
   push:
-    branches: [test/cloud-history-delete-diagnostic]
+    branches: [test/cloud-history-settlement-integrated]
 
 permissions:
   contents: read
@@ -194,8 +194,7 @@ jobs:
           fi
           history_failed=0
           if [[ "${{ github.ref_name }}" != "test/cloud-backup-integrity" &&
-                "${{ github.ref_name }}" != "test/cloud-history-settlement" &&
-                "${{ github.ref_name }}" != "test/cloud-history-delete-diagnostic" ]]; then
+                "${{ github.ref_name }}" != "test/cloud-history-settlement" ]]; then
           # Probe constrained History with one synthetic row before the longer
           # suite. Run both window configurations even if the first fails.
           # Never retain these display overrides for the established fixtures.
@@ -283,14 +282,13 @@ jobs:
             done
           done
           echo "Verified bilingual protected deletion and local recipient settlement in History UI"
-          if [[ "${{ github.ref_name }}" == "test/cloud-history-delete-diagnostic" ]]; then
-            for language in en ar; do
-              test "$(grep -c "history_delete_diag_${language}_before " "$security_proof")" = 1
-              test "$(grep -c "history_delete_diag_${language}_after " "$security_proof")" = 1
-            done
-            echo "Verified focused final-delete diagnostic (not full integration)"
-            exit 0
-          fi
+          # Require the fresh-geometry and single-dispatch diagnostics for
+          # each language, then continue the complete integrated smoke.
+          for language in en ar; do
+            test "$(grep -c "history_delete_diag_${language}_before " "$security_proof")" = 1
+            test "$(grep -c "history_delete_diag_${language}_after " "$security_proof")" = 1
+          done
+          echo "Verified final-delete diagnostics in both languages"
           if [[ "${{ github.ref_name }}" == "test/cloud-backup-integrity" ]]; then
             exit 0
           fi
