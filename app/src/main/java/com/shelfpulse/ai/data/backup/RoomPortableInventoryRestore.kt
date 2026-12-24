@@ -2,6 +2,8 @@ package com.shelfpulse.ai.data.backup
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.shelfpulse.ai.data.db.PortableInventoryDao
+import com.shelfpulse.ai.data.db.PortablePhotoReferenceBudget
 import com.shelfpulse.ai.data.db.ShelfPulseDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -22,6 +24,38 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.UUID
+
+/**
+ * Read the exact path references only after SQL preflight. The production
+ * caller holds the same Room transaction throughout the snapshot and cleanup.
+ * A larger inventory is not a reason to delete anything: reject before
+ * materializing paths, or before returning any membership predicate.
+ */
+internal suspend fun readBoundedRestorePhotoReferences(
+    readBudget: suspend () -> PortablePhotoReferenceBudget,
+    readPaths: suspend (Int) -> List<String>
+): Set<String> {
+    val budget = readBudget()
+    val maxRows = PortableInventorySnapshot.MAX_SESSIONS
+    val maxPathBytes = 4096L
+    require(budget.rowCount in 0..maxRows.toLong() &&
+        budget.totalBytes in 0..PortableCaptureLimits.MAX_PATH_BYTES &&
+        budget.maxPathBytes in 0..maxPathBytes) { "Inventory exceeds restore photo reference limits" }
+    val paths = readPaths(maxRows + 1)
+    check(paths.size.toLong() == budget.rowCount) { "Photo references changed during cleanup" }
+    var total = 0L
+    var longest = 0L
+    for (path in paths) {
+        val bytes = path.toByteArray(Charsets.UTF_8).size.toLong()
+        check(bytes <= maxPathBytes) { "Invalid photo reference length" }
+        total += bytes
+        longest = maxOf(longest, bytes)
+    }
+    check(total == budget.totalBytes && longest == budget.maxPathBytes) { "Photo reference budget changed during cleanup" }
+    // Exact, case-sensitive string membership; duplicate Session references
+    // preserve the same file without requiring a count or normalizing paths.
+    return paths.toHashSet()
+}
 
 /**
  * Restore photos are copied to an isolated final namespace. Normal capture
@@ -101,6 +135,11 @@ internal class RestoredInventoryPhotoFolder private constructor(private val dire
             }
         }
 
+        // Avoid scanning the inventory on ordinary startup when the restore
+        // namespace has never existed. An unknown root remains fail-closed.
+        internal fun hasRestoreNamespace(filesDir: File): Boolean =
+            !Files.notExists(rootPath(filesDir), LinkOption.NOFOLLOW_LINKS)
+
         private fun rootPath(filesDir: File): Path {
             val base = filesDir.toPath().toAbsolutePath()
             require(base.normalize() == base && Files.isDirectory(base, LinkOption.NOFOLLOW_LINKS)) {
@@ -151,7 +190,7 @@ internal class RoomPortableInventoryRestore(
         mutex.withLock {
             database.withTransaction {
                 val dao = database.portableInventoryDao()
-                RestoredInventoryPhotoFolder.reconcile(filesDir) { dao.countPhotoReferences(it) > 0 }
+                reconcileRestorePhotos(dao)
             }
         }
     }
@@ -171,7 +210,7 @@ internal class RoomPortableInventoryRestore(
                     // Reclaim only unreferenced restore-owned files. Never
                     // remove a normal photo or an existing inventory row.
                     database.withTransaction {
-                        RestoredInventoryPhotoFolder.reconcile(filesDir) { dao.countPhotoReferences(it) > 0 }
+                        reconcileRestorePhotos(dao)
                         requireFreshInventory()
                     }
                     // Recheck in the actual write transaction. Room allocates
@@ -222,7 +261,10 @@ internal class RoomPortableInventoryRestore(
                         try {
                             withContext(NonCancellable) {
                                 database.withTransaction {
-                                    operation.removeUnreferenced { dao.countPhotoReferences(it) > 0 }
+                                    val references = readBoundedRestorePhotoReferences(
+                                        dao::photoReferenceBudget, dao::photoReferencePaths
+                                    )
+                                    operation.removeUnreferenced { it in references }
                                 }
                             }
                         } catch (cleanup: Throwable) {
@@ -233,6 +275,16 @@ internal class RoomPortableInventoryRestore(
                 }
             }
         }
+
+    // Caller owns the existing Room transaction and restore mutex. No
+    // filesystem entry is removed before a complete bounded reference set.
+    private suspend fun reconcileRestorePhotos(dao: PortableInventoryDao) {
+        if (!RestoredInventoryPhotoFolder.hasRestoreNamespace(filesDir)) return
+        val references = readBoundedRestorePhotoReferences(
+            dao::photoReferenceBudget, dao::photoReferencePaths
+        )
+        RestoredInventoryPhotoFolder.reconcile(filesDir) { it in references }
+    }
 
     private suspend fun requireFreshInventory() {
         val dao = database.portableInventoryDao()
