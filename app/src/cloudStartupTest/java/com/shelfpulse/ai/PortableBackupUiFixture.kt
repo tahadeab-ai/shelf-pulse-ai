@@ -278,7 +278,9 @@ internal object PortableBackupUiFixture {
                         }
                         error("History row not reachable ($language)")
                     }
-                    fun confirmHistoryDeletion() {
+                    // Final-settlement diagnostic only. The ordinary and protected
+                    // deletion paths retain their original actual UI actions.
+                    suspend fun confirmHistoryDeletion(finalSettledId: Long? = null) {
                         // A background semantics node may remain discoverable
                         // while a notice or dialog is animating away. Do not
                         // dispatch against an overlay from the prior action.
@@ -291,7 +293,105 @@ internal object PortableBackupUiFixture {
                             if (!clicked) {
                                 val icon = device.wait(Until.findObject(deleteIcon), 800)
                                 if (icon != null && icon.isEnabled && !icon.visibleBounds.isEmpty) {
-                                    icon.click()
+                                    if (finalSettledId == null) {
+                                        icon.click()
+                                    } else {
+                                        val tag = "ShelfPulseSyncQA"
+                                        val prefix = "history_delete_diag_${language}_"
+                                        val beforeRow = requireNotNull(db.inventoryDao().getSessionWithUncertainty(finalSettledId))
+                                        check(dao.captureSessions().single().id == finalSettledId)
+                                        check(beforeRow.session.syncStatus == "HELD" && beforeRow.uncertainRecipients.isEmpty())
+                                        val automation = instrumentation.uiAutomation
+                                        check(android.os.Build.VERSION.SDK_INT >= 34)
+                                        val cacheCleared = automation.clearCache()
+                                        android.util.Log.i(tag, "${prefix}cache_refreshed=$cacheCleared")
+                                        check(cacheCleared) { "Final delete hierarchy cache refresh failed ($language)" }
+                                        val candidates = device.findObjects(deleteIcon).filter { it.isEnabled && !it.visibleBounds.isEmpty }
+                                        android.util.Log.i(tag, "${prefix}visible_candidates=${candidates.size}")
+                                        check(candidates.size == 1) { "Final delete control is not uniquely visible ($language)" }
+                                        val fresh = candidates.single()
+                                        val bounds = fresh.visibleBounds
+                                        val x = bounds.centerX()
+                                        val y = bounds.centerY()
+                                        var actionable: UiObject2? = fresh
+                                        while (actionable != null && !actionable.isClickable) actionable = actionable.parent
+                                        val actionBounds = actionable?.visibleBounds
+                                        val actionEnabled = actionable?.isEnabled == true
+                                        val actionContains = actionBounds?.contains(x, y) == true
+                                        val deleteDescription = localized.getString(R.string.history_delete_session)
+                                        val clickableHits = device.findObjects(By.clickable(true).pkg(app.packageName)).filter {
+                                            it.isEnabled && it.visibleBounds.contains(x, y)
+                                        }
+                                        val deleteHits = clickableHits.count { it.visibleBounds == actionBounds }
+                                        val rootNode = automation.rootInActiveWindow
+                                        val rootMatches = rootNode?.packageName?.toString() == app.packageName
+                                        val rootWindow = rootNode?.windowId
+                                        var nativeMatches = 0
+                                        var nativeBounds: android.graphics.Rect? = null
+                                        var nativeVisible = false
+                                        var inspected = 0
+                                        fun visit(node: android.view.accessibility.AccessibilityNodeInfo, depth: Int) {
+                                            try {
+                                                if (depth > 40 || inspected >= 400) return
+                                                inspected++
+                                                if (node.packageName?.toString() == app.packageName &&
+                                                    node.windowId == rootWindow &&
+                                                    node.contentDescription?.toString() == deleteDescription) {
+                                                    nativeMatches++
+                                                    nativeBounds = android.graphics.Rect().also { node.getBoundsInScreen(it) }
+                                                    nativeVisible = node.isVisibleToUser
+                                                }
+                                                for (i in 0 until node.childCount) {
+                                                    if (inspected >= 400) break
+                                                    node.getChild(i)?.let { visit(it, depth + 1) }
+                                                }
+                                            } finally { node.recycle() }
+                                        }
+                                        rootNode?.let { visit(it, 0) }
+                                        val untruncated = inspected < 400
+                                        val exactBounds = nativeBounds == bounds
+                                        val onScreen = bounds.left >= 0 && bounds.top >= 0 &&
+                                            bounds.right <= device.displayWidth && bounds.bottom <= device.displayHeight
+                                        fun activeState(): String {
+                                            val automation = instrumentation.uiAutomation
+                                            val root = automation.rootInActiveWindow
+                                            val appActive = try { root?.packageName?.toString() == app.packageName }
+                                            finally { root?.recycle() }
+                                            val windows = automation.windows.orEmpty()
+                                            val activeApp = try {
+                                                windows.count { window ->
+                                                    if (!window.isActive) false else {
+                                                        val windowRoot = window.root
+                                                        try { windowRoot?.packageName?.toString() == app.packageName }
+                                                        finally { windowRoot?.recycle() }
+                                                    }
+                                                }
+                                            } finally { windows.forEach { it.recycle() } }
+                                            return "appActive=$appActive activeAppWindows=$activeApp"
+                                        }
+                                        val state = activeState()
+                                        android.util.Log.i(tag,
+                                            "${prefix}before candidates=${candidates.size} enabled=$actionEnabled clickable=${actionable?.isClickable == true} contained=$actionContains bounds=${bounds.left},${bounds.top},${bounds.right},${bounds.bottom} center=$x,$y display=${device.displayWidth}x${device.displayHeight} clickableHits=${clickableHits.size} deleteHits=$deleteHits rootMatches=$rootMatches nativeMatches=$nativeMatches nativeVisible=$nativeVisible nativeBounds=${nativeBounds?.let { "${it.left},${it.top},${it.right},${it.bottom}" } ?: "none"} exactBounds=$exactBounds onScreen=$onScreen untruncated=$untruncated $state")
+                                        check(actionEnabled && actionContains && rootMatches && nativeMatches == 1 &&
+                                            nativeVisible && exactBounds && onScreen && untruncated &&
+                                            clickableHits.size == 1 && deleteHits == 1 &&
+                                            state.startsWith("appActive=true activeAppWindows=1")) {
+                                            "Final delete control is not a verified active app target ($language)"
+                                        }
+                                        // One real pointer dispatch; capture its boolean
+                                        // instead of UiObject2.click()'s void result.
+                                        val dispatched = device.click(x, y)
+                                        val appearedBeforeRefresh = device.wait(Until.hasObject(label(R.string.inventory_delete_confirmation)), 10_000)
+                                        val refreshedAfter = automation.clearCache()
+                                        val appeared = device.wait(Until.hasObject(label(R.string.inventory_delete_confirmation)), 2_000)
+                                        val afterState = activeState()
+                                        val unchanged = db.inventoryDao().getSessionWithUncertainty(finalSettledId) == beforeRow
+                                        android.util.Log.i(tag,
+                                            "${prefix}after dispatched=$dispatched confirmationBeforeRefresh=$appearedBeforeRefresh confirmation=$appeared cacheRefreshed=$refreshedAfter unchanged=$unchanged deleteVisible=${device.hasObject(deleteIcon)} historyVisible=${device.hasObject(label(R.string.history_title))} $afterState")
+                                        check(dispatched && appeared && refreshedAfter && unchanged) {
+                                            "Final delete dispatch did not produce a verified unchanged-row confirmation ($language)"
+                                        }
+                                    }
                                     clicked = true
                                 } else {
                                     device.swipe(device.displayWidth / 2, device.displayHeight * 75 / 100,
@@ -402,7 +502,7 @@ internal object PortableBackupUiFixture {
                     awaitHistoryMarker(protectedMarker)
                     android.util.Log.i("ShelfPulseSyncQA",
                         "history_settlement_${language}_notice_dismissed_before_delete")
-                    confirmHistoryDeletion()
+                    confirmHistoryDeletion(protectedId)
                     val settlementDeleteDeadline = SystemClock.uptimeMillis() + 10_000
                     while ((db.inventoryDao().getSessionById(protectedId) != null || candidate.exists()) &&
                         SystemClock.uptimeMillis() < settlementDeleteDeadline) SystemClock.sleep(100)

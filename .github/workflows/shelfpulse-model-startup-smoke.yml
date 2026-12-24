@@ -2,7 +2,7 @@ name: ShelfPulse Model Startup Smoke
 
 on:
   push:
-    branches: [test/cloud-history-settlement-integrated]
+    branches: [test/cloud-history-delete-diagnostic]
 
 permissions:
   contents: read
@@ -194,7 +194,8 @@ jobs:
           fi
           history_failed=0
           if [[ "${{ github.ref_name }}" != "test/cloud-backup-integrity" &&
-                "${{ github.ref_name }}" != "test/cloud-history-settlement" ]]; then
+                "${{ github.ref_name }}" != "test/cloud-history-settlement" &&
+                "${{ github.ref_name }}" != "test/cloud-history-delete-diagnostic" ]]; then
           # Probe constrained History with one synthetic row before the longer
           # suite. Run both window configurations even if the first fails.
           # Never retain these display overrides for the established fixtures.
@@ -263,6 +264,7 @@ jobs:
           # Retain only dedicated synthetic fixture stage markers even on failure;
           # do not dump unfiltered logs or treat a failed fixture as success.
           grep -E '(backup_history_config_(en|ar)_normal_verified|history_settlement_(en|ar)_cancelled_without_mutation|history_settlement_(en|ar)_notice_dismissed_before_delete|history_settlement_(en|ar)_confirmed_and_protected_verified)$' "$security_proof" || true
+          grep -E 'history_delete_diag_(en|ar)_(cache_refreshed|visible_candidates|before |after )' "$security_proof" || true
           test "$security_failed" = 0
           grep -Fx 'OK (1 test)' "$security_report"
           grep -Fx 'INSTRUMENTATION_CODE: -1' "$security_report"
@@ -281,6 +283,14 @@ jobs:
             done
           done
           echo "Verified bilingual protected deletion and local recipient settlement in History UI"
+          if [[ "${{ github.ref_name }}" == "test/cloud-history-delete-diagnostic" ]]; then
+            for language in en ar; do
+              test "$(grep -c "history_delete_diag_${language}_before " "$security_proof")" = 1
+              test "$(grep -c "history_delete_diag_${language}_after " "$security_proof")" = 1
+            done
+            echo "Verified focused final-delete diagnostic (not full integration)"
+            exit 0
+          fi
           if [[ "${{ github.ref_name }}" == "test/cloud-backup-integrity" ]]; then
             exit 0
           fi
