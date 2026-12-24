@@ -5,6 +5,8 @@ import android.app.Application
 import android.app.LocaleManager
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.Bundle
 import android.os.LocaleList
 import android.os.SystemClock
@@ -15,6 +17,7 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import com.shelfpulse.ai.data.db.InventorySessionEntity
+import com.shelfpulse.ai.data.db.SyncUncertainRecipientEntity
 import com.shelfpulse.ai.data.sync.SyncPreferences
 import com.shelfpulse.ai.ui.MainActivity
 import com.shelfpulse.ai.ui.viewmodel.BackupPhase
@@ -58,6 +61,9 @@ internal object PortableBackupUiFixture {
                 ))
                 check(id > 0)
                 var activity: MainActivity? = null
+                val protectedMarker = "$marker protected-delete"
+                val ordinaryMarker = "$marker local-delete"
+                var protectedPhoto: File? = null
                 try {
                     fun label(resource: Int) = By.text(localized.getString(resource)).pkg(app.packageName)
                     fun await(resource: Int, timeout: Long = 12_000) {
@@ -229,12 +235,110 @@ internal object PortableBackupUiFixture {
                     click(R.string.backup_close)
                     await(R.string.history_title)
                     android.util.Log.i("ShelfPulseSyncQA", "backup_saf_${language}_export_restore_verified")
+
+                    // No extra Activity or build: reuse the actual bilingual
+                    // History harness and isolate exactly one row at a time.
+                    fun awaitHistoryMarker(value: String) {
+                        val selector = By.text(value).pkg(app.packageName)
+                        repeat(8) { attempt ->
+                            if (device.wait(Until.hasObject(selector), 700)) return
+                            // After insertion the LazyColumn may retain the
+                            // previous scroll offset. Search both directions.
+                            val down = attempt < 4
+                            device.swipe(device.displayWidth / 2, device.displayHeight * (if (down) 75 else 30) / 100,
+                                device.displayWidth / 2, device.displayHeight * (if (down) 30 else 75) / 100, 20)
+                            SystemClock.sleep(200)
+                        }
+                        error("History row not reachable ($language)")
+                    }
+                    fun confirmHistoryDeletion() {
+                        val deleteIcon = By.desc(localized.getString(R.string.history_delete_session)).pkg(app.packageName)
+                        var clicked = false
+                        repeat(8) {
+                            if (!clicked) {
+                                val icon = device.wait(Until.findObject(deleteIcon), 800)
+                                if (icon != null && icon.isEnabled && !icon.visibleBounds.isEmpty) {
+                                    icon.click()
+                                    clicked = true
+                                } else {
+                                    device.swipe(device.displayWidth / 2, device.displayHeight * 75 / 100,
+                                        device.displayWidth / 2, device.displayHeight * 30 / 100, 20)
+                                    SystemClock.sleep(200)
+                                }
+                            }
+                        }
+                        check(clicked) { "History delete icon not reachable ($language)" }
+                        await(R.string.inventory_delete_confirmation)
+                        // The dialog title shares the confirm label; choose
+                        // only its actionable button, not the title Text.
+                        val button = device.findObjects(label(R.string.history_delete_session)).mapNotNull { node ->
+                            var action: UiObject2? = node
+                            while (action != null && !action.isClickable) action = action.parent
+                            action?.takeIf { it.isEnabled && !it.visibleBounds.isEmpty }
+                        }.firstOrNull()
+                        requireNotNull(button) { "History delete confirmation unavailable ($language)" }.click()
+                    }
+
+                    // Remove only our completed backup fixture before testing
+                    // a separate unresolved delivery. No worker or HTTP call.
+                    db.inventoryDao().deleteSession(restoredId)
+                    empty()
+                    val protectedId = db.inventoryDao().insertSession(InventorySessionEntity(
+                        timestamp = 43, shelfLocation = protectedMarker, totalCount = 1,
+                        operatorNotes = "Synthetic only", mode = "SNAP_AND_VERIFY", syncStatus = "UNCERTAIN"
+                    ))
+                    val candidate = File(app.filesDir, "session_photos/session_${protectedId}.jpg")
+                    check(candidate.parentFile!!.isDirectory || candidate.parentFile!!.mkdir())
+                    check(candidate.createNewFile())
+                    protectedPhoto = candidate
+                    val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+                    try {
+                        bitmap.eraseColor(Color.BLUE)
+                        candidate.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+                    } finally { bitmap.recycle() }
+                    val bytes = candidate.readBytes()
+                    db.inventoryDao().updatePhotoPath(protectedId, candidate.absolutePath)
+                    db.inventoryDao().insertUncertainRecipient(SyncUncertainRecipientEntity(
+                        protectedId, "fixture-private-key", "fixture-recipient"
+                    ))
+                    val before = requireNotNull(db.inventoryDao().getSessionWithUncertainty(protectedId))
+                    check(before.uncertainRecipients.size == 1)
+                    awaitHistoryMarker(protectedMarker)
+                    confirmHistoryDeletion()
+                    await(R.string.inventory_delete_protected)
+                    check(db.inventoryDao().getSessionWithUncertainty(protectedId) == before)
+                    check(candidate.readBytes().contentEquals(bytes))
+                    check(dao.countRestoreSessions() == 1L && dao.countRestoreUncertainties() == 1L)
+                    click(R.string.btn_close)
+                    check(device.wait(Until.gone(label(R.string.inventory_delete_protected)), 10_000))
+
+                    // Retire only the intentionally synthetic protected row
+                    // after verifying the real application refused deletion.
+                    db.inventoryDao().deleteSession(protectedId)
+                    check(candidate.delete())
+                    protectedPhoto = null
+                    empty()
+                    val ordinaryId = db.inventoryDao().insertSession(InventorySessionEntity(
+                        timestamp = 44, shelfLocation = ordinaryMarker, totalCount = 1,
+                        operatorNotes = "Synthetic only", mode = "SNAP_AND_VERIFY", syncStatus = "LOCAL_ONLY"
+                    ))
+                    awaitHistoryMarker(ordinaryMarker)
+                    confirmHistoryDeletion()
+                    val deadline = SystemClock.uptimeMillis() + 10_000
+                    while (db.inventoryDao().getSessionById(ordinaryId) != null && SystemClock.uptimeMillis() < deadline) {
+                        SystemClock.sleep(100)
+                    }
+                    empty()
+                    check(device.wait(Until.gone(By.text(ordinaryMarker).pkg(app.packageName)), 10_000))
+                    check(!device.hasObject(label(R.string.inventory_delete_protected)))
+                    android.util.Log.i("ShelfPulseSyncQA", "history_delete_${language}_protected_and_local_verified")
                 } finally {
                     activity?.let { current -> instrumentation.runOnMainSync { current.finish() } }
                     // On failure do not clear the database indiscriminately.
-                    dao.captureSessions().filter { it.shelfLocation == marker }.forEach { owned ->
+                    dao.captureSessions().filter { it.shelfLocation in setOf(marker, protectedMarker, ordinaryMarker) }.forEach { owned ->
                         db.inventoryDao().deleteSession(owned.id)
                     }
+                    protectedPhoto?.let { if (it.exists()) check(it.delete()) }
                 }
                 empty()
             }
