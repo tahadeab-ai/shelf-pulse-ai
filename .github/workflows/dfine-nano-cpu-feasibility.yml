@@ -1,0 +1,78 @@
+name: D-FINE Nano isolated CPU feasibility
+
+on:
+  push:
+    branches: [test/cpu-dfine-nano-feasibility]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dfine-nano-cpu-feasibility
+  cancel-in-progress: false
+
+jobs:
+  cpu-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      HF_HUB_OFFLINE: '1'
+      TRANSFORMERS_OFFLINE: '1'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      TOKENIZERS_PARALLELISM: 'false'
+      PYTHONHASHSEED: '13'
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+      CUDA_VISIBLE_DEVICES: ''
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Install pinned CPU feasibility dependencies
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+          python3 -m venv "$RUNNER_TEMP/dfine-cpu-feasibility-venv"
+          py="$RUNNER_TEMP/dfine-cpu-feasibility-venv/bin/python"
+          # Exact CPython3.12 Linux x86_64 CPU wheels verified in official index.
+          "$py" -m pip --disable-pip-version-check install --only-binary=:all: --retries 1 --timeout 45 \
+            --index-url https://download.pytorch.org/whl/cpu \
+            'torch==2.11.0+cpu' 'torchvision==0.26.0+cpu'
+          "$py" -m pip --disable-pip-version-check install --only-binary=:all: --retries 1 --timeout 45 \
+            --index-url https://pypi.org/simple \
+            'transformers==5.9.0' 'huggingface-hub==1.5.0' 'tokenizers==0.22.2' \
+            'numpy==2.2.6' 'scipy==1.17.0' 'Pillow==12.1.1' 'safetensors==0.8.0' \
+            'onnx==1.20.1' 'onnxruntime==1.24.3' 'onnxscript==0.6.2' 'onnx-ir==0.1.15'
+          "$py" -m pip check
+          "$py" -m pip list --format=freeze
+
+      - name: Fetch and validate pinned public COCO checkpoint
+        id: fetch
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/dfine-cpu-feasibility-venv/bin/python" scripts/tests/dfine_nano_cpu_feasibility.py \
+            fetch --model-dir "$RUNNER_TEMP/dfine-nano-coco-public-pinned"
+
+      - name: Synthetic one-class finite backward probe (no optimizer)
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/dfine-cpu-feasibility-venv/bin/python" scripts/tests/dfine_nano_cpu_feasibility.py \
+            backward --model-dir "$RUNNER_TEMP/dfine-nano-coco-public-pinned"
+
+      # Run independently from backward; any failing step still fails this job.
+      - name: Fixed FP32 ONNX export and ORT CPU parity
+        if: always() && steps.fetch.outcome == 'success'
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/dfine-cpu-feasibility-venv/bin/python" scripts/tests/dfine_nano_cpu_feasibility.py \
+            export --model-dir "$RUNNER_TEMP/dfine-nano-coco-public-pinned"
