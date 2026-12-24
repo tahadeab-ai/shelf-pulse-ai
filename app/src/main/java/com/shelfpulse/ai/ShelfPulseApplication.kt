@@ -30,13 +30,17 @@ class ShelfPulseApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         database = ShelfPulseDatabase.getInstance(this)
-        repository = InventoryRepository(database.inventoryDao(), database.productCatalogDao())
+        repository = InventoryRepository(database.inventoryDao(), database.productCatalogDao(), database, filesDir)
         nativeEngine = ShelfPulseNativeEngine()
         val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         applicationScope.launch { SyncPreferences(this@ShelfPulseApplication).readState() }
         applicationScope.launch {
             runCatching { PortableBackupStagingRegistry.reapOrphans(noBackupFilesDir) }
                 .onFailure { Log.w("ShelfPulseBackup", "Private backup staging cleanup incomplete") }
+        }
+        applicationScope.launch {
+            runCatching { repository.reconcileUnreferencedSessionPhotos() }
+                .onFailure { Log.w("ShelfPulseBackup", "Private session photo cleanup incomplete") }
         }
         applicationScope.launch {
             runCatching { RoomPortableInventoryRestore(database, filesDir).reconcileUnreferencedPhotos() }

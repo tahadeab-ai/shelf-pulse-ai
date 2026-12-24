@@ -47,10 +47,6 @@ class HistoryViewModel(
 
     fun deleteSession(sessionId: Long) {
         viewModelScope.launch(Dispatchers.IO) {
-            val session = repository.getSessionById(sessionId)
-            session?.photoPath?.let { path ->
-                SessionPhotoStore.deletePhoto(path)
-            }
             repository.deleteSession(sessionId)
         }
     }

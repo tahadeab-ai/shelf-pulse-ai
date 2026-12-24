@@ -47,6 +47,14 @@ interface InventoryDao {
     @Query("DELETE FROM inventory_sessions WHERE id = :sessionId")
     suspend fun deleteSession(sessionId: Long)
 
+    /** Return only the photo of the row actually deleted in this transaction. */
+    @Transaction
+    suspend fun deleteSessionReturningPhotoPath(sessionId: Long): String? {
+        val row = getSessionById(sessionId) ?: return null
+        deleteSession(sessionId)
+        return row.photoPath
+    }
+
     @Query("UPDATE inventory_sessions SET syncStatus = 'QUEUED', syncConnectionId = :connectionId, syncRecipientLabel = :recipientLabel, syncRevision = syncRevision + 1, lastSyncedAt = NULL WHERE id = :sessionId AND syncStatus = :reviewedStatus AND syncConnectionId IS :reviewedConnectionId AND syncRevision = :reviewedRevision AND syncStatus IN ('LOCAL_ONLY','HELD','FAILED','UNCERTAIN')")
     suspend fun queueForSync(sessionId: Long, connectionId: String, recipientLabel: String, reviewedStatus: String, reviewedConnectionId: String?, reviewedRevision: Long): Int
 
