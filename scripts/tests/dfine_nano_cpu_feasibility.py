@@ -236,6 +236,88 @@ def backward_smoke(directory):
     print("DFINE_SYNTHETIC_BACKWARD_ONLY_PASSED", flush=True)
 
 
+def frozen_backbone_smoke(directory):
+    """Prove upstream loader's native constants and exact V10-style gradient scope."""
+    import torch
+
+    model, processor = setup(directory)
+    cap_fixture()
+    names = dict(model.named_parameters())
+    loaded_frozen = {n for n, p in names.items() if not p.requires_grad}
+    constants = {"model.decoder.reg_scale": model.config.reg_scale,
+                 "model.decoder.up": model.config.up}
+    backbone_names = {n for n in names if n.startswith("model.backbone.")}
+    require(backbone_names and set(constants).issubset(names), "Unexpected D-FINE parameter layout")
+    expected_frozen = backbone_names | set(constants)
+    print("DFINE_LOADED_FROZEN_PARAMETERS",
+          [(n, tuple(names[n].shape), names[n].numel()) for n in sorted(loaded_frozen)], flush=True)
+    print("DFINE_LOADED_NATIVE_CONSTANTS",
+          {n: {"shape": tuple(names[n].shape), "dtype": str(names[n].dtype),
+               "requires_grad": names[n].requires_grad, "loaded_value": names[n].detach().tolist(),
+               "config_value": float(v)} for n, v in constants.items()}, flush=True)
+    require(loaded_frozen <= expected_frozen, f"Unexpected previously frozen parameters: {loaded_frozen - expected_frozen}")
+    # Transformers 5.9.0 core_model_loading.set_param_for_module wraps loaded
+    # floating tensors with requires_grad=True, even when the architecture
+    # declared them false. Verify the exact upstream scalar values, preserving
+    # their loaded contents and restoring only the documented nontrainability.
+    constant_values = {}
+    for n, value in constants.items():
+        p = names[n]
+        require(p.shape == (1,) and p.dtype == torch.float32
+                and torch.equal(p.detach(), torch.full_like(p, float(value))),
+                f"Native constant differs from pinned config: {n}")
+        constant_values[n] = p.detach().clone()
+        p.requires_grad_(False)
+    backbone = model.model.backbone
+    backbone.requires_grad_(False)
+    model.train()
+    backbone.eval()
+    frozen = {n: p for n, p in names.items() if not p.requires_grad}
+    trainable = {n: p for n, p in names.items() if p.requires_grad}
+    require(set(frozen) == expected_frozen, f"Wrong final frozen set: {set(frozen) ^ expected_frozen}")
+    require(all(p.requires_grad for p in model.model.encoder_input_proj.parameters())
+            and all(p.requires_grad or n in constants for n, p in names.items()
+                    if n.startswith("model.decoder.")), "Learned decoder/projection frozen")
+    heads = {n for n in trainable if CLASS_KEY.fullmatch(n)}
+    require(bool(heads) and heads < set(trainable), "Missing trainable heads or non-heads")
+    counts = {"all": sum(p.numel() for p in names.values()),
+              "trainable": sum(p.numel() for p in trainable.values()),
+              "frozen": sum(p.numel() for p in frozen.values()),
+              "backbone": sum(names[n].numel() for n in backbone_names),
+              "intrinsic_constants": sum(names[n].numel() for n in constants)}
+    print("DFINE_EXACT_FROZEN_SCOPE_VERIFIED", counts, sorted(constants), flush=True)
+    frozen_snapshot = {n: v.detach().clone() for n, v in backbone.state_dict().items()}
+    batch = pixels(processor, (0, 1))
+    cases = (("all_empty", [target([]), target([])]),
+             ("mixed", [target([[0.30, 0.35, 0.18, 0.20],
+                                [0.72, 0.61, 0.12, 0.24]]), target([])]))
+    for label, pair in cases:
+        model.zero_grad(set_to_none=True)
+        losses = []
+        for index, item in enumerate(pair):
+            validate_targets([item])
+            out = model(pixel_values=batch[index:index + 1], labels=[item])
+            require(out.loss is not None and out.loss.ndim == 0 and out.loss.requires_grad
+                    and torch.isfinite(out.loss) and bool(out.loss_dict)
+                    and all(torch.isfinite(torch.as_tensor(v)).all() for v in out.loss_dict.values()),
+                    f"Invalid singleton loss: {label}/{index}")
+            losses.append(float(out.loss.detach()))
+            (out.loss / len(pair)).backward()
+            del out
+        require(all(p.grad is None for p in frozen.values()), "Frozen gradient appeared")
+        require(all(torch.isfinite(p.grad).all() for p in trainable.values() if p.grad is not None),
+                "Nonfinite accumulated gradient")
+        nonzero = {n for n, p in trainable.items() if p.grad is not None and bool(p.grad.ne(0).any())}
+        require(nonzero & heads and nonzero - heads, "No class/non-head accumulated gradient")
+        require(any(p.grad is not None and bool(p.grad.ne(0).any()) for p in model.class_embed.parameters()),
+                "No decoder class gradient")
+        require(all(torch.equal(v, backbone.state_dict()[n]) for n, v in frozen_snapshot.items()),
+                "Frozen backbone contents changed")
+        require(all(torch.equal(v, names[n]) for n, v in constant_values.items()), "Native constant changed")
+        print("DFINE_FROZEN_SINGLETON_PAIR_FINITE", label, losses, len(nonzero), flush=True)
+    print("DFINE_FROZEN_SCOPE_AND_ACCUMULATION_PASSED", flush=True)
+
+
 def check_outputs(logits, boxes):
     import numpy as np
 
@@ -410,7 +492,7 @@ def export_smoke(directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("fetch", "backward", "export"))
+    parser.add_argument("mode", choices=("fetch", "backward", "export", "freeze"))
     parser.add_argument("--model-dir", required=True, type=Path)
     args = parser.parse_args()
     os.environ["HF_HUB_OFFLINE"] = "1"
@@ -420,6 +502,8 @@ def main():
         fetch(args.model_dir)
     elif args.mode == "backward":
         backward_smoke(args.model_dir)
+    elif args.mode == "freeze":
+        frozen_backbone_smoke(args.model_dir)
     else:
         export_smoke(args.model_dir)
 

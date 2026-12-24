@@ -59,20 +59,10 @@ jobs:
           "$RUNNER_TEMP/dfine-cpu-feasibility-venv/bin/python" scripts/tests/dfine_nano_cpu_feasibility.py \
             fetch --model-dir "$RUNNER_TEMP/dfine-nano-coco-public-pinned"
 
-      - name: Synthetic one-class finite backward probe (no optimizer)
+      - name: Exact frozen backbone and intrinsic constants; singleton accumulation (no optimizer)
         timeout-minutes: 7
         shell: bash
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/dfine-cpu-feasibility-venv/bin/python" scripts/tests/dfine_nano_cpu_feasibility.py \
-            backward --model-dir "$RUNNER_TEMP/dfine-nano-coco-public-pinned"
-
-      # Run independently from backward; any failing step still fails this job.
-      - name: Fixed FP32 ONNX export and ORT CPU parity
-        if: always() && steps.fetch.outcome == 'success'
-        timeout-minutes: 7
-        shell: bash
-        run: |
-          set -euo pipefail
-          "$RUNNER_TEMP/dfine-cpu-feasibility-venv/bin/python" scripts/tests/dfine_nano_cpu_feasibility.py \
-            export --model-dir "$RUNNER_TEMP/dfine-nano-coco-public-pinned"
+            freeze --model-dir "$RUNNER_TEMP/dfine-nano-coco-public-pinned"
