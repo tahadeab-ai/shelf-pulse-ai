@@ -6,6 +6,7 @@ import com.shelfpulse.ai.data.db.ShelfPulseDatabase
 import com.shelfpulse.ai.data.storage.OwnedSessionPhotoFiles
 import java.io.File
 
+import com.shelfpulse.ai.data.db.SessionDeletionOutcome
 import com.shelfpulse.ai.data.db.InventoryDao
 import com.shelfpulse.ai.data.db.InventorySessionEntity
 import com.shelfpulse.ai.data.db.InventorySessionWithUncertainty
@@ -114,14 +115,16 @@ class InventoryRepository(
     suspend fun getSessionById(sessionId: Long): InventorySession? =
         dao.getSessionWithUncertainty(sessionId)?.toDomain()
 
-    suspend fun deleteSession(sessionId: Long) {
+    suspend fun deleteSession(sessionId: Long): SessionDeletionOutcome =
         processInventorySnapshotFence.withStableInventory {
             // Commit the row (and its cascade) first. If the process stops or
             // cleanup fails afterward, an orphan is safe; a linked missing
             // photo would instead make every subsequent backup fail.
-            val path = dao.deleteSessionReturningPhotoPath(sessionId) ?: return@withStableInventory
-            val database = photoCleanupDatabase ?: return@withStableInventory
-            val root = privateFilesDir ?: return@withStableInventory
+            val result = dao.deleteSessionReturningPhotoPath(sessionId)
+            if (result.outcome != SessionDeletionOutcome.DELETED) return@withStableInventory result.outcome
+            val path = result.photoPath ?: return@withStableInventory result.outcome
+            val database = photoCleanupDatabase ?: return@withStableInventory result.outcome
+            val root = privateFilesDir ?: return@withStableInventory result.outcome
             try {
                 database.withTransaction {
                     OwnedSessionPhotoFiles.removeIfUnreferenced(root, path, sessionId) {
@@ -136,8 +139,8 @@ class InventoryRepository(
                 // destructive row operation based on a cleanup failure.
                 android.util.Log.w("ShelfPulseBackup", "Deleted session photo cleanup incomplete")
             }
+            result.outcome
         }
-    }
 
     /** Reclaim only regular, owned normal-capture photos proven unreferenced. */
     internal suspend fun reconcileUnreferencedSessionPhotos() {
@@ -149,7 +152,7 @@ class InventoryRepository(
                 val references = readBoundedRestorePhotoReferences(
                     referenceDao::photoReferenceBudget, referenceDao::photoReferencePaths
                 )
-                OwnedSessionPhotoFiles.reconcileNormal(root) { it in references }
+                OwnedSessionPhotoFiles.reconcileNormal(root, { dao.getSessionById(it) != null }) { it in references }
             }
         }
     }

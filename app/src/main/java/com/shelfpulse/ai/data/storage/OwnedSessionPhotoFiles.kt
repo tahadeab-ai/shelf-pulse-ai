@@ -44,7 +44,7 @@ internal object OwnedSessionPhotoFiles {
         if (!isReferenced(photoPath)) Files.deleteIfExists(path)
     }
 
-    suspend fun reconcileNormal(filesDir: File, isReferenced: suspend (String) -> Boolean) {
+    suspend fun reconcileNormal(filesDir: File, isSessionPresent: suspend (Long) -> Boolean, isReferenced: suspend (String) -> Boolean) {
         val directory = root(filesDir).resolve("session_photos")
         if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) return
         require(Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
@@ -52,7 +52,14 @@ internal object OwnedSessionPhotoFiles {
         }
         Files.newDirectoryStream(directory).use { entries ->
             for (entry in entries) {
-                removeIfUnreferenced(filesDir, entry.toAbsolutePath().toString(), isReferenced = isReferenced)
+                // A committed capture row can survive process death between
+                // writing its normal photo and attaching photoPath. Keep the
+                // only candidate bytes whenever that local identity still exists.
+                val name = entry.fileName.toString()
+                if (!isPhotoName(name) || !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) continue
+                val id = requireNotNull(name.removePrefix("session_").removeSuffix(".jpg").toLongOrNull())
+                if (isSessionPresent(id)) continue
+                removeIfUnreferenced(filesDir, entry.toAbsolutePath().toString(), id, isReferenced)
             }
         }
     }

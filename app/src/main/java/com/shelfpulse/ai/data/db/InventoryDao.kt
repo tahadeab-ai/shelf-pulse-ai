@@ -3,6 +3,10 @@ package com.shelfpulse.ai.data.db
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 
+enum class SessionDeletionOutcome { DELETED, PROTECTED, MISSING }
+
+data class SessionDeletionResult(val outcome: SessionDeletionOutcome, val photoPath: String? = null)
+
 @Dao
 interface InventoryDao {
 
@@ -47,12 +51,16 @@ interface InventoryDao {
     @Query("DELETE FROM inventory_sessions WHERE id = :sessionId")
     suspend fun deleteSession(sessionId: Long)
 
-    /** Return only the photo of the row actually deleted in this transaction. */
+    // Atomic with the worker's revision/status claim and unresolved-recipient insert.
+    @Query("DELETE FROM inventory_sessions WHERE id = :sessionId AND syncStatus NOT IN ('SENDING','UNCERTAIN') AND NOT EXISTS (SELECT 1 FROM sync_uncertain_recipients WHERE sessionId = :sessionId)")
+    suspend fun deleteReconciledSession(sessionId: Long): Int
+
+    /** Return only the photo of a row actually deleted, never a protected ledger. */
     @Transaction
-    suspend fun deleteSessionReturningPhotoPath(sessionId: Long): String? {
-        val row = getSessionById(sessionId) ?: return null
-        deleteSession(sessionId)
-        return row.photoPath
+    suspend fun deleteSessionReturningPhotoPath(sessionId: Long): SessionDeletionResult {
+        val row = getSessionById(sessionId) ?: return SessionDeletionResult(SessionDeletionOutcome.MISSING)
+        if (deleteReconciledSession(sessionId) != 1) return SessionDeletionResult(SessionDeletionOutcome.PROTECTED)
+        return SessionDeletionResult(SessionDeletionOutcome.DELETED, row.photoPath)
     }
 
     @Query("UPDATE inventory_sessions SET syncStatus = 'QUEUED', syncConnectionId = :connectionId, syncRecipientLabel = :recipientLabel, syncRevision = syncRevision + 1, lastSyncedAt = NULL WHERE id = :sessionId AND syncStatus = :reviewedStatus AND syncConnectionId IS :reviewedConnectionId AND syncRevision = :reviewedRevision AND syncStatus IN ('LOCAL_ONLY','HELD','FAILED','UNCERTAIN')")

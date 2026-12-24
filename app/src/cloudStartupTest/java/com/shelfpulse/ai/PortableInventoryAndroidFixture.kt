@@ -38,6 +38,7 @@ internal object PortableInventoryAndroidFixture {
     suspend fun verify(app: Context) = withContext(Dispatchers.IO) {
         check(app.packageName == "com.shelfpulse.ai.emulator")
         verifyPendingPhotoFence(app)
+        verifyInterruptedPhotoAndProtectedDeletion(app)
         val root = Files.createTempDirectory(app.noBackupFilesDir.toPath(), "portable-qa-").toFile()
         val sourceFiles = File(root, "source-files").apply { mkdir() }
         val targetFiles = File(root, "target-files").apply { mkdir() }
@@ -192,6 +193,57 @@ internal object PortableInventoryAndroidFixture {
             passphrase.fill('\u0000')
             source.close()
             target.close()
+            check(root.deleteRecursively())
+        }
+    }
+
+    /** Real isolated Room claim/delete order and startup normal-file preservation. */
+    private suspend fun verifyInterruptedPhotoAndProtectedDeletion(app: Context) {
+        val root = Files.createTempDirectory(app.noBackupFilesDir.toPath(), "portable-delete-qa-").toFile()
+        val db = Room.inMemoryDatabaseBuilder(app, ShelfPulseDatabase::class.java).build()
+        try {
+            val dao = db.inventoryDao()
+            val repository = InventoryRepository(dao, db.productCatalogDao(), db, root)
+            val id = dao.insertSession(InventorySessionEntity(
+                timestamp = 1, shelfLocation = "Synthetic interrupted", totalCount = 1,
+                operatorNotes = "", mode = "SNAP", syncStatus = "HELD"
+            ))
+            val normal = File(root, "session_photos").apply { check(mkdir()) }
+            val pending = File(normal, "session_${id}.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val orphan = File(normal, "session_999999.jpg").apply { writeBytes(byteArrayOf(8)) }
+            repository.reconcileUnreferencedSessionPhotos()
+            assertArrayEquals(byteArrayOf(1, 2, 3), pending.readBytes())
+            assertFalse(orphan.exists())
+            assertNull(dao.getSessionById(id)?.photoPath)
+            assertTrue(RoomPortableInventoryCapture(db).captureRows().sourcePhotos.isEmpty())
+
+            fun fixture(status: String) = InventorySessionEntity(timestamp = 2, shelfLocation = "Synthetic delivery",
+                totalCount = 1, operatorNotes = "", mode = "SNAP", syncStatus = status,
+                syncConnectionId = "fixture-binding", syncRecipientLabel = "fixture-recipient")
+            val sending = dao.insertSession(fixture("QUEUED"))
+            assertEquals(1, dao.claimQueuedSync(sending, "fixture-binding", "fixture-recipient", 0))
+            assertEquals(SessionDeletionOutcome.PROTECTED, repository.deleteSession(sending))
+            assertEquals("SENDING", dao.getSessionById(sending)?.syncStatus)
+            assertEquals(1, dao.finishBoundSync(sending, "fixture-binding", 1, "UNCERTAIN", null))
+            assertEquals(SessionDeletionOutcome.PROTECTED, repository.deleteSession(sending))
+            val uncertain = requireNotNull(dao.getSessionWithUncertainty(sending))
+            assertEquals(1, uncertain.uncertainRecipients.size)
+            // The earlier ledger survives another successful delivery.
+            assertEquals(1, dao.queueForSync(sending, "new-binding", "new-recipient", "UNCERTAIN", "fixture-binding", 2))
+            assertEquals(1, dao.claimQueuedSync(sending, "new-binding", "new-recipient", 3))
+            assertEquals(1, dao.finishBoundSync(sending, "new-binding", 4, "SYNCED", 9))
+            assertEquals(SessionDeletionOutcome.PROTECTED, repository.deleteSession(sending))
+            assertEquals(1, dao.getSessionWithUncertainty(sending)?.uncertainRecipients?.size)
+
+            // Deletion first wins the same DB ownership boundary; a stale
+            // queued worker cannot acquire a row that no longer exists.
+            val queued = dao.insertSession(fixture("QUEUED"))
+            assertEquals(SessionDeletionOutcome.DELETED, repository.deleteSession(queued))
+            assertEquals(0, dao.claimQueuedSync(queued, "fixture-binding", "fixture-recipient", 0))
+            assertEquals(SessionDeletionOutcome.MISSING, repository.deleteSession(queued))
+            android.util.Log.i("ShelfPulseSyncQA", "portable_interrupted_photo_delete_ownership_verified")
+        } finally {
+            db.close()
             check(root.deleteRecursively())
         }
     }
