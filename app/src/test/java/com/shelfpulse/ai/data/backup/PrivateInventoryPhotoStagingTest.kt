@@ -113,4 +113,36 @@ class PrivateInventoryPhotoStagingTest {
         }
         assertEquals(0, root(base).listFiles()!!.size)
     }
+
+    @Test fun failedPrivateDisposalSignalsOwnerBeforeSanitizedFailureReturns() {
+        val base = temp.newFolder()
+        val passphrase = "fixture passphrase for archive".toCharArray()
+        var failureSignals = 0
+        var obstruction: File? = null
+        // Inject a nonempty child which real staging cleanup must not recurse into.
+        // This is confined to the test directory; no user or inventory files touched.
+        val input = object : java.io.InputStream() {
+            override fun read(): Int {
+                val operation = root(base).listFiles()!!.single()
+                obstruction = File(operation, "unexpected").apply {
+                    check(mkdir())
+                    File(this, "keep").writeText("fixture")
+                }
+                throw java.io.IOException("Synthetic source read failure")
+            }
+        }
+        try {
+            expectRejection {
+                PortableInventoryImport.prepareInPrivateRoot(base, input, passphrase,
+                    onCleanupFailure = { failureSignals++ }, checkCancelled = {}).close()
+            }
+            assertEquals(1, failureSignals)
+            assertTrue(requireNotNull(obstruction).isDirectory)
+        } finally {
+            passphrase.fill('\u0000')
+            obstruction?.deleteRecursively()
+            PortableBackupStagingRegistry.reapOrphans(base)
+        }
+        assertTrue(root(base).listFiles()!!.isEmpty())
+    }
 }

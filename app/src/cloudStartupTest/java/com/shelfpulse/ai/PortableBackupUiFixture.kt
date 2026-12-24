@@ -1,10 +1,14 @@
 package com.shelfpulse.ai
 
+import android.app.Activity
+import android.app.Application
 import android.app.LocaleManager
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Bundle
 import android.os.LocaleList
 import android.os.SystemClock
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
@@ -13,6 +17,11 @@ import androidx.test.uiautomator.Until
 import com.shelfpulse.ai.data.db.InventorySessionEntity
 import com.shelfpulse.ai.data.sync.SyncPreferences
 import com.shelfpulse.ai.ui.MainActivity
+import com.shelfpulse.ai.ui.viewmodel.BackupPhase
+import com.shelfpulse.ai.ui.viewmodel.PortableBackupViewModel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
+import java.io.File
 import java.util.UUID
 
 /** Real offline SAF UI, exclusively in the fresh disposable cloud emulator. */
@@ -73,6 +82,52 @@ internal object PortableBackupUiFixture {
                         }
                         error("Backup action unavailable: $resource ($language)")
                     }
+                    // Deliberately force same-process Activity recreation. The
+                    // manifest handles physical orientation changes separately, so
+                    // this is a stronger owner-recreation check, not a rotation claim.
+                    suspend fun recreateReady(phase: BackupPhase, action: Int, stagingRoot: String) {
+                        val previous = requireNotNull(activity)
+                        val recreated = CompletableDeferred<MainActivity>()
+                        lateinit var retained: PortableBackupViewModel
+                        lateinit var previousState: com.shelfpulse.ai.ui.viewmodel.BackupState
+                        fun stageIdentity(): List<String> = File(app.noBackupFilesDir, stagingRoot)
+                            .listFiles().orEmpty().filter { it.isDirectory }.map { it.name }.sorted()
+                        val stagingBefore = stageIdentity()
+                        check(stagingBefore.size == 1) { "Expected one active private stage for $phase" }
+                        val callbacks = object : Application.ActivityLifecycleCallbacks {
+                            override fun onActivityCreated(a: Activity, state: Bundle?) {}
+                            override fun onActivityStarted(a: Activity) {}
+                            override fun onActivityResumed(a: Activity) {
+                                if (a is MainActivity && a !== previous) recreated.complete(a)
+                            }
+                            override fun onActivityPaused(a: Activity) {}
+                            override fun onActivityStopped(a: Activity) {}
+                            override fun onActivitySaveInstanceState(a: Activity, state: Bundle) {}
+                            override fun onActivityDestroyed(a: Activity) {}
+                        }
+                        val next = try {
+                            instrumentation.runOnMainSync {
+                                retained = ViewModelProvider(previous)[PortableBackupViewModel::class.java]
+                                previousState = retained.state.value
+                                check(previousState.phase == phase)
+                                check(previousState.counts?.sessions == 1)
+                                app.registerActivityLifecycleCallbacks(callbacks)
+                                previous.recreate()
+                            }
+                            withTimeout(15_000) { recreated.await() }
+                        } finally {
+                            instrumentation.runOnMainSync { app.unregisterActivityLifecycleCallbacks(callbacks) }
+                        }
+                        activity = next
+                        check(next !== previous)
+                        await(action, 15_000)
+                        instrumentation.runOnMainSync {
+                            check(ViewModelProvider(next)[PortableBackupViewModel::class.java] === retained)
+                            check(retained.state.value == previousState)
+                        }
+                        check(stageIdentity() == stagingBefore) { "Private stage changed during recreation" }
+                        android.util.Log.i("ShelfPulseSyncQA", "backup_recreate_${language}_${phase.name}_same_owner")
+                    }
                     fun passwordFields(expected: Int): List<UiObject2> {
                         val selector = By.clazz("android.widget.EditText").pkg(app.packageName)
                         check(device.wait(Until.hasObject(selector), 5_000))
@@ -125,6 +180,8 @@ internal object PortableBackupUiFixture {
                     fillPasswords(2)
                     click(R.string.backup_prepare_export)
                     await(R.string.backup_save_new, 25_000)
+                    recreateReady(BackupPhase.EXPORT_READY, R.string.backup_save_new, "inventory_export_staging")
+                    check(dao.countRestoreSessions() == 1L)
                     // CreateDocument cancellation retains the encrypted private handle.
                     click(R.string.backup_save_new)
                     pickerPackage()
@@ -153,7 +210,9 @@ internal object PortableBackupUiFixture {
                     fillPasswords(1)
                     click(R.string.backup_authenticate)
                     await(R.string.backup_confirm_restore, 25_000)
-                    // Authentication and preview alone cannot mutate the database.
+                    // Authentication and Activity recreation of the preview cannot mutate the database.
+                    empty()
+                    recreateReady(BackupPhase.RESTORE_READY, R.string.backup_confirm_restore, "inventory_restore_staging")
                     empty()
                     click(R.string.backup_confirm_restore)
                     await(R.string.backup_restore_complete, 20_000)
