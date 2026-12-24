@@ -2,7 +2,7 @@ name: ShelfPulse Model Startup Smoke
 
 on:
   push:
-    branches: [test/cloud-video-tracker-ownership, test/cloud-history-large-font]
+    branches: [test/cloud-video-tracker-ownership, test/cloud-history-large-font, test/cloud-backup-integrity]
 
 permissions:
   contents: read
@@ -144,13 +144,14 @@ jobs:
           adb shell pm grant "$app" android.permission.CAMERA
           adb shell input keyevent 82
           adb install --no-streaming app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          history_failed=0
+          if [[ "${{ github.ref_name }}" != "test/cloud-backup-integrity" ]]; then
           # Probe constrained History with one synthetic row before the longer
           # suite. Run both window configurations even if the first fails.
           # Never retain these display overrides for the established fixtures.
           adb shell settings put system font_scale 2.0
           adb shell settings put system accelerometer_rotation 0
           adb shell wm size 320x640
-          history_failed=0
           for orientation in portrait landscape; do
             adb shell am force-stop "$app"
             if [[ "$orientation" == portrait ]]; then
@@ -197,18 +198,30 @@ jobs:
             echo "Verified History only (not the integrated smoke suite)"
             exit 0
           fi
+          fi
           # Isolated offline Keystore, explicit revoke, v6->v7 DB migration,
           # and durable binding fixture. No actual ERP/webhook call.
           adb logcat -c
           security_report="$RUNNER_TEMP/shelfpulse-security-report.txt"
-          timeout 180 "$adb_bin" -s "$serial" shell am instrument -w -r \
+          timeout 240 "$adb_bin" -s "$serial" shell am instrument -w -r \
             -e class com.shelfpulse.ai.SyncSecurityFixtureTest \
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$security_report"
           grep -Fx 'OK (1 test)' "$security_report"
           grep -Fx 'INSTRUMENTATION_CODE: -1' "$security_report"
-          test "$(adb logcat -d -v brief -s ShelfPulseSyncQA:I | grep -c 'secure_sync_fixture_passed$')" = 1
-          echo 'Verified actual Keystore/revocation/migration and bound queue on isolated offline emulator'
+          security_proof="$RUNNER_TEMP/shelfpulse-security-proof.txt"
+          adb logcat -d -v brief -s ShelfPulseSyncQA:I > "$security_proof"
+          for marker in portable_pending_photo_capture_fence_verified portable_startup_orphan_helper_verified secure_sync_fixture_passed; do
+            test "$(grep -c "${marker}$" "$security_proof")" = 1
+            grep "${marker}$" "$security_proof"
+          done
+          echo 'Verified actual Keystore/revocation/migration, bound queue, pending-photo capture fence and startup orphan reconciliation helper on isolated offline emulator'
           adb shell am force-stop "$app"
+          # Dedicated backup branch runs the existing security/Room/JCA
+          # contract only. The integrated branch below still runs every
+          # original History and native/UI fixture and requires all markers.
+          if [[ "${{ github.ref_name }}" == "test/cloud-backup-integrity" ]]; then
+            exit 0
+          fi
           # Small pre-generated, solid-gray test-only H.264 clips (no audio).
           # Verify exact bytes instead of relying on an uninstalled FFmpeg.
           printf '%s  %s\n' 5e1001e10e4d9307f8c85caea94f8e861eeccbbcc2be542560d37fdb4a45a649 cloud-test-fixtures/synthetic-short.mp4 881219de824d562e364c2dc976f7cbc214beff1b070790644bdb4aa77b67a0fd cloud-test-fixtures/synthetic-long.mp4 | sha256sum -c -

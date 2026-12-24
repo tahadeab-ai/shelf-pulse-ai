@@ -1,21 +1,43 @@
 package com.shelfpulse.ai
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import androidx.room.Room
 import com.shelfpulse.ai.data.backup.*
 import com.shelfpulse.ai.data.db.*
+import com.shelfpulse.ai.data.repository.InventoryRepository
+import com.shelfpulse.ai.data.repository.processCatalogWriteFence
+import com.shelfpulse.ai.nativebridge.ShelfPulseNativeEngine
+import com.shelfpulse.ai.ui.viewmodel.PhotoScanStatus
+import com.shelfpulse.ai.ui.viewmodel.SnapVerifyUiState
+import com.shelfpulse.ai.ui.viewmodel.SnapVerifyViewModel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
+import java.util.UUID
 
 /** Isolated actual Android Room and JCA fixture, never the installed inventory. */
 internal object PortableInventoryAndroidFixture {
     suspend fun verify(app: Context) = withContext(Dispatchers.IO) {
         check(app.packageName == "com.shelfpulse.ai.emulator")
+        verifyPendingPhotoFence(app)
         val root = Files.createTempDirectory(app.noBackupFilesDir.toPath(), "portable-qa-").toFile()
         val sourceFiles = File(root, "source-files").apply { mkdir() }
         val targetFiles = File(root, "target-files").apply { mkdir() }
@@ -71,6 +93,10 @@ internal object PortableInventoryAndroidFixture {
             assertEquals(0L, targetDao.countRestoreSessions())
             assertEquals(0L, targetDao.countRestoreRecords())
 
+            // Startup helper must not allocate a missing photo namespace.
+            assertFalse(File(targetFiles, RestoredInventoryPhotoFolder.ROOT_NAME).exists())
+            RoomPortableInventoryRestore(target, targetFiles).reconcileUnreferencedPhotos()
+            assertFalse(File(targetFiles, RestoredInventoryPhotoFolder.ROOT_NAME).exists())
             val captured = RoomPortableInventoryCapture(source).captureRows()
             assertEquals(listOf(12L, 21L), captured.sessions.map { it.id })
             assertTrue(captured.sessions.first().priorDeliveryPossible)
@@ -152,6 +178,7 @@ internal object PortableInventoryAndroidFixture {
                     assertEquals(1, it.photos)
                 }
                 android.util.Log.i("ShelfPulseSyncQA", "portable_restore_fresh_local_identity_verified")
+                verifyRestoreOrphanReconciliation(target, targetFiles, newPhoto, originalPhoto)
             }
             assertArrayEquals(originalPhoto, photo.readBytes())
             // Existing capture row with missing photo must fail export entirely.
@@ -168,4 +195,177 @@ internal object PortableInventoryAndroidFixture {
             check(root.deleteRecursively())
         }
     }
+
+    /** Actual Snap save/capture concurrency; the READY bitmap is a synthetic
+     * review fixture, not a claim of native inference or camera accuracy. */
+    private suspend fun verifyPendingPhotoFence(app: Context) = coroutineScope {
+        val root = Files.createTempDirectory(app.noBackupFilesDir.toPath(), "portable-pending-photo-qa-").toFile()
+        val files = File(root, "files").apply { check(mkdir()) }
+        val stage = File(root, "staging").apply { check(mkdir()) }
+        val db = Room.inMemoryDatabaseBuilder(app, ShelfPulseDatabase::class.java).build()
+        // The real SessionPhotoStore only sees the isolated private root.
+        val photoContext = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File = files
+        }
+        val bitmap = Bitmap.createBitmap(24, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+        val barcode = "fixture-pending-${UUID.randomUUID()}"
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val captureEntered = CompletableDeferred<Unit>()
+        val saveDone = CompletableDeferred<Long>()
+        val passphrase = "synthetic pending photo fixture".toCharArray()
+        var admitted = false
+        var vm: SnapVerifyViewModel? = null
+        var captureJob: Deferred<CapturedInventoryRows>? = null
+        // The real catalog process fence is independent of the inventory
+        // snapshot fence. Hold before Snap confirmation so the actual row
+        // transaction completes, then the save waits before photo linking.
+        val catalogHold = async(Dispatchers.IO) {
+            processCatalogWriteFence.commit(barcode, processCatalogWriteFence.confirm()) {
+                entered.complete(Unit)
+                release.await()
+            }
+        }
+        try {
+            withTimeout(5_000) { entered.await() }
+            withContext(Dispatchers.Main) {
+                val owner = SnapVerifyViewModel(ShelfPulseNativeEngine(),
+                    InventoryRepository(db.inventoryDao(), db.productCatalogDao()))
+                vm = owner
+                @Suppress("UNCHECKED_CAST")
+                val state = SnapVerifyViewModel::class.java.getDeclaredField("_uiState")
+                    .apply { isAccessible = true }.get(owner) as MutableStateFlow<SnapVerifyUiState>
+                state.value = SnapVerifyUiState(generation = 1L, capturedBitmap = bitmap,
+                    scanStatus = PhotoScanStatus.READY)
+                owner.addManualMarker(0.5f, 0.5f)
+                owner.linkSku(barcode, "Synthetic review", "", 1, 1.0)
+                admitted = owner.saveSession("QA pending photo", "", initialSyncStatus = "HELD",
+                    context = photoContext) { saveDone.complete(it) }
+                check(admitted)
+            }
+            val dao = db.portableInventoryDao()
+            // Observe a real committed Room row and record before release.
+            val row = withTimeout(10_000) {
+                var pending = dao.captureSessions().singleOrNull()
+                while (pending == null) {
+                    delay(25)
+                    pending = dao.captureSessions().singleOrNull()
+                }
+                requireNotNull(pending)
+            }
+            assertEquals("QA pending photo", row.shelfLocation)
+            assertNull(row.photoPath)
+            assertEquals(1L, dao.countRestoreRecords())
+            assertFalse(saveDone.isCompleted)
+            assertFalse(File(files, "session_photos/session_${row.id}.jpg").exists())
+
+            // UNDISPATCHED starts the actual production capture in this IO
+            // scope before returning, until it suspends on the held fence.
+            val capture = async(start = CoroutineStart.UNDISPATCHED) {
+                captureEntered.complete(Unit)
+                RoomPortableInventoryCapture(db).captureRows()
+            }
+            captureJob = capture
+            withTimeout(2_000) { captureEntered.await() }
+            assertFalse("Capture must wait while a confirmed photo is not linked",
+                withTimeoutOrNull(1_000) { capture.await(); true } ?: false)
+            assertFalse(capture.isCompleted)
+            // Room itself is available: a separate direct read still observes
+            // the pending row. The production capture must not expose it yet.
+            val stillPending = withTimeout(3_000) { dao.captureSessions().single() }
+            assertEquals(row.id, stillPending.id)
+            assertNull(stillPending.photoPath)
+            assertFalse(saveDone.isCompleted)
+
+            release.complete(Unit)
+            assertTrue(withTimeout(5_000) { catalogHold.await() })
+            val savedId = withTimeout(10_000) { saveDone.await() }
+            assertEquals(row.id, savedId)
+            val captured = withTimeout(10_000) { capture.await() }
+            val photoPath = requireNotNull(captured.sourcePhotos[savedId])
+            assertTrue(captured.sessions.single().hasPhoto)
+            assertEquals(savedId, captured.records.single().sessionId)
+            val actual = File(photoPath)
+            assertEquals(File(files, "session_photos/session_${savedId}.jpg").canonicalFile, actual.canonicalFile)
+            val photoBytes = actual.readBytes()
+            assertTrue(photoBytes.isNotEmpty())
+            requireNotNull(BitmapFactory.decodeByteArray(photoBytes, 0, photoBytes.size)).let { decoded ->
+                try {
+                    assertEquals(bitmap.width, decoded.width)
+                    assertEquals(bitmap.height, decoded.height)
+                } finally { decoded.recycle() }
+            }
+            val archive = RoomPortableInventoryExport(db, files, stage).prepare(passphrase).use {
+                assertEquals(1, it.photos)
+                ByteArrayOutputStream().also { output -> it.copyTo(output) }.toByteArray()
+            }
+            PortableInventoryImport.prepareInPrivateRoot(stage, ByteArrayInputStream(archive), passphrase).use {
+                assertEquals(savedId, it.snapshot.photos.single().sessionId)
+                it.openPhoto(savedId, {}).use { restored -> assertArrayEquals(photoBytes, restored.readBytes()) }
+            }
+            assertTrue(db.inventoryDao().getPendingSyncSessions().isEmpty())
+            android.util.Log.i("ShelfPulseSyncQA", "portable_pending_photo_capture_fence_verified")
+        } finally {
+            release.complete(Unit)
+            withContext(NonCancellable) {
+                // On early assertion failure, never close Room or delete
+                // the synthetic root while an admitted noncancellable save
+                // still owns it. Leave isolated leftovers in the disposable
+                // emulator rather than race an unfinished writer.
+                withTimeoutOrNull(10_000) { catalogHold.join() }
+                withTimeoutOrNull(10_000) { captureJob?.join() }
+                val saveDrained = !admitted || withTimeoutOrNull(12_000) {
+                    while (vm?.savingDrafts?.value?.isNotEmpty() == true) delay(25)
+                    true
+                } == true
+                passphrase.fill('\u0000')
+                if (saveDrained && catalogHold.isCompleted && captureJob?.isCompleted != false) {
+                    bitmap.recycle()
+                    db.close()
+                    check(root.deleteRecursively())
+                } else error("Synthetic confirmed save did not drain")
+            }
+        }
+    }
+
+    /** Invoke the actual helper wired into Application startup with real Room
+     * references. This is not a claim of an actual production process restart. */
+    private suspend fun verifyRestoreOrphanReconciliation(
+        db: ShelfPulseDatabase, files: File, referenced: File, expectedPhoto: ByteArray
+    ) {
+        val photoRoot = File(files, RestoredInventoryPhotoFolder.ROOT_NAME)
+        val operation = requireNotNull(referenced.parentFile)
+        val bytes = byteArrayOf(9, 6, 7)
+        val orphan = File(operation, "session_999997.jpg").apply { check(!exists()); writeBytes(bytes) }
+        val unknown = File(operation, "fixture-unknown.txt").apply { check(!exists()); writeBytes(bytes) }
+        val impossibleId = File(operation, "session_9223372036854775808.jpg").apply { writeBytes(bytes) }
+        val onlyOrphanDir = File(photoRoot, "restore-${UUID.randomUUID()}").apply { check(mkdir()) }
+        val onlyOrphan = File(onlyOrphanDir, "session_999998.jpg").apply { writeBytes(bytes) }
+        val unknownDir = File(photoRoot, "fixture-foreign").apply { check(mkdir()) }
+        val unknownPhoto = File(unknownDir, "session_999999.jpg").apply { writeBytes(bytes) }
+        val normal = File(files, "session_photos/session_999999.jpg").apply {
+            check(parentFile!!.mkdir())
+            writeBytes(bytes)
+        }
+        val link = File(operation, "session_999999.jpg").toPath()
+        Files.createSymbolicLink(link, normal.toPath())
+        assertEquals(1L, db.portableInventoryDao().countPhotoReferences(referenced.absolutePath))
+        assertEquals(0L, db.portableInventoryDao().countPhotoReferences(orphan.absolutePath))
+        RoomPortableInventoryRestore(db, files).reconcileUnreferencedPhotos()
+        assertFalse(orphan.exists())
+        assertFalse(onlyOrphan.exists())
+        assertFalse(onlyOrphanDir.exists())
+        assertArrayEquals(expectedPhoto, referenced.readBytes())
+        assertArrayEquals(bytes, unknown.readBytes())
+        assertArrayEquals(bytes, impossibleId.readBytes())
+        assertArrayEquals(bytes, unknownPhoto.readBytes())
+        assertArrayEquals(bytes, normal.readBytes())
+        assertTrue(Files.isSymbolicLink(link))
+        assertEquals(normal.toPath(), Files.readSymbolicLink(link))
+        assertEquals(1L, db.portableInventoryDao().countPhotoReferences(referenced.absolutePath))
+        assertEquals(2L, db.portableInventoryDao().countRestoreSessions())
+        android.util.Log.i("ShelfPulseSyncQA", "portable_startup_orphan_helper_verified")
+    }
+
 }
