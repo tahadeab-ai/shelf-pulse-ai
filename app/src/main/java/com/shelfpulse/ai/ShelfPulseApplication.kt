@@ -3,6 +3,7 @@ package com.shelfpulse.ai
 import android.app.Application
 import android.util.Log
 import com.shelfpulse.ai.data.backup.PortableBackupStagingRegistry
+import com.shelfpulse.ai.data.backup.RoomPortableInventoryRestore
 import com.shelfpulse.ai.data.db.ShelfPulseDatabase
 import com.shelfpulse.ai.data.repository.InventoryRepository
 import com.shelfpulse.ai.nativebridge.ModelStartupGate
@@ -36,6 +37,10 @@ class ShelfPulseApplication : Application() {
         applicationScope.launch {
             runCatching { PortableBackupStagingRegistry.reapOrphans(noBackupFilesDir) }
                 .onFailure { Log.w("ShelfPulseBackup", "Private backup staging cleanup incomplete") }
+        }
+        applicationScope.launch {
+            runCatching { RoomPortableInventoryRestore(database, filesDir).reconcileUnreferencedPhotos() }
+                .onFailure { Log.w("ShelfPulseBackup", "Private restore photo cleanup incomplete") }
         }
     }
 }

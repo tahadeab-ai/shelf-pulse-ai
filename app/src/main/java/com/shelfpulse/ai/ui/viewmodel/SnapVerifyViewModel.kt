@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.shelfpulse.ai.data.repository.InventoryRepository
 import com.shelfpulse.ai.data.repository.processCatalogWriteFence
+import com.shelfpulse.ai.data.repository.processInventorySnapshotFence
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.domain.model.DetectionResult
 import com.shelfpulse.ai.domain.model.InventorySession
@@ -359,35 +360,43 @@ class SnapVerifyViewModel(
                                 )
                             }
 
-                            val sessionId = repository.saveSession(session, records)
-                            runCatching {
-                                if (!state.linkedBarcode.isNullOrBlank() && !state.linkedProductName.isNullOrBlank()) {
-                                    repository.upsertProductFromReview(
-                                        com.shelfpulse.ai.data.db.ProductCatalogEntity(
-                                            barcode = state.linkedBarcode,
-                                            name = state.linkedProductName,
-                                            brand = state.linkedBrand ?: "",
-                                            expectedStock = state.linkedExpectedStock ?: 0,
-                                            unitPrice = state.linkedUnitPrice ?: 0.0,
-                                            updatedAt = confirmation.wallTimeMs
-                                        ), confirmation
-                                    )
-                                }
-                            }.onFailure {
-                                Log.w("InventoryReview", "Catalog refresh skipped: ${it.javaClass.simpleName}")
-                            }
-
-                            // Save photo to private internal storage and link to session
-                            if (appContext != null && capturedBmp != null) {
+                            // The logical backup snapshot cannot observe the
+                            // committed session before its optional photo link settles.
+                            processInventorySnapshotFence.withStableInventory {
+                                val sessionId = repository.saveSession(session, records)
                                 runCatching {
-                                    val savedPath = SessionPhotoStore.savePhoto(appContext, sessionId, capturedBmp)
-                                    if (savedPath != null) {
-                                        repository.updatePhotoPath(sessionId, savedPath)
+                                    if (!state.linkedBarcode.isNullOrBlank() && !state.linkedProductName.isNullOrBlank()) {
+                                        repository.upsertProductFromReview(
+                                            com.shelfpulse.ai.data.db.ProductCatalogEntity(
+                                                barcode = state.linkedBarcode,
+                                                name = state.linkedProductName,
+                                                brand = state.linkedBrand ?: "",
+                                                expectedStock = state.linkedExpectedStock ?: 0,
+                                                unitPrice = state.linkedUnitPrice ?: 0.0,
+                                                updatedAt = confirmation.wallTimeMs
+                                            ), confirmation
+                                        )
+                                    }
+                                }.onFailure {
+                                    Log.w("InventoryReview", "Catalog refresh skipped: ${it.javaClass.simpleName}")
+                                }
+
+                                // Save photo to private internal storage and link to session
+                                if (appContext != null && capturedBmp != null) {
+                                    runCatching {
+                                        val savedPath = SessionPhotoStore.savePhoto(appContext, sessionId, capturedBmp)
+                                        if (savedPath != null) {
+                                            repository.updatePhotoPath(sessionId, savedPath)
+                                        } else {
+                                            Log.w("InventoryReview", "Session committed without a saved photo")
+                                        }
+                                    }.onFailure {
+                                        Log.w("InventoryReview", "Session committed; photo link skipped: ${it.javaClass.simpleName}")
                                     }
                                 }
-                            }
 
-                            sessionId
+                                sessionId
+                            }
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled

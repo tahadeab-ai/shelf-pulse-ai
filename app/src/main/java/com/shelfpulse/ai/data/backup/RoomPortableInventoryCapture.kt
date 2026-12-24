@@ -5,6 +5,7 @@ import com.shelfpulse.ai.data.db.PortableCaptureSessionRow
 import com.shelfpulse.ai.data.db.ProductCatalogEntity
 import com.shelfpulse.ai.data.db.ShelfPulseDatabase
 import com.shelfpulse.ai.data.db.ShelfScanRecordEntity
+import com.shelfpulse.ai.data.repository.processInventorySnapshotFence
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -55,34 +56,38 @@ internal class CapturedInventoryRows(
 internal class RoomPortableInventoryCapture(private val database: ShelfPulseDatabase) {
     suspend fun captureRows(): CapturedInventoryRows = withContext(Dispatchers.IO) {
         val context = currentCoroutineContext()
-        database.withTransaction {
-            context.ensureActive()
-            val dao = database.portableInventoryDao()
-            val sessionCount = dao.countRestoreSessions()
-            val recordCount = dao.countRestoreRecords()
-            val catalogCount = dao.countRestoreCatalog()
-            PortableCaptureLimits.validateCounts(sessionCount, recordCount, catalogCount)
-            require(dao.oversizedSessionFields() == 0L &&
-                dao.oversizedRecordFields() == 0L &&
-                dao.oversizedCatalogFields() == 0L) { "Inventory contains an oversized backup field" }
-            PortableCaptureLimits.validateBytes(
-                dao.sessionMetadataBytes(), dao.recordMetadataBytes(),
-                dao.catalogMetadataBytes(), dao.photoPathBytes()
-            )
-            context.ensureActive()
-            val rows = dao.captureSessions()
-            val records = dao.captureRecords()
-            val catalog = dao.captureCatalog()
-            check(rows.size.toLong() == sessionCount && records.size.toLong() == recordCount &&
-                catalog.size.toLong() == catalogCount) { "Inventory changed during backup capture" }
-            val photos = linkedMapOf<Long, String>()
-            val sessions = rows.map { row ->
+        // Acquire before Room's transaction, never while holding a DAO or
+        // filesystem lock. Release before export stages/encrypts photo bytes.
+        processInventorySnapshotFence.withStableInventory {
+            database.withTransaction {
                 context.ensureActive()
-                row.photoPath?.takeUnless { it.isBlank() }?.let { photos[row.id] = it }
-                portableSession(row)
+                val dao = database.portableInventoryDao()
+                val sessionCount = dao.countRestoreSessions()
+                val recordCount = dao.countRestoreRecords()
+                val catalogCount = dao.countRestoreCatalog()
+                PortableCaptureLimits.validateCounts(sessionCount, recordCount, catalogCount)
+                require(dao.oversizedSessionFields() == 0L &&
+                    dao.oversizedRecordFields() == 0L &&
+                    dao.oversizedCatalogFields() == 0L) { "Inventory contains an oversized backup field" }
+                PortableCaptureLimits.validateBytes(
+                    dao.sessionMetadataBytes(), dao.recordMetadataBytes(),
+                    dao.catalogMetadataBytes(), dao.photoPathBytes()
+                )
+                context.ensureActive()
+                val rows = dao.captureSessions()
+                val records = dao.captureRecords()
+                val catalog = dao.captureCatalog()
+                check(rows.size.toLong() == sessionCount && records.size.toLong() == recordCount &&
+                    catalog.size.toLong() == catalogCount) { "Inventory changed during backup capture" }
+                val photos = linkedMapOf<Long, String>()
+                val sessions = rows.map { row ->
+                    context.ensureActive()
+                    row.photoPath?.takeUnless { it.isBlank() }?.let { photos[row.id] = it }
+                    portableSession(row)
+                }
+                context.ensureActive()
+                CapturedInventoryRows(sessions, records, catalog, photos.toMap())
             }
-            context.ensureActive()
-            CapturedInventoryRows(sessions, records, catalog, photos.toMap())
         }
     }
 
