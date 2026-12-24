@@ -343,9 +343,12 @@ internal object PortableBackupUiFixture {
                     clickText(localized.getString(R.string.sync_settle_recipient,
                         localized.getString(R.string.sync_previous_recipient_unknown)))
                     await(R.string.sync_settle_unknown_warning)
-                    var confirm = device.wait(Until.findObject(label(R.string.sync_settle_confirm)), 3_000)
+                    var confirm: UiObject2? = requireNotNull(device.wait(Until.findObject(label(R.string.sync_settle_confirm)), 3_000)) {
+                        "Unknown recipient confirm control missing"
+                    }
+                    check(!requireNotNull(confirm).visibleBounds.isEmpty)
                     while (confirm != null && !confirm.isClickable && confirm.isEnabled) confirm = confirm.parent
-                    check(confirm == null || !confirm.isEnabled) { "Unknown recipient confirmation enabled without acknowledgement" }
+                    check(confirm != null && !confirm.isEnabled && !confirm.visibleBounds.isEmpty) { "Unknown recipient confirmation enabled without acknowledgement" }
                     click(R.string.sync_settle_unknown_ack)
                     click(R.string.sync_settle_confirm)
                     await(R.string.sync_settle_recorded)
