@@ -8,6 +8,8 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.io.IOException
 import java.security.MessageDigest
 
 class RestoredInventoryPhotoFolderTest {
@@ -51,6 +53,51 @@ class RestoredInventoryPhotoFolderTest {
         RestoredInventoryPhotoFolder.reconcile(base) { false }
         assertFalse(File(committed).exists())
         assertTrue(normal.isFile)
+    }
+
+    @Test fun reconciliationDoesNotCreateMissingNamespace() = runBlocking {
+        val base = temp.newFolder()
+        RestoredInventoryPhotoFolder.reconcile(base) { fail("No photo should need a reference check"); true }
+        assertFalse(File(base, RestoredInventoryPhotoFolder.ROOT_NAME).exists())
+    }
+
+    @Test fun reconciliationSkipsUnknownPathsAndSymbolicLinks() = runBlocking {
+        val base = temp.newFolder()
+        val folder = RestoredInventoryPhotoFolder.create(base)
+        val orphan = File(folder.copy(descriptor(5), ByteArrayInputStream(bytes)) {})
+        val operation = orphan.parentFile!!
+        val unknown = File(operation, "session_06.jpg").apply { writeBytes(bytes) }
+        val impossibleId = File(operation, "session_9223372036854775808.jpg").apply { writeBytes(bytes) }
+        val root = operation.parentFile!!
+        val foreignFolder = File(root, "unrecognized").apply { mkdir() }
+        val foreignPhoto = File(foreignFolder, "session_7.jpg").apply { writeBytes(bytes) }
+        val normalFolder = File(base, "session_photos").apply { mkdir() }
+        val normalPhoto = File(normalFolder, "session_8.jpg").apply { writeBytes(bytes) }
+        val linkedPhoto = Files.createSymbolicLink(File(operation, "session_8.jpg").toPath(), normalPhoto.toPath())
+        val linkedOperation = Files.createSymbolicLink(
+            File(root, "restore-12345678-1234-1234-1234-123456789abc").toPath(), normalFolder.toPath()
+        )
+        val checked = mutableListOf<String>()
+        RestoredInventoryPhotoFolder.reconcile(base) { checked += it; false }
+        assertEquals(listOf(orphan.absolutePath), checked)
+        assertFalse(orphan.exists())
+        assertArrayEquals(bytes, unknown.readBytes())
+        assertArrayEquals(bytes, impossibleId.readBytes())
+        assertArrayEquals(bytes, foreignPhoto.readBytes())
+        assertArrayEquals(bytes, normalPhoto.readBytes())
+        assertTrue(Files.isSymbolicLink(linkedPhoto))
+        assertTrue(Files.isSymbolicLink(linkedOperation))
+    }
+
+    @Test fun referenceLookupFailureRetainsUnconfirmedPhoto() = runBlocking {
+        val base = temp.newFolder()
+        val folder = RestoredInventoryPhotoFolder.create(base)
+        val candidate = File(folder.copy(descriptor(9), ByteArrayInputStream(bytes)) {})
+        try {
+            RestoredInventoryPhotoFolder.reconcile(base) { throw IOException("Reference lookup unavailable") }
+            fail("Expected reference lookup failure")
+        } catch (_: IOException) { }
+        assertArrayEquals(bytes, candidate.readBytes())
     }
 
     @Test fun checksumMismatchCannotBeAcceptedAndPartialFileIsReconciled() = runBlocking {
