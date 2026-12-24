@@ -262,7 +262,7 @@ jobs:
           adb logcat -d -v brief -s ShelfPulseSyncQA:I > "$security_proof"
           # Retain only dedicated synthetic fixture stage markers even on failure;
           # do not dump unfiltered logs or treat a failed fixture as success.
-          grep -E '(backup_history_config_(en|ar)_normal_verified|history_settlement_(en|ar)_notice_dismissed_before_delete|history_settlement_(en|ar)_confirmed_and_protected_verified)$' "$security_proof" || true
+          grep -E '(backup_history_config_(en|ar)_normal_verified|history_settlement_(en|ar)_cancelled_without_mutation|history_settlement_(en|ar)_notice_dismissed_before_delete|history_settlement_(en|ar)_confirmed_and_protected_verified)$' "$security_proof" || true
           test "$security_failed" = 0
           grep -Fx 'OK (1 test)' "$security_report"
           grep -Fx 'INSTRUMENTATION_CODE: -1' "$security_report"
@@ -275,7 +275,7 @@ jobs:
           # Require both bilingual History protections and settlement
           # confirmation in addition to the original full integrated fixtures.
           for language in en ar; do
-            for marker in "backup_history_config_${language}_normal_verified" "history_settlement_${language}_notice_dismissed_before_delete" "history_delete_${language}_protected_and_local_verified" "history_settlement_${language}_confirmed_and_protected_verified"; do
+            for marker in "backup_history_config_${language}_normal_verified" "history_settlement_${language}_cancelled_without_mutation" "history_settlement_${language}_notice_dismissed_before_delete" "history_delete_${language}_protected_and_local_verified" "history_settlement_${language}_confirmed_and_protected_verified"; do
               test "$(grep -c "${marker}$" "$security_proof")" = 1
               grep "${marker}$" "$security_proof"
             done

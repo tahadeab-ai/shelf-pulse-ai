@@ -353,10 +353,18 @@ internal object PortableBackupUiFixture {
                     click(R.string.sync_unresolved_history)
                     clickText(localized.getString(R.string.sync_settle_recipient, "fixture-recipient"))
                     await(R.string.sync_settle_explanation)
-                    check(device.pressBack())
-                    check(device.wait(Until.gone(label(R.string.sync_settle_explanation)), 10_000))
+                    // Use the actual dialog's Cancel control; generic Back
+                    // injection can fail before dispatch (and is not proof of
+                    // a dismissed confirmation).
+                    click(android.R.string.cancel)
+                    check(device.wait(Until.gone(label(R.string.sync_settle_explanation)), 10_000)) {
+                        "Settlement confirmation remained visible after Cancel ($language)"
+                    }
                     device.waitForIdle(5_000)
                     check(db.inventoryDao().getSessionWithUncertainty(protectedId) == before)
+                    check(candidate.readBytes().contentEquals(bytes))
+                    android.util.Log.i("ShelfPulseSyncQA",
+                        "history_settlement_${language}_cancelled_without_mutation")
                     click(R.string.sync_unresolved_history)
                     clickText(localized.getString(R.string.sync_settle_recipient, "fixture-recipient"))
                     click(R.string.sync_settle_confirm)
