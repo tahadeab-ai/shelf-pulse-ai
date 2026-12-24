@@ -240,4 +240,15 @@
     <string name="backup_write_cancelled">تم إلغاء التصدير. قد تحتوي الوجهة على ملف ناقص؛ لا تعتمد عليه.</string>
     <string name="backup_done">تم</string>
     <string name="backup_discard">تخلص من النسخة المؤقتة</string>
+    <string name="sync_settle_title">تسجيل التسوية الخارجية</string>
+    <string name="sync_settle_explanation">تابع فقط بعد تسوية حالة هذا المستلم بشكل مستقل خارج ShelfPulse. يسجل التطبيق تأكيدك محليًا، ولا يتحقق من التسليم أو يتصل بالمستلم أو يعيد المزامنة أو يحذف الجلسة.</string>
+    <string name="sync_settle_unknown_warning">هوية المستلم الأصلي غير معروفة. إذا تعذر تحديد جميع المستلمين المحتملين وتسوية حالتهم، اترك هذا السجل دون تسوية.</string>
+    <string name="sync_settle_unknown_ack">تحققت من جميع المستلمين المحتملين وسويت حالتهم خارج ShelfPulse.</string>
+    <string name="sync_settle_confirm">تسجيل تأكيدي للتسوية</string>
+    <string name="sync_settle_recorded">تم تسجيل تأكيدك للتسوية الخارجية محليًا. تظل سجلات المستلمين الآخرين غير المحسومة محمية.</string>
+    <string name="sync_settle_stale">تغيرت الحالة التي راجعتها أو تعذر تسجيلها بأمان. راجعها مجددًا قبل التأكيد.</string>
+    <string name="sync_settle_history_count">تأكيدات التسوية المحلية: %1$d</string>
+    <string name="sync_settle_recipient">تسوية: %1$s</string>
+    <string name="sync_settle_history_title">سجل التسوية المحلية</string>
+    <string name="sync_settle_history_last">آخر تأكيد للتسوية المحلية: %1$s</string>
 </resources>

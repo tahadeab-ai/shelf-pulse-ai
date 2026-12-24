@@ -235,6 +235,64 @@ internal object PortableInventoryAndroidFixture {
             assertEquals(SessionDeletionOutcome.PROTECTED, repository.deleteSession(sending))
             assertEquals(1, dao.getSessionWithUncertainty(sending)?.uncertainRecipients?.size)
 
+            // A defensive fallback for malformed/legacy FAILED rows is not
+            // an actual ledger row; neither settlement nor deletion is safe.
+            val fallback = dao.insertSession(fixture("FAILED"))
+            val fallbackRow = requireNotNull(repository.getSessionById(fallback))
+            assertTrue(fallbackRow.syncUncertainRecipients.isEmpty())
+            assertEquals(1, fallbackRow.unresolvedSyncRecipients.size)
+            assertFalse(repository.settleRecipient(fallbackRow, fallbackRow.unresolvedSyncRecipients.single(), true, false))
+            assertEquals(SessionDeletionOutcome.PROTECTED, repository.deleteSession(fallback))
+            assertEquals("FAILED", repository.getSessionById(fallback)?.syncStatus)
+            // Explicit reconciliation is independently scoped to one ledger entry.
+            val manual = dao.insertSession(fixture("UNCERTAIN"))
+            dao.insertUncertainRecipient(SyncUncertainRecipientEntity(manual, "fixture-binding", "fixture-recipient"))
+            dao.insertUncertainRecipient(SyncUncertainRecipientEntity(manual, UNKNOWN_SYNC_CONNECTION, null))
+            val before = requireNotNull(repository.getSessionById(manual))
+            val known = before.syncUncertainRecipients.single { it.connectionId != null }
+            val unknown = before.syncUncertainRecipients.single { it.connectionId == null }
+            assertFalse(repository.settleRecipient(before, known, false, false))
+            assertFalse(repository.settleRecipient(before, known.copy(recipientLabel = "wrong"), true, false))
+            assertFalse(repository.settleRecipient(before, unknown, true, false))
+            assertTrue(repository.settleRecipient(before, known, true, false))
+            assertFalse(repository.settleRecipient(before, unknown, true, true))
+            val partial = requireNotNull(repository.getSessionById(manual))
+            assertEquals("UNCERTAIN", partial.syncStatus)
+            assertEquals(listOf(unknown), partial.syncUncertainRecipients)
+            assertEquals(1L, partial.syncSettlementCount)
+            assertEquals(SessionDeletionOutcome.PROTECTED, repository.deleteSession(manual))
+            assertTrue(repository.settleRecipient(partial, unknown, true, true))
+            val settled = requireNotNull(repository.getSessionById(manual))
+            assertEquals("HELD", settled.syncStatus)
+            assertNull(settled.lastSyncedAt)
+            assertEquals(2L, settled.syncSettlementCount)
+            assertTrue(settled.unresolvedSyncRecipients.isEmpty())
+            assertTrue(dao.getPendingSyncSessions().none { it.id == manual })
+            val portable = RoomPortableInventoryCapture(db).captureRows().sessions.single { it.id == manual }
+            assertTrue(portable.priorDeliveryPossible)
+            assertEquals(UNKNOWN_SYNC_CONNECTION, portable.restoredUncertainty(999L)?.connectionKey)
+
+            // Explicitly requeue a later delivery to the same recipient; its
+            // new uncertainty is not settled by the old acknowledgement.
+            assertEquals(1, dao.queueForSync(manual, "fixture-binding", "fixture-recipient",
+                settled.syncStatus, settled.syncConnectionId, settled.syncRevision))
+            val queuedManual = requireNotNull(repository.getSessionById(manual))
+            dao.insertUncertainRecipient(SyncUncertainRecipientEntity(manual, "fixture-binding", "fixture-recipient"))
+            val queuedWithLedger = requireNotNull(repository.getSessionById(manual))
+            assertFalse(repository.settleRecipient(queuedWithLedger, known, true, false))
+            assertEquals(1, dao.claimQueuedSync(manual, "fixture-binding", "fixture-recipient", queuedManual.syncRevision))
+            val sendingManual = requireNotNull(repository.getSessionById(manual))
+            assertFalse(repository.settleRecipient(sendingManual, known, true, false))
+            assertEquals(1, dao.finishBoundSync(manual, "fixture-binding", sendingManual.syncRevision, "UNCERTAIN", null))
+            val later = requireNotNull(repository.getSessionById(manual))
+            assertEquals(2L, later.syncSettlementCount)
+            assertEquals(listOf(known), later.syncUncertainRecipients)
+            assertTrue(repository.settleRecipient(later, known, true, false))
+            assertEquals(3L, repository.getSessionById(manual)?.syncSettlementCount)
+            assertEquals(SessionDeletionOutcome.DELETED, repository.deleteSession(manual))
+            assertEquals(0L, db.portableInventoryDao().countRestoreSettlements())
+            android.util.Log.i("ShelfPulseSyncQA", "recipient_settlement_cas_and_archive_verified")
+
             // Deletion first wins the same DB ownership boundary; a stale
             // queued worker cannot acquire a row that no longer exists.
             val queued = dao.insertSession(fixture("QUEUED"))

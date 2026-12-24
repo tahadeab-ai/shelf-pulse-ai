@@ -2,7 +2,7 @@ name: ShelfPulse Model Startup Smoke
 
 on:
   push:
-    branches: [test/cloud-video-tracker-ownership, test/cloud-history-large-font, test/cloud-backup-integrity, test/cloud-photo-publication-integrity, test/cloud-history-protected-delete]
+    branches: [test/cloud-history-settlement]
 
 permissions:
   contents: read
@@ -193,7 +193,7 @@ jobs:
           fi
           history_failed=0
           if [[ "${{ github.ref_name }}" != "test/cloud-backup-integrity" &&
-                "${{ github.ref_name }}" != "test/cloud-history-protected-delete" ]]; then
+                "${{ github.ref_name }}" != "test/cloud-history-settlement" ]]; then
           # Probe constrained History with one synthetic row before the longer
           # suite. Run both window configurations even if the first fails.
           # Never retain these display overrides for the established fixtures.
@@ -258,7 +258,7 @@ jobs:
           grep -Fx 'INSTRUMENTATION_CODE: -1' "$security_report"
           security_proof="$RUNNER_TEMP/shelfpulse-security-proof.txt"
           adb logcat -d -v brief -s ShelfPulseSyncQA:I > "$security_proof"
-          for marker in portable_pending_photo_capture_fence_verified portable_startup_orphan_helper_verified secure_sync_fixture_passed; do
+          for marker in portable_pending_photo_capture_fence_verified portable_startup_orphan_helper_verified recipient_settlement_cas_and_archive_verified recipient_settlement_migration_7_8_verified secure_sync_fixture_passed; do
             test "$(grep -c "${marker}$" "$security_proof")" = 1
             grep "${marker}$" "$security_proof"
           done
@@ -267,11 +267,12 @@ jobs:
           # Dedicated backup branch runs the existing security/Room/JCA
           # contract only. The integrated branch below still runs every
           # original History and native/UI fixture and requires all markers.
-          if [[ "${{ github.ref_name }}" == "test/cloud-history-protected-delete" ]]; then
+          if [[ "${{ github.ref_name }}" == "test/cloud-history-settlement" ]]; then
             for language in en ar; do
-              marker="history_delete_${language}_protected_and_local_verified"
-              test "$(grep -c "${marker}$" "$security_proof")" = 1
-              grep "${marker}$" "$security_proof"
+              for marker in "history_delete_${language}_protected_and_local_verified" "history_settlement_${language}_confirmed_and_protected_verified"; do
+                test "$(grep -c "${marker}$" "$security_proof")" = 1
+                grep "${marker}$" "$security_proof"
+              done
             done
             echo "Verified bilingual protected and ordinary deletion in History UI (not full smoke)"
             exit 0

@@ -28,20 +28,22 @@ class InventoryRepository(
     private val privateFilesDir: File? = null
 ) {
 
-    private fun InventorySessionEntity.toDomain(uncertainty: List<UncertainSyncRecipient> = emptyList()) =
+    private fun InventorySessionEntity.toDomain(uncertainty: List<UncertainSyncRecipient> = emptyList(),
+        settlementCount: Long = 0, lastSettlementAt: Long? = null) =
         InventorySession(
             id = id, timestamp = timestamp, shelfLocation = shelfLocation, totalCount = totalCount,
             operatorNotes = operatorNotes, mode = mode, rawBoxCount = rawBoxCount, mergedBoxCount = mergedBoxCount,
             tileCount = tileCount, durationMs = durationMs, barcode = barcode, productName = productName,
             expectedStock = expectedStock, unitPrice = unitPrice, syncStatus = syncStatus, lastSyncedAt = lastSyncedAt,
             photoPath = photoPath, depthMultiplier = depthMultiplier, syncConnectionId = syncConnectionId,
-            syncRevision = syncRevision, syncRecipientLabel = syncRecipientLabel, syncUncertainRecipients = uncertainty
+            syncRevision = syncRevision, syncRecipientLabel = syncRecipientLabel, syncUncertainRecipients = uncertainty,
+            syncSettlementCount = settlementCount, lastSyncSettlementAt = lastSettlementAt
         )
 
     private fun InventorySessionWithUncertainty.toDomain() = session.toDomain(
         uncertainRecipients.sortedBy { it.connectionKey }.map {
             UncertainSyncRecipient(it.connectionKey.takeUnless { key -> key == UNKNOWN_SYNC_CONNECTION }, it.recipientLabel)
-        }
+        }, settlementCount, lastSettlementAt
     )
 
     val allSessions: Flow<List<InventorySession>> = dao.getAllSessionsWithUncertainty().map { rows ->
@@ -155,6 +157,14 @@ class InventoryRepository(
                 OwnedSessionPhotoFiles.reconcileNormal(root, { dao.getSessionById(it) != null }) { it in references }
             }
         }
+    }
+
+    internal suspend fun settleRecipient(reviewed: InventorySession, recipient: UncertainSyncRecipient,
+        confirmed: Boolean, unknownConfirmed: Boolean): Boolean {
+        if (recipient !in reviewed.syncUncertainRecipients) return false
+        return dao.settleReviewedRecipient(reviewed.id, reviewed.syncRevision, reviewed.syncStatus,
+            reviewed.syncConnectionId, recipient.connectionId ?: UNKNOWN_SYNC_CONNECTION,
+            recipient.recipientLabel, confirmed, unknownConfirmed, System.currentTimeMillis())
     }
 
     internal suspend fun queueForSync(reviewed: InventorySession, binding: com.shelfpulse.ai.data.sync.SyncBinding): Boolean {

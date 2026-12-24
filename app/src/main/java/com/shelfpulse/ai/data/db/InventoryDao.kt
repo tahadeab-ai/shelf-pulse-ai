@@ -35,15 +35,54 @@ interface InventoryDao {
     suspend fun getSessionById(sessionId: Long): InventorySessionEntity?
 
     @Transaction
-    @Query("SELECT * FROM inventory_sessions ORDER BY timestamp DESC")
+    @Query("SELECT inventory_sessions.*, (SELECT COUNT(*) FROM sync_recipient_settlements WHERE sessionId = inventory_sessions.id) AS settlementCount, (SELECT MAX(settledAt) FROM sync_recipient_settlements WHERE sessionId = inventory_sessions.id) AS lastSettlementAt FROM inventory_sessions ORDER BY timestamp DESC")
     fun getAllSessionsWithUncertainty(): Flow<List<InventorySessionWithUncertainty>>
 
     @Transaction
-    @Query("SELECT * FROM inventory_sessions WHERE id = :sessionId LIMIT 1")
+    @Query("SELECT inventory_sessions.*, (SELECT COUNT(*) FROM sync_recipient_settlements WHERE sessionId = inventory_sessions.id) AS settlementCount, (SELECT MAX(settledAt) FROM sync_recipient_settlements WHERE sessionId = inventory_sessions.id) AS lastSettlementAt FROM inventory_sessions WHERE id = :sessionId LIMIT 1")
     suspend fun getSessionWithUncertainty(sessionId: Long): InventorySessionWithUncertainty?
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertUncertainRecipient(recipient: SyncUncertainRecipientEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertRecipientSettlement(settlement: SyncRecipientSettlementEntity)
+
+    @Query("DELETE FROM sync_uncertain_recipients WHERE sessionId = :sessionId AND connectionKey = :connectionKey AND recipientLabel IS :recipientLabel")
+    suspend fun removeReviewedUncertainty(sessionId: Long, connectionKey: String, recipientLabel: String?): Int
+
+    @Query("""
+        UPDATE inventory_sessions SET
+            syncStatus = CASE WHEN syncStatus IN ('UNCERTAIN','FAILED') AND
+                (SELECT COUNT(*) FROM sync_uncertain_recipients WHERE sessionId = :sessionId) = 1
+                THEN 'HELD' ELSE syncStatus END,
+            lastSyncedAt = CASE WHEN syncStatus IN ('UNCERTAIN','FAILED') AND
+                (SELECT COUNT(*) FROM sync_uncertain_recipients WHERE sessionId = :sessionId) = 1
+                THEN NULL ELSE lastSyncedAt END,
+            syncRevision = syncRevision + 1
+        WHERE id = :sessionId AND syncRevision = :reviewedRevision AND syncRevision < 9223372036854775807
+            AND syncStatus = :reviewedStatus AND syncConnectionId IS :reviewedConnectionId
+            AND syncStatus IN ('LOCAL_ONLY','HELD','FAILED','UNCERTAIN','SYNCED')
+            AND EXISTS (SELECT 1 FROM sync_uncertain_recipients WHERE sessionId = :sessionId
+                AND connectionKey = :connectionKey AND recipientLabel IS :recipientLabel)
+    """)
+    suspend fun claimReviewedSettlement(sessionId: Long, reviewedRevision: Long, reviewedStatus: String,
+        reviewedConnectionId: String?, connectionKey: String, recipientLabel: String?): Int
+
+    /** Explicit local operator acknowledgement only; no network or queue admission. */
+    @Transaction
+    suspend fun settleReviewedRecipient(sessionId: Long, reviewedRevision: Long, reviewedStatus: String,
+        reviewedConnectionId: String?, connectionKey: String, recipientLabel: String?,
+        confirmed: Boolean, unknownConfirmed: Boolean, settledAt: Long): Boolean {
+        if (!confirmed || (connectionKey == UNKNOWN_SYNC_CONNECTION && !unknownConfirmed) ||
+            connectionKey.isBlank() || settledAt <= 0) return false
+        if (claimReviewedSettlement(sessionId, reviewedRevision, reviewedStatus, reviewedConnectionId,
+                connectionKey, recipientLabel) != 1) return false
+        check(removeReviewedUncertainty(sessionId, connectionKey, recipientLabel) == 1)
+        insertRecipientSettlement(SyncRecipientSettlementEntity(sessionId, connectionKey,
+            reviewedRevision + 1, recipientLabel, reviewedStatus, settledAt))
+        return true
+    }
 
     @Query("SELECT * FROM shelf_scan_records WHERE sessionId = :sessionId")
     suspend fun getRecordsForSession(sessionId: Long): List<ShelfScanRecordEntity>
@@ -52,7 +91,7 @@ interface InventoryDao {
     suspend fun deleteSession(sessionId: Long)
 
     // Atomic with the worker's revision/status claim and unresolved-recipient insert.
-    @Query("DELETE FROM inventory_sessions WHERE id = :sessionId AND syncStatus NOT IN ('SENDING','UNCERTAIN') AND NOT EXISTS (SELECT 1 FROM sync_uncertain_recipients WHERE sessionId = :sessionId)")
+    @Query("DELETE FROM inventory_sessions WHERE id = :sessionId AND syncStatus NOT IN ('SENDING','UNCERTAIN','FAILED') AND NOT EXISTS (SELECT 1 FROM sync_uncertain_recipients WHERE sessionId = :sessionId)")
     suspend fun deleteReconciledSession(sessionId: Long): Int
 
     /** Return only the photo of a row actually deleted, never a protected ledger. */

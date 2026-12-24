@@ -12,9 +12,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         InventorySessionEntity::class,
         ShelfScanRecordEntity::class,
         ProductCatalogEntity::class,
-        SyncUncertainRecipientEntity::class
+        SyncUncertainRecipientEntity::class,
+        SyncRecipientSettlementEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class ShelfPulseDatabase : RoomDatabase() {
@@ -90,13 +91,20 @@ abstract class ShelfPulseDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("CREATE TABLE IF NOT EXISTS sync_recipient_settlements (sessionId INTEGER NOT NULL, connectionKey TEXT NOT NULL, settledRevision INTEGER NOT NULL, recipientLabel TEXT, reviewedStatus TEXT NOT NULL, settledAt INTEGER NOT NULL, PRIMARY KEY(sessionId, connectionKey, settledRevision), FOREIGN KEY(sessionId) REFERENCES inventory_sessions(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_sync_recipient_settlements_sessionId ON sync_recipient_settlements(sessionId)")
+            }
+        }
+
         fun getInstance(context: Context): ShelfPulseDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     ShelfPulseDatabase::class.java,
                     "shelfpulse_inventory.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                  .build()
                 INSTANCE = instance
                 instance

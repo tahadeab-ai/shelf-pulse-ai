@@ -22,7 +22,9 @@ data class InventorySession(
     val syncConnectionId: String? = null,
     val syncRevision: Long = 0,
     val syncRecipientLabel: String? = null,
-    val syncUncertainRecipients: List<UncertainSyncRecipient> = emptyList()
+    val syncUncertainRecipients: List<UncertainSyncRecipient> = emptyList(),
+    val syncSettlementCount: Long = 0,
+    val lastSyncSettlementAt: Long? = null
 ) {
     // Fallback is conservative for a legacy/unexpected row without its child
     // entry. A held/queued/synced next request still retains earlier history.

@@ -40,6 +40,7 @@ internal object PortableBackupUiFixture {
             check(dao.countRestoreRecords() == 0L)
             check(dao.countRestoreCatalog() == 0L)
             check(dao.countRestoreUncertainties() == 0L)
+            check(dao.countRestoreSettlements() == 0L)
         }
         empty()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -69,11 +70,12 @@ internal object PortableBackupUiFixture {
                     fun await(resource: Int, timeout: Long = 12_000) {
                         check(device.wait(Until.hasObject(label(resource)), timeout)) { "Missing backup UI resource $resource ($language)" }
                     }
-                    fun click(resource: Int) {
+                    fun click(resource: Int) = clickText(localized.getString(resource))
+                    fun clickText(text: String) {
                         // The dialog body scrolls independently of History; locate
                         // the actual visible action, scrolling only if needed.
                         repeat(4) {
-                            val node = device.wait(Until.findObject(label(resource)), 1_000)
+                            val node = device.wait(Until.findObject(By.text(text).pkg(app.packageName)), 1_000)
                             if (node != null) {
                                 var action: UiObject2? = node
                                 while (action != null && !action.isClickable) action = action.parent
@@ -86,7 +88,7 @@ internal object PortableBackupUiFixture {
                                 device.displayWidth / 2, device.displayHeight * 38 / 100, 15)
                             SystemClock.sleep(200)
                         }
-                        error("Backup action unavailable: $resource ($language)")
+                        error("Backup action unavailable ($language)")
                     }
                     // Deliberately force same-process Activity recreation. The
                     // manifest handles physical orientation changes separately, so
@@ -301,23 +303,68 @@ internal object PortableBackupUiFixture {
                     db.inventoryDao().insertUncertainRecipient(SyncUncertainRecipientEntity(
                         protectedId, "fixture-private-key", "fixture-recipient"
                     ))
+                    db.inventoryDao().insertUncertainRecipient(SyncUncertainRecipientEntity(
+                        protectedId, com.shelfpulse.ai.data.db.UNKNOWN_SYNC_CONNECTION, null
+                    ))
                     val before = requireNotNull(db.inventoryDao().getSessionWithUncertainty(protectedId))
-                    check(before.uncertainRecipients.size == 1)
+                    check(before.uncertainRecipients.size == 2)
                     awaitHistoryMarker(protectedMarker)
                     confirmHistoryDeletion()
                     await(R.string.inventory_delete_protected)
                     check(db.inventoryDao().getSessionWithUncertainty(protectedId) == before)
                     check(candidate.readBytes().contentEquals(bytes))
-                    check(dao.countRestoreSessions() == 1L && dao.countRestoreUncertainties() == 1L)
+                    check(dao.countRestoreSessions() == 1L && dao.countRestoreUncertainties() == 2L)
                     click(R.string.btn_close)
                     check(device.wait(Until.gone(label(R.string.inventory_delete_protected)), 10_000))
 
-                    // Retire only the intentionally synthetic protected row
-                    // after verifying the real application refused deletion.
-                    db.inventoryDao().deleteSession(protectedId)
-                    check(candidate.delete())
+                    // Cancel an actual confirmation, then settle exactly one
+                    // recipient; protection remains for the unresolved unknown.
+                    awaitHistoryMarker(protectedMarker)
+                    click(R.string.sync_unresolved_history)
+                    clickText(localized.getString(R.string.sync_settle_recipient, "fixture-recipient"))
+                    await(R.string.sync_settle_explanation)
+                    device.pressBack()
+                    check(db.inventoryDao().getSessionWithUncertainty(protectedId) == before)
+                    click(R.string.sync_unresolved_history)
+                    clickText(localized.getString(R.string.sync_settle_recipient, "fixture-recipient"))
+                    click(R.string.sync_settle_confirm)
+                    await(R.string.sync_settle_recorded)
+                    val partial = requireNotNull(db.inventoryDao().getSessionWithUncertainty(protectedId))
+                    check(partial.uncertainRecipients.single().connectionKey == com.shelfpulse.ai.data.db.UNKNOWN_SYNC_CONNECTION)
+                    check(partial.settlementCount == 1L && partial.session.syncStatus == "UNCERTAIN")
+                    check(candidate.readBytes().contentEquals(bytes))
+                    click(R.string.btn_close)
+                    awaitHistoryMarker(protectedMarker)
+                    confirmHistoryDeletion()
+                    await(R.string.inventory_delete_protected)
+                    click(R.string.btn_close)
+                    awaitHistoryMarker(protectedMarker)
+                    click(R.string.sync_unresolved_history)
+                    clickText(localized.getString(R.string.sync_settle_recipient,
+                        localized.getString(R.string.sync_previous_recipient_unknown)))
+                    await(R.string.sync_settle_unknown_warning)
+                    var confirm = device.wait(Until.findObject(label(R.string.sync_settle_confirm)), 3_000)
+                    while (confirm != null && !confirm.isClickable && confirm.isEnabled) confirm = confirm.parent
+                    check(confirm == null || !confirm.isEnabled) { "Unknown recipient confirmation enabled without acknowledgement" }
+                    click(R.string.sync_settle_unknown_ack)
+                    click(R.string.sync_settle_confirm)
+                    await(R.string.sync_settle_recorded)
+                    val settled = requireNotNull(db.inventoryDao().getSessionWithUncertainty(protectedId))
+                    check(settled.uncertainRecipients.isEmpty() && settled.settlementCount == 2L)
+                    check(settled.session.syncStatus == "HELD" && settled.session.lastSyncedAt == null)
+                    check(candidate.readBytes().contentEquals(bytes))
+                    check(dao.captureSessions().single().priorDeliveryPossible)
+                    check(db.inventoryDao().getPendingSyncSessions().isEmpty())
+                    click(R.string.btn_close)
+                    awaitHistoryMarker(protectedMarker)
+                    confirmHistoryDeletion()
+                    val settlementDeleteDeadline = SystemClock.uptimeMillis() + 10_000
+                    while ((db.inventoryDao().getSessionById(protectedId) != null || candidate.exists()) &&
+                        SystemClock.uptimeMillis() < settlementDeleteDeadline) SystemClock.sleep(100)
+                    check(!candidate.exists())
                     protectedPhoto = null
                     empty()
+                    android.util.Log.i("ShelfPulseSyncQA", "history_settlement_${language}_confirmed_and_protected_verified")
                     val ordinaryId = db.inventoryDao().insertSession(InventorySessionEntity(
                         timestamp = 44, shelfLocation = ordinaryMarker, totalCount = 1,
                         operatorNotes = "Synthetic only", mode = "SNAP_AND_VERIFY", syncStatus = "LOCAL_ONLY"

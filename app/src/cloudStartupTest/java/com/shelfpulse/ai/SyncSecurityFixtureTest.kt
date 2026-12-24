@@ -140,7 +140,7 @@ class SyncSecurityFixtureTest {
         val name = "sync-migration-fixture.db"
         check(app.deleteDatabase(name) || !app.getDatabasePath(name).exists())
         fun open() = Room.databaseBuilder(app, ShelfPulseDatabase::class.java, name)
-            .addMigrations(ShelfPulseDatabase.MIGRATION_6_7).build()
+            .addMigrations(ShelfPulseDatabase.MIGRATION_6_7, ShelfPulseDatabase.MIGRATION_7_8).build()
         try {
             val before = open()
             try {
@@ -153,6 +153,7 @@ class SyncSecurityFixtureTest {
             } finally { before.close() }
             // Construct the exact pre-migration table shape (v6 = same schema minus new binding, revision and recipient fields).
             SQLiteDatabase.openDatabase(app.getDatabasePath(name).absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
+                old.execSQL("DROP TABLE sync_recipient_settlements")
                 old.execSQL("DROP TABLE sync_uncertain_recipients")
                 old.execSQL("ALTER TABLE inventory_sessions DROP COLUMN syncConnectionId")
                 old.execSQL("ALTER TABLE inventory_sessions DROP COLUMN syncRevision")
@@ -281,6 +282,24 @@ class SyncSecurityFixtureTest {
                 assertEquals(9, rows.single { it.shelfLocation == "Synthetic post upgrade" }.totalCount)
                 assertEquals("Example", reopened.productCatalogDao().getByBarcode("fixture")?.name)
             } finally { reopened.close() }
+            // Construct exact v7 (no settlement table) and verify the additive
+            // migration preserves the prior delivery ledger and scans.
+            SQLiteDatabase.openDatabase(app.getDatabasePath(name).absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
+                old.execSQL("DROP TABLE sync_recipient_settlements")
+                old.version = 7
+            }
+            val migrated7 = open()
+            try {
+                val repo = InventoryRepository(migrated7.inventoryDao(), migrated7.productCatalogDao())
+                val row = repo.allSessions.first().single { it.shelfLocation == "Synthetic old" }
+                assertEquals(3, row.syncUncertainRecipients.size)
+                assertEquals(0L, row.syncSettlementCount)
+                assertEquals(1, repo.getRecordsForSession(row.id).size)
+                assertTrue(repo.settleRecipient(row, row.syncUncertainRecipients.first { it.connectionId != null }, true, false))
+                assertEquals(1L, repo.getSessionById(row.id)?.syncSettlementCount)
+                assertEquals(2, repo.getSessionById(row.id)?.syncUncertainRecipients?.size)
+                android.util.Log.i("ShelfPulseSyncQA", "recipient_settlement_migration_7_8_verified")
+            } finally { migrated7.close() }
         } finally { app.deleteDatabase(name) }
         // Real Room + Android crypto/provider round-trip, still only synthetic data.
         PortableInventoryAndroidFixture.verify(app)

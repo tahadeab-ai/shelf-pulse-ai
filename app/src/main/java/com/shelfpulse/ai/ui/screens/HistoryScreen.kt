@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,6 +44,7 @@ import com.shelfpulse.ai.data.sync.SyncStorageUnavailableException
 import com.shelfpulse.ai.data.sync.SyncStorageIssue
 import com.shelfpulse.ai.data.sync.checkedSyncUrl
 import com.shelfpulse.ai.domain.model.InventorySession
+import com.shelfpulse.ai.domain.model.UncertainSyncRecipient
 import com.shelfpulse.ai.domain.model.totalAuditedUnits
 import com.shelfpulse.ai.ui.components.LanguageSwitcherSegmented
 import com.shelfpulse.ai.ui.components.LanguageSwitcherTopBarButton
@@ -70,6 +72,8 @@ fun HistoryScreen(
     var selectedPhotoSessionForViewer by remember { mutableStateOf<InventorySession?>(null) }
     var showIntegrationsSheet by remember { mutableStateOf(false) }
     var pendingSync by remember { mutableStateOf<Pair<InventorySession, SyncBinding>?>(null) }
+    var pendingSettlement by remember { mutableStateOf<Pair<InventorySession, UncertainSyncRecipient>?>(null) }
+    var settlementNotice by remember { mutableStateOf<Int?>(null) }
     var pendingDelete by remember { mutableStateOf<InventorySession?>(null) }
     var deleteNotice by remember { mutableStateOf<Int?>(null) }
     var syncNotice by remember { mutableStateOf<Int?>(null) }
@@ -177,6 +181,7 @@ fun HistoryScreen(
                     onExportClick = { selectedSessionForExport = session },
                     onPhotoClick = { selectedPhotoSessionForViewer = session },
                     onDelete = { pendingDelete = session },
+                    onSettleRecipient = { recipient -> pendingSettlement = session to recipient },
                     onSyncClick = {
                         val binding = SyncPreferences(context).captureManualBinding()
                         if (binding == null || session.syncStatus in setOf("SYNCED", "QUEUED", "SENDING")) {
@@ -186,6 +191,48 @@ fun HistoryScreen(
                 )
             }
         }
+    }
+
+    pendingSettlement?.let { (session, recipient) ->
+        val unknown = recipient.connectionId == null
+        var unknownAcknowledged by remember(session.id, session.syncRevision, recipient) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { pendingSettlement = null },
+            title = { Text(stringResource(R.string.sync_settle_title)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(recipient.recipientLabel ?: stringResource(R.string.sync_previous_recipient_unknown))
+                    Text(stringResource(R.string.sync_settle_explanation))
+                    if (unknown) {
+                        Text(stringResource(R.string.sync_settle_unknown_warning))
+                        Row(Modifier.toggleable(value = unknownAcknowledged, role = Role.Checkbox,
+                            onValueChange = { unknownAcknowledged = it }), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = unknownAcknowledged, onCheckedChange = null)
+                            Text(stringResource(R.string.sync_settle_unknown_ack), Modifier.weight(1f))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !unknown || unknownAcknowledged, onClick = {
+                    pendingSettlement = null
+                    viewModel.settleRecipient(session, recipient, true, unknownAcknowledged) { accepted ->
+                        settlementNotice = if (accepted) R.string.sync_settle_recorded else R.string.sync_settle_stale
+                    }
+                }) { Text(stringResource(R.string.sync_settle_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingSettlement = null }) { Text(stringResource(android.R.string.cancel)) }
+            }
+        )
+    }
+    settlementNotice?.let { message ->
+        AlertDialog(
+            onDismissRequest = { settlementNotice = null },
+            title = { Text(stringResource(R.string.sync_settle_title)) },
+            text = { Text(stringResource(message)) },
+            confirmButton = { TextButton(onClick = { settlementNotice = null }) { Text(stringResource(R.string.btn_close)) } }
+        )
     }
 
     pendingDelete?.let { session ->
@@ -479,6 +526,7 @@ private fun SessionCard(
     onPhotoClick: (InventorySession) -> Unit,
     onDelete: () -> Unit,
     onSyncClick: () -> Unit,
+    onSettleRecipient: (UncertainSyncRecipient) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val dateFormat = SimpleDateFormat("MMM dd, yyyy • HH:mm", Locale.getDefault())
@@ -487,9 +535,26 @@ private fun SessionCard(
     if (showPreviousDelivery) {
         AlertDialog(
             onDismissRequest = { showPreviousDelivery = false },
-            title = { Text(stringResource(R.string.sync_unresolved_history)) },
+            title = { Text(stringResource(if (session.unresolvedSyncRecipients.isNotEmpty()) R.string.sync_unresolved_history else R.string.sync_settle_history_title)) },
             text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PreviousDeliveryWarning(session)
+                if (session.syncSettlementCount > 0) {
+                    Text(stringResource(R.string.sync_settle_history_count, session.syncSettlementCount))
+                    session.lastSyncSettlementAt?.let { timestamp ->
+                        Text(stringResource(R.string.sync_settle_history_last, dateFormat.format(Date(timestamp))))
+                    }
+                }
+                if (session.syncStatus in setOf("LOCAL_ONLY", "HELD", "FAILED", "UNCERTAIN", "SYNCED")) {
+                    for (recipient in session.syncUncertainRecipients) {
+                        TextButton(onClick = {
+                            showPreviousDelivery = false
+                            onSettleRecipient(recipient)
+                        }) {
+                            Text(stringResource(R.string.sync_settle_recipient,
+                                recipient.recipientLabel ?: stringResource(R.string.sync_previous_recipient_unknown)))
+                        }
+                    }
+                }
             } },
             confirmButton = { TextButton(onClick = { showPreviousDelivery = false }) { Text(stringResource(android.R.string.ok)) } }
         )
@@ -599,9 +664,9 @@ private fun SessionCard(
                 }
             }
 
-            if (session.unresolvedSyncRecipients.isNotEmpty()) {
+            if (session.unresolvedSyncRecipients.isNotEmpty() || session.syncSettlementCount > 0) {
                 TextButton(onClick = { showPreviousDelivery = true }) {
-                    Text(stringResource(R.string.sync_unresolved_history), color = Rose500)
+                    Text(stringResource(if (session.unresolvedSyncRecipients.isNotEmpty()) R.string.sync_unresolved_history else R.string.sync_settle_history_title), color = if (session.unresolvedSyncRecipients.isNotEmpty()) Rose500 else Slate400)
                 }
             }
 
