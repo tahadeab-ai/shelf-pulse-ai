@@ -1,5 +1,11 @@
 package com.shelfpulse.ai.data.repository
 
+import androidx.room.withTransaction
+import com.shelfpulse.ai.data.backup.readBoundedRestorePhotoReferences
+import com.shelfpulse.ai.data.db.ShelfPulseDatabase
+import com.shelfpulse.ai.data.storage.OwnedSessionPhotoFiles
+import java.io.File
+
 import com.shelfpulse.ai.data.db.InventoryDao
 import com.shelfpulse.ai.data.db.InventorySessionEntity
 import com.shelfpulse.ai.data.db.InventorySessionWithUncertainty
@@ -16,7 +22,9 @@ import kotlinx.coroutines.flow.map
 
 class InventoryRepository(
     private val dao: InventoryDao,
-    private val catalogDao: ProductCatalogDao? = null
+    private val catalogDao: ProductCatalogDao? = null,
+    private val photoCleanupDatabase: ShelfPulseDatabase? = null,
+    private val privateFilesDir: File? = null
 ) {
 
     private fun InventorySessionEntity.toDomain(uncertainty: List<UncertainSyncRecipient> = emptyList()) =
@@ -107,7 +115,43 @@ class InventoryRepository(
         dao.getSessionWithUncertainty(sessionId)?.toDomain()
 
     suspend fun deleteSession(sessionId: Long) {
-        dao.deleteSession(sessionId)
+        processInventorySnapshotFence.withStableInventory {
+            // Commit the row (and its cascade) first. If the process stops or
+            // cleanup fails afterward, an orphan is safe; a linked missing
+            // photo would instead make every subsequent backup fail.
+            val path = dao.deleteSessionReturningPhotoPath(sessionId) ?: return@withStableInventory
+            val database = photoCleanupDatabase ?: return@withStableInventory
+            val root = privateFilesDir ?: return@withStableInventory
+            try {
+                database.withTransaction {
+                    OwnedSessionPhotoFiles.removeIfUnreferenced(root, path, sessionId) {
+                        database.portableInventoryDao().countPhotoReferences(it) > 0
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // This is post-commit cleanup, not a failed deletion. Retain
+                // uncertain files for startup reconciliation; never retry the
+                // destructive row operation based on a cleanup failure.
+                android.util.Log.w("ShelfPulseBackup", "Deleted session photo cleanup incomplete")
+            }
+        }
+    }
+
+    /** Reclaim only regular, owned normal-capture photos proven unreferenced. */
+    internal suspend fun reconcileUnreferencedSessionPhotos() {
+        val database = photoCleanupDatabase ?: return
+        val root = privateFilesDir ?: return
+        processInventorySnapshotFence.withStableInventory {
+            database.withTransaction {
+                val referenceDao = database.portableInventoryDao()
+                val references = readBoundedRestorePhotoReferences(
+                    referenceDao::photoReferenceBudget, referenceDao::photoReferencePaths
+                )
+                OwnedSessionPhotoFiles.reconcileNormal(root) { it in references }
+            }
+        }
     }
 
     internal suspend fun queueForSync(reviewed: InventorySession, binding: com.shelfpulse.ai.data.sync.SyncBinding): Boolean {
