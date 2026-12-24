@@ -540,6 +540,9 @@ private fun SessionCard(
                 PreviousDeliveryWarning(session)
                 if (session.syncSettlementCount > 0) {
                     Text(stringResource(R.string.sync_settle_history_count, session.syncSettlementCount))
+                    session.lastSyncSettlementAt?.let { timestamp ->
+                        Text(stringResource(R.string.sync_settle_history_last, dateFormat.format(Date(timestamp))))
+                    }
                 }
                 if (session.syncStatus in setOf("LOCAL_ONLY", "HELD", "FAILED", "UNCERTAIN", "SYNCED")) {
                     for (recipient in session.syncUncertainRecipients) {

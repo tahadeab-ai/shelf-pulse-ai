@@ -250,4 +250,5 @@
     <string name="sync_settle_history_count">تأكيدات التسوية المحلية: %1$d</string>
     <string name="sync_settle_recipient">تسوية: %1$s</string>
     <string name="sync_settle_history_title">سجل التسوية المحلية</string>
+    <string name="sync_settle_history_last">آخر تأكيد للتسوية المحلية: %1$s</string>
 </resources>

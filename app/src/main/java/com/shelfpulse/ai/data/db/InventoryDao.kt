@@ -91,7 +91,7 @@ interface InventoryDao {
     suspend fun deleteSession(sessionId: Long)
 
     // Atomic with the worker's revision/status claim and unresolved-recipient insert.
-    @Query("DELETE FROM inventory_sessions WHERE id = :sessionId AND syncStatus NOT IN ('SENDING','UNCERTAIN') AND NOT EXISTS (SELECT 1 FROM sync_uncertain_recipients WHERE sessionId = :sessionId)")
+    @Query("DELETE FROM inventory_sessions WHERE id = :sessionId AND syncStatus NOT IN ('SENDING','UNCERTAIN','FAILED') AND NOT EXISTS (SELECT 1 FROM sync_uncertain_recipients WHERE sessionId = :sessionId)")
     suspend fun deleteReconciledSession(sessionId: Long): Int
 
     /** Return only the photo of a row actually deleted, never a protected ledger. */

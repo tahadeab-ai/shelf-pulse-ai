@@ -249,4 +249,5 @@
     <string name="sync_settle_history_count">Local reconciliation confirmations: %1$d</string>
     <string name="sync_settle_recipient">Reconcile: %1$s</string>
     <string name="sync_settle_history_title">Local reconciliation history</string>
+    <string name="sync_settle_history_last">Latest local reconciliation confirmation: %1$s</string>
 </resources>
