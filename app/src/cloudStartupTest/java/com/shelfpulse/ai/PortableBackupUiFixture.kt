@@ -70,7 +70,6 @@ internal object PortableBackupUiFixture {
                     fun await(resource: Int, timeout: Long = 12_000) {
                         check(device.wait(Until.hasObject(label(resource)), timeout)) { "Missing backup UI resource $resource ($language)" }
                     }
-                    fun click(resource: Int) = clickText(localized.getString(resource))
                     fun clickText(text: String) {
                         // The dialog body scrolls independently of History; locate
                         // the actual visible action, scrolling only if needed.
@@ -90,6 +89,7 @@ internal object PortableBackupUiFixture {
                         }
                         error("Backup action unavailable ($language)")
                     }
+                    fun click(resource: Int) = clickText(localized.getString(resource))
                     // Deliberately force same-process Activity recreation. The
                     // manifest handles physical orientation changes separately, so
                     // this is a stronger owner-recreation check, not a rotation claim.
