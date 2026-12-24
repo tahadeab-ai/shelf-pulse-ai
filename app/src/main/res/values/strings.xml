@@ -208,10 +208,12 @@
     <string name="sync_previous_recipient_unknown">Unknown legacy recipient; verify manually before retrying.</string>
     <string name="sync_queued_dispatch_pending">The session is queued locally, but immediate dispatch scheduling could not be confirmed. Periodic sync can resume it.</string>
     <string name="inventory_local_retention">Inventory and photos are local. Android backup and device transfer are disabled. Uninstalling the app, clearing its data or losing the device may permanently lose them unless you keep a verified encrypted backup elsewhere. Reports cannot restore inventory.</string>
-    <string name="inventory_delete_confirmation">This session, linked scans, photo and local delivery history will be deleted. There is no automatic undo; keep an encrypted backup before deletion.</string>
+    <string name="inventory_delete_confirmation">This session, linked scans and photo will be deleted if no delivery is in progress or unresolved. There is no automatic undo; keep a verified encrypted backup before deletion.</string>
     <string name="sync_unresolved_history">Earlier delivery remains unverified</string>
     <string name="backup_title">Encrypted inventory backup</string>
-    <string name="backup_description">Save inventory, scan records, catalog and photos to an encrypted file you choose. Connection settings, tokens and delivery jobs are not included. Choose local storage for offline backup.</string>
+    <string name="inventory_delete_protected">Deletion blocked: this session is being sent or has unresolved earlier delivery. Keep the record for reconciliation.</string>
+    <string name="inventory_delete_unverified">Deletion outcome could not be verified. Check History before retrying.</string>
+    <string name="backup_description">Save inventory, scan records, catalog and linked photos to an encrypted file you choose. Unlinked candidate photo files are retained locally, not included or automatically recovered. Connection settings, tokens and delivery jobs are not included. Choose local storage for offline backup. Whole-inventory backup supports at most 10,000 sessions, 500,000 scan records, 100,000 catalog entries, 8 MiB metadata, 16 MiB per photo and 2 GiB total photo bytes. Larger inventories may not be backed up in this format.</string>
     <string name="backup_counts">Sessions: %1$d · Records: %2$d · Catalog: %3$d · Photos: %4$d</string>
     <string name="backup_passphrase_hint">Use a passphrase of 12–256 characters. Keep it separately; it cannot be recovered by ShelfPulse.</string>
     <string name="backup_passphrase">Passphrase</string>
@@ -224,7 +226,7 @@
     <string name="backup_restore_confirmation">Restore only into an empty inventory and catalog. No existing inventory will be overwritten. Previous possible deliveries remain unverified; nothing is sent automatically. Confirm only if this is the backup you intend to restore.</string>
     <string name="backup_confirm_restore">Confirm restore to empty inventory</string>
     <string name="backup_working">Working. Cancellation may take a moment while storage operations finish.</string>
-    <string name="backup_prepare_failed">Could not prepare the backup. Check available storage and inventory files.</string>
+    <string name="backup_prepare_failed">Could not prepare the backup. Check the size limits, available storage and inventory files. Do not assume a backup exists.</string>
     <string name="backup_write_unverified">The destination could contain an incomplete or unverified file. Do not rely on it. You may choose a new document or discard the private backup.</string>
     <string name="backup_import_failed">Could not authenticate or read the backup. Check the file and passphrase.</string>
     <string name="backup_restore_uncertain">Restore was not confirmed successful. Check History before any retry. Restoration requires an empty inventory and catalog.</string>

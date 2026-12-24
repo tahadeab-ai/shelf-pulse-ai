@@ -17,14 +17,16 @@ class OwnedSessionPhotoFilesTest {
         val normal = File(root, "session_photos").apply { mkdir() }
         val orphan = File(normal, "session_1.jpg").apply { writeText("orphan") }
         val shared = File(normal, "session_2.jpg").apply { writeText("linked") }
+        val pending = File(normal, "session_5.jpg").apply { writeText("only candidate bytes") }
         val unknown = File(normal, "session_03.jpg").apply { writeText("unknown") }
         val overflow = File(normal, "session_9223372036854775808.jpg").apply { writeText("unknown") }
         val foreign = File(root, "foreign.jpg").apply { writeText("foreign") }
         val link = Files.createSymbolicLink(File(normal, "session_4.jpg").toPath(), foreign.toPath())
         val checked = mutableListOf<String>()
-        OwnedSessionPhotoFiles.reconcileNormal(root) { checked += it; it == shared.absolutePath }
+        OwnedSessionPhotoFiles.reconcileNormal(root, { it == 5L }) { checked += it; it == shared.absolutePath }
         assertFalse(orphan.exists())
         assertEquals("linked", shared.readText())
+        assertEquals("only candidate bytes", pending.readText())
         assertEquals("unknown", unknown.readText())
         assertEquals("unknown", overflow.readText())
         assertEquals("foreign", foreign.readText())

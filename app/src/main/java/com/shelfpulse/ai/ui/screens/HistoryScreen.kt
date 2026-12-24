@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shelfpulse.ai.R
+import com.shelfpulse.ai.data.db.SessionDeletionOutcome
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.data.sync.ConnectorPreset
 import com.shelfpulse.ai.data.sync.SyncConfig
@@ -70,6 +71,7 @@ fun HistoryScreen(
     var showIntegrationsSheet by remember { mutableStateOf(false) }
     var pendingSync by remember { mutableStateOf<Pair<InventorySession, SyncBinding>?>(null) }
     var pendingDelete by remember { mutableStateOf<InventorySession?>(null) }
+    var deleteNotice by remember { mutableStateOf<Int?>(null) }
     var syncNotice by remember { mutableStateOf<Int?>(null) }
     val readyNotice = R.string.sync_confirmation_unavailable
 
@@ -194,10 +196,25 @@ fun HistoryScreen(
             confirmButton = {
                 TextButton(onClick = {
                     pendingDelete = null
-                    viewModel.deleteSession(session.id)
+                    viewModel.deleteSession(session.id) { outcome ->
+                        deleteNotice = when (outcome) {
+                            SessionDeletionOutcome.PROTECTED -> R.string.inventory_delete_protected
+                            SessionDeletionOutcome.MISSING, SessionDeletionOutcome.DELETED -> null
+                            null -> R.string.inventory_delete_unverified
+                        }
+                    }
                 }) { Text(stringResource(R.string.history_delete_session)) }
             },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text(stringResource(android.R.string.cancel)) } }
+        )
+    }
+
+    deleteNotice?.let { message ->
+        AlertDialog(
+            onDismissRequest = { deleteNotice = null },
+            title = { Text(stringResource(R.string.history_delete_session)) },
+            text = { Text(stringResource(message)) },
+            confirmButton = { TextButton(onClick = { deleteNotice = null }) { Text(stringResource(R.string.btn_close)) } }
         )
     }
 

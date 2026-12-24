@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.shelfpulse.ai.data.db.SessionDeletionOutcome
 import com.shelfpulse.ai.data.export.ExportManager
 import com.shelfpulse.ai.data.repository.InventoryRepository
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
@@ -45,9 +46,14 @@ class HistoryViewModel(
             initialValue = emptyList()
         )
 
-    fun deleteSession(sessionId: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.deleteSession(sessionId)
+    fun deleteSession(sessionId: Long, onResult: (SessionDeletionOutcome?) -> Unit = {}) {
+        viewModelScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) { repository.deleteSession(sessionId) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { null }
+            onResult(result)
         }
     }
 
