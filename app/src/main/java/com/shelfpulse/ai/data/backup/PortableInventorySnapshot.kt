@@ -136,7 +136,7 @@ internal data class PortableSession(
                 session.tileCount, session.durationMs, session.barcode, session.productName,
                 session.expectedStock, session.unitPrice, session.depthMultiplier,
                 !session.photoPath.isNullOrBlank(),
-                row.uncertainRecipients.isNotEmpty() || session.syncStatus !in setOf("LOCAL_ONLY", "HELD") ||
+                row.uncertainRecipients.isNotEmpty() || row.settlementCount > 0 || session.syncStatus !in setOf("LOCAL_ONLY", "HELD") ||
                     session.lastSyncedAt != null
             ).also { it.validate() }
         }

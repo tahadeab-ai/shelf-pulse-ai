@@ -56,10 +56,34 @@ data class SyncUncertainRecipientEntity(
     val recipientLabel: String? = null
 )
 
+// Local operator acknowledgement, not a receiver-verified delivery result.
+// Each distinct revision is retained until the session is explicitly deleted.
+@Entity(
+    tableName = "sync_recipient_settlements",
+    primaryKeys = ["sessionId", "connectionKey", "settledRevision"],
+    foreignKeys = [ForeignKey(
+        entity = InventorySessionEntity::class,
+        parentColumns = ["id"],
+        childColumns = ["sessionId"],
+        onDelete = ForeignKey.CASCADE
+    )],
+    indices = [Index("sessionId")]
+)
+data class SyncRecipientSettlementEntity(
+    val sessionId: Long,
+    val connectionKey: String,
+    val settledRevision: Long,
+    val recipientLabel: String?,
+    val reviewedStatus: String,
+    val settledAt: Long
+)
+
 data class InventorySessionWithUncertainty(
     @Embedded val session: InventorySessionEntity,
     @Relation(parentColumn = "id", entityColumn = "sessionId")
-    val uncertainRecipients: List<SyncUncertainRecipientEntity>
+    val uncertainRecipients: List<SyncUncertainRecipientEntity>,
+    val settlementCount: Long = 0,
+    val lastSettlementAt: Long? = null
 )
 
 @Entity(tableName = "product_catalog")

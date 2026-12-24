@@ -20,6 +20,9 @@ interface PortableInventoryDao {
     @Query("SELECT COUNT(*) FROM sync_uncertain_recipients")
     suspend fun countRestoreUncertainties(): Long
 
+    @Query("SELECT COUNT(*) FROM sync_recipient_settlements")
+    suspend fun countRestoreSettlements(): Long
+
     // Preflight the exact positional archive budget without materializing
     // any text/blob rows or recipient details. SQLite stores UTF-8 in this DB.
     @Query("""
@@ -84,7 +87,8 @@ interface PortableInventoryDao {
             rawBoxCount, mergedBoxCount, tileCount, durationMs, barcode,
             productName, expectedStock, unitPrice, depthMultiplier, photoPath,
             CASE WHEN syncStatus NOT IN ('LOCAL_ONLY','HELD') OR lastSyncedAt IS NOT NULL OR
-                EXISTS (SELECT 1 FROM sync_uncertain_recipients u WHERE u.sessionId = inventory_sessions.id)
+                EXISTS (SELECT 1 FROM sync_uncertain_recipients u WHERE u.sessionId = inventory_sessions.id) OR
+                EXISTS (SELECT 1 FROM sync_recipient_settlements a WHERE a.sessionId = inventory_sessions.id)
             THEN 1 ELSE 0 END AS priorDeliveryPossible
         FROM inventory_sessions ORDER BY id
     """)

@@ -239,4 +239,14 @@
     <string name="backup_write_cancelled">Export was cancelled. The destination might contain an incomplete file; do not rely on it.</string>
     <string name="backup_done">Done</string>
     <string name="backup_discard">Discard</string>
+    <string name="sync_settle_title">Record external reconciliation</string>
+    <string name="sync_settle_explanation">Only continue after you have independently reconciled this recipient outside ShelfPulse. This records your confirmation locally; it does not verify delivery, contact the receiver, retry synchronization, or delete the session.</string>
+    <string name="sync_settle_unknown_warning">The original recipient is unknown. If you cannot identify and reconcile every possible recipient, leave this entry unresolved.</string>
+    <string name="sync_settle_unknown_ack">I have checked and reconciled all possible recipients outside ShelfPulse.</string>
+    <string name="sync_settle_confirm">Record my reconciliation</string>
+    <string name="sync_settle_recorded">Your external reconciliation confirmation was recorded locally. Other unresolved recipients remain protected.</string>
+    <string name="sync_settle_stale">The reviewed state changed or could not be recorded safely. Review it again before confirming.</string>
+    <string name="sync_settle_history_count">Local reconciliation confirmations: %1$d</string>
+    <string name="sync_settle_recipient">Reconcile: %1$s</string>
+    <string name="sync_settle_history_title">Local reconciliation history</string>
 </resources>

@@ -57,6 +57,20 @@ class HistoryViewModel(
         }
     }
 
+    internal fun settleRecipient(reviewed: InventorySession,
+        recipient: com.shelfpulse.ai.domain.model.UncertainSyncRecipient,
+        confirmed: Boolean, unknownConfirmed: Boolean, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val accepted = try {
+                withContext(Dispatchers.IO) {
+                    repository.settleRecipient(reviewed, recipient, confirmed, unknownConfirmed)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { false }
+            onResult(accepted)
+        }
+    }
+
     suspend fun getAnnotatedPhoto(session: InventorySession): Bitmap? = withContext(Dispatchers.IO) {
         val photoPath = session.photoPath ?: return@withContext null
         val baseBmp = SessionPhotoStore.loadPhoto(photoPath) ?: return@withContext null

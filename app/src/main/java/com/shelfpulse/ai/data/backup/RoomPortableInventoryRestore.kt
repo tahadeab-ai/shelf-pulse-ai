@@ -289,7 +289,7 @@ internal class RoomPortableInventoryRestore(
     private suspend fun requireFreshInventory() {
         val dao = database.portableInventoryDao()
         check(dao.countRestoreSessions() == 0L && dao.countRestoreRecords() == 0L &&
-            dao.countRestoreUncertainties() == 0L && dao.countRestoreCatalog() == 0L) {
+            dao.countRestoreUncertainties() == 0L && dao.countRestoreSettlements() == 0L && dao.countRestoreCatalog() == 0L) {
             "Restore requires an empty inventory and catalog"
         }
     }
