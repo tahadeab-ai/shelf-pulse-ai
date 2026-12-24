@@ -166,10 +166,21 @@ internal class PreparedInventoryRestore internal constructor(
     val snapshot: PortableInventorySnapshot,
     private val staging: PrivateInventoryPhotoStaging
 ) : AutoCloseable {
-    fun openPhoto(sessionId: Long, checkCancelled: () -> Unit = {}): InputStream =
-        staging.openPhoto(sessionId, checkCancelled)
+    @Volatile private var closed = false
 
-    override fun close() = staging.discard()
+    fun requireOpen() {
+        check(!closed) { "Prepared inventory has been discarded" }
+    }
+
+    fun openPhoto(sessionId: Long, checkCancelled: () -> Unit = {}): InputStream {
+        requireOpen()
+        return staging.openPhoto(sessionId, checkCancelled)
+    }
+
+    override fun close() {
+        closed = true
+        staging.discard()
+    }
 }
 
 /** Prepare only; no Room transaction, sync operation or actual restore yet. */
