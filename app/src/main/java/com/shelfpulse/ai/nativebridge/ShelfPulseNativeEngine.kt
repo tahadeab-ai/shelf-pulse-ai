@@ -5,6 +5,8 @@ import android.util.Log
 import com.shelfpulse.ai.domain.model.DetectionResult
 import com.shelfpulse.ai.domain.model.Telemetry
 import java.nio.ByteBuffer
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class ShelfPulseNativeEngine {
 
@@ -69,23 +71,47 @@ class ShelfPulseNativeEngine {
     private external fun nativeResetTracker()
     private external fun nativeRelease()
 
-    fun initialize(paramPath: String, binPath: String, useGpu: Boolean): Boolean {
-        return try {
-            nativeInit(paramPath, binPath, useGpu)
-        } catch (t: Throwable) {
-            Log.e(TAG, "nativeInit exception", t)
-            false
-        }
-    }
+    private val epochFence = ModelEpochFence()
+    private val _modelReady = MutableStateFlow(false)
+    val modelReady = _modelReady.asStateFlow()
 
-    fun setBackend(useGpu: Boolean): Boolean {
-        return try {
-            nativeSetBackend(useGpu)
-        } catch (t: Throwable) {
-            Log.e(TAG, "nativeSetBackend exception", t)
-            false
-        }
-    }
+    internal fun modelEpoch(): Long? = epochFence.current
+
+    internal fun detectorEpoch(): Long? = epochFence.detectorCurrent
+    internal val detectorEpochChanges get() = epochFence.detectorEpochChanges
+    internal val trackedEpochChanges get() = epochFence.trackedEpochChanges
+
+    internal fun <T> runForDetectorEpoch(epoch: Long?, operation: () -> T): T? =
+        epochFence.runIfDetectorCurrent(epoch, operation)
+
+    internal fun <T> admitForDetectorEpoch(epoch: Long?, operation: () -> T): T? =
+        epochFence.admitIfDetectorCurrent(epoch, operation)
+
+    internal fun <T> runForModelEpoch(epoch: Long?, operation: () -> T): T? =
+        epochFence.runIfCurrent(epoch, operation)
+
+    internal fun <T> admitForModelEpoch(epoch: Long?, operation: () -> T): T? =
+        epochFence.admitIfCurrent(epoch, operation)
+
+    fun initialize(paramPath: String, binPath: String, useGpu: Boolean): Boolean =
+        epochFence.transition(replacesTracker = true, operation = {
+            try {
+                nativeInit(paramPath, binPath, useGpu)
+            } catch (t: Throwable) {
+                Log.e(TAG, "nativeInit exception", t)
+                false
+            }
+        }, publish = { _modelReady.value = it })
+
+    fun setBackend(useGpu: Boolean): Boolean =
+        epochFence.transition(replacesTracker = false, operation = {
+            try {
+                nativeSetBackend(useGpu)
+            } catch (t: Throwable) {
+                Log.e(TAG, "nativeSetBackend exception", t)
+                false
+            }
+        }, publish = { _modelReady.value = it })
 
     internal fun detectBitmapOrNull(
         bitmap: Bitmap,
@@ -155,6 +181,27 @@ class ShelfPulseNativeEngine {
         return parseRawOutput(rawArray)
     }
 
+    internal val liveOwnerChanges get() = epochFence.liveOwner
+
+    internal fun modelEpochForLiveOwner(owner: Long): Long? = epochFence.epochForOwner(owner)
+
+    private fun resetTrackerForOwner(): Boolean = try {
+        nativeResetTracker()
+        true
+    } catch (t: Throwable) {
+        Log.e(TAG, "Unable to initialize tracker for new owner", t)
+        false
+    }
+
+    internal fun claimFreshLiveOwner(): Long =
+        epochFence.claimFreshOwner(resetTracker = ::resetTrackerForOwner, publish = { _modelReady.value = it })
+
+    internal fun claimFreshLiveOwner(expectedDetector: Long?, admit: () -> Boolean): Long? =
+        epochFence.claimLiveTracker(expectedDetector, ::resetTrackerForOwner, publish = { _modelReady.value = it }, admit = admit)
+
+    internal fun claimVideoTracker(expectedDetector: Long?, admit: () -> Boolean): Long? =
+        epochFence.claimVideoTracker(expectedDetector, ::resetTrackerForOwner, publish = { _modelReady.value = it }, admit = admit)
+
     fun resetTracker() {
         try {
             nativeResetTracker()
@@ -164,11 +211,14 @@ class ShelfPulseNativeEngine {
     }
 
     fun release() {
-        try {
-            nativeRelease()
-        } catch (t: Throwable) {
-            Log.e(TAG, "nativeRelease exception", t)
-        }
+        epochFence.transition(replacesTracker = true, operation = {
+            try {
+                nativeRelease()
+            } catch (t: Throwable) {
+                Log.e(TAG, "nativeRelease exception", t)
+            }
+            false
+        }, publish = { _modelReady.value = it })
     }
 
     private fun parseRawOutput(rawArray: FloatArray?): Pair<List<DetectionResult>, Telemetry> {

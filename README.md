@@ -300,6 +300,18 @@ Train or fine-tune YOLO11 on the universal retail **SKU-110K** dataset with zero
    ```
 3. Preflight runs native regression tests and Android unit tests, then compiles the release variant without fetching model weights. It does not upload an APK, create a release, or attest that hardware tests passed.
 
+### Encrypted inventory backup (unreleased schema-7 candidate)
+
+Android automatic cloud backup and device-to-device data transfer are disabled to protect inventory and credentials. Clearing app data, uninstalling, or losing the device can permanently erase local inventory. Before relying on a new installation, make an independent encrypted inventory backup and keep its passphrase separately.
+
+1. Open **History → Encrypted inventory backup**. Enter and repeat a 12–256-character passphrase, then choose **Prepare encrypted backup**.
+2. Select **Save to new document**. In Android's system document picker, choose a local destination for offline backup; a cloud-backed provider may upload the encrypted file. Keep the file outside the application's private storage. Trust the export only after **Encrypted backup saved and read-back verified** is displayed.
+3. To restore, select **Choose backup to restore**, enter the original passphrase, and choose **Verify archive**. Review the authenticated counts, then explicitly select **Confirm restore to empty inventory**. Restore requires both inventory and catalog to be empty and never replaces existing data.
+
+The portable `.spia` archive contains sessions, linked scans, catalog and photos; it excludes sync credentials, connection settings, recipient identities and delivery jobs. Possible earlier deliveries remain uncertain after restore; no automatic delivery is scheduled. If an export is cancelled, interrupted or cannot be verified, its destination may contain an empty, partial or unverified file; do not rely on it. Check History before retrying an ambiguous restore. The passphrase cannot be recovered by ShelfPulse. CSV/JSON/PDF and annotated photos remain reports, not restorable archives.
+
+**Verification:** [Android CI](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/51530385751) passed on the candidate. [Offline API-35 emulator fixture](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/51536208946) exercised English and Arabic History, actual system document pickers, export and read-back, picker cancellation, authenticated import preview and confirmed restore of a synthetic session. The same run separately verified Room/JCA recovery of synthetic scans, catalog and photo bytes. These are not physical-device, process-death, or production release tests. See [backup architecture and recovery](docs/ARCHITECTURE.md#local-inventory-retention-and-encrypted-portable-backup-schema-7-candidate).
+
 New releases require confirmed model and asset redistribution rights, a production signing identity compatible with existing installs, and runtime verification of the exact candidate on supported Android hardware. The repository's release variant currently uses debug signing; it is not a publishable update. See the [model card](docs/MODEL_CARD.md) for provenance requirements.
 
 ---

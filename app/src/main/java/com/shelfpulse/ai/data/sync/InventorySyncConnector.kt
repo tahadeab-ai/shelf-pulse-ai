@@ -14,7 +14,9 @@ data class SyncConfig(
     val endpointUrl: String = "",
     val bearerToken: String = "",
     val autoSyncOnSave: Boolean = false
-)
+) {
+    override fun toString(): String = "SyncConfig(enabled=$enabled, preset=$preset, autoSyncOnSave=$autoSyncOnSave, endpoint=<redacted>, token=<redacted>)"
+}
 
 interface InventorySyncConnector {
     suspend fun pushSession(session: InventorySession, config: SyncConfig): Result<Unit>

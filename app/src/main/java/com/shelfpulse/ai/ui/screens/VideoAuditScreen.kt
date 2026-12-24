@@ -37,21 +37,41 @@ import com.shelfpulse.ai.ui.viewmodel.VideoAuditViewModel
 @Composable
 fun VideoAuditScreen(
     viewModel: VideoAuditViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    allowNewScan: Boolean = true
 ) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val uiState by viewModel.uiState.collectAsState()
+    val savingDrafts by viewModel.savingDrafts.collectAsState()
+    val isSavingDraft = uiState.generation in savingDrafts
 
     var showBarcodeSheet by remember { mutableStateOf(false) }
     var showSaveDialog by remember(uiState.generation) { mutableStateOf(false) }
     var shelfInput by remember { mutableStateOf("") }
     var notesInput by remember { mutableStateOf("") }
 
+    val screenLifetime = remember { CameraScreenLifetime() }
+    DisposableEffect(Unit) { onDispose { screenLifetime.close() } }
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) {
-            viewModel.setVideoUri(context, uri)
+        val epoch = viewModel.consumePicker()
+        if (uri != null && epoch == null) {
+            android.widget.Toast.makeText(context, R.string.picker_selection_expired, android.widget.Toast.LENGTH_SHORT).show()
+        }
+        if (uri != null && allowNewScan && screenLifetime.active && epoch != null) {
+            viewModel.setVideoUri(context, uri, epoch)
+        }
+    }
+    fun launchVideoPicker() {
+        if (!allowNewScan || !screenLifetime.active) return
+        if (!viewModel.beginPicker()) return
+        try {
+            videoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+        } catch (_: RuntimeException) {
+            viewModel.cancelPicker()
+            android.widget.Toast.makeText(context, R.string.picker_selection_expired, android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -99,11 +119,8 @@ fun VideoAuditScreen(
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                         Button(
-                            onClick = {
-                                videoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                )
-                            },
+                            onClick = { launchVideoPicker() },
+                            enabled = allowNewScan,
                             colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                             shape = RoundedCornerShape(12.dp)
                         ) {
@@ -261,7 +278,7 @@ fun VideoAuditScreen(
                                     if (uiState.targetResolution == 640) Emerald500 else Slate600
                                 ),
                                 modifier = Modifier.clickable {
-                                    if (!uiState.isAuditing) {
+                                    if (allowNewScan && !uiState.isAuditing) {
                                         viewModel.toggleResolution()
                                     }
                                 }
@@ -371,6 +388,14 @@ fun VideoAuditScreen(
                     if (uiState.isAuditing) {
                         TelemetryChip(telemetry = uiState.telemetry)
                     }
+                    if (uiState.committedEarlierSnapshot || uiState.saveFailed) {
+                        Text(
+                            text = stringResource(if (uiState.saveFailed) R.string.review_save_failed else R.string.review_previous_snapshot_warning),
+                            color = if (uiState.saveFailed) MaterialTheme.colorScheme.error else Slate200,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                            fontSize = 12.sp
+                        )
+                    }
                 }
 
                 // Bottom Action Bar
@@ -400,11 +425,8 @@ fun VideoAuditScreen(
                     } else {
                         // Change Video Button
                         OutlinedButton(
-                            onClick = {
-                                videoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                )
-                            },
+                            onClick = { launchVideoPicker() },
+                            enabled = allowNewScan,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate100),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
@@ -418,7 +440,7 @@ fun VideoAuditScreen(
                             // Start Audit Button
                             Button(
                                 onClick = { viewModel.startAudit(context) },
-                                enabled = uiState.canStart,
+                                enabled = allowNewScan && uiState.canStart,
                                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
@@ -436,6 +458,7 @@ fun VideoAuditScreen(
                             // Save Completed Audit Button
                             Button(
                                 onClick = { showSaveDialog = true },
+                                enabled = uiState.canCommitReview && !isSavingDraft,
                                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
@@ -443,7 +466,11 @@ fun VideoAuditScreen(
                                 Icon(Icons.Default.Save, contentDescription = null, tint = Slate900, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = stringResource(R.string.btn_save_session),
+                                    text = stringResource(when {
+                                    uiState.committedEarlierSnapshot -> R.string.review_previous_snapshot_saved
+                                    uiState.lastSavedSessionId != null -> R.string.review_already_saved
+                                    else -> R.string.btn_save_session
+                                }),
                                     color = Slate900,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
@@ -611,23 +638,25 @@ fun VideoAuditScreen(
                 confirmButton = {
                     Button(
                         onClick = {
-                            val syncPrefs = SyncPreferences(context)
-                            val syncConfig = syncPrefs.getSyncConfig()
-                            val initialStatus = if (syncConfig.enabled && syncConfig.autoSyncOnSave) "QUEUED" else "LOCAL_ONLY"
+                            val syncAdmission = SyncPreferences(context).captureAutoSave()
+                            val initialStatus = syncAdmission.status
 
-                            viewModel.saveSession(
+                            val accepted = viewModel.saveSession(
                                 shelfLocation = shelfInput,
                                 notes = notesInput,
                                 initialSyncStatus = initialStatus,
-                                context = context
+                                syncConnectionId = syncAdmission.connectionId,
+                                syncRecipientLabel = syncAdmission.recipientLabel,
+                                context = appContext
                             ) {
                                 if (initialStatus == "QUEUED") {
-                                    SyncAuditWorker.enqueueOneTimeSync(context)
+                                    SyncAuditWorker.enqueueOneTimeSync(appContext)
                                 }
-                                showSaveDialog = false
-                                viewModel.reset()
+
                             }
+                            if (accepted) showSaveDialog = false
                         },
+                        enabled = uiState.canCommitReview && !isSavingDraft,
                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500)
                     ) {
                         Text(text = stringResource(R.string.btn_save), color = Slate900)
