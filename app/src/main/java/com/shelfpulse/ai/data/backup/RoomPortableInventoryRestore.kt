@@ -62,7 +62,8 @@ internal class RestoredInventoryPhotoFolder private constructor(private val dire
         if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) return
         val entries = Files.newDirectoryStream(directory).use { it.toList() }
         for (file in entries) {
-            if (!PHOTO_NAME.matches(file.fileName.toString()) ||
+            val name = file.fileName.toString()
+            if (!PHOTO_NAME.matches(name) || name.removePrefix("session_").removeSuffix(".jpg").toLongOrNull() == null ||
                 !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue
             if (!isReferenced(file.toAbsolutePath().toString())) Files.deleteIfExists(file)
         }
@@ -77,14 +78,20 @@ internal class RestoredInventoryPhotoFolder private constructor(private val dire
         private val OPERATION_NAME = Regex("restore-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
         fun create(filesDir: File): RestoredInventoryPhotoFolder {
-            val root = root(filesDir)
+            val root = rootPath(filesDir)
+            Files.createDirectories(root)
+            require(Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) { "Invalid restore photo namespace" }
             return RestoredInventoryPhotoFolder(Files.createDirectory(root.resolve("restore-${UUID.randomUUID()}")))
         }
 
         // Caller serializes restore and runs the reference checks under a Room
         // transaction. Do not touch normal session photos or unknown paths.
         suspend fun reconcile(filesDir: File, isReferenced: suspend (String) -> Boolean) {
-            val root = root(filesDir)
+            val root = rootPath(filesDir)
+            // Startup is a read/reclaim operation, not a reason to allocate a
+            // namespace. Unknown/unreadable roots are not treated as absent.
+            if (Files.notExists(root, LinkOption.NOFOLLOW_LINKS)) return
+            require(Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) { "Invalid restore photo namespace" }
             val operations = Files.newDirectoryStream(root).use { it.toList() }
             for (operation in operations) {
                 if (OPERATION_NAME.matches(operation.fileName.toString()) &&
@@ -94,13 +101,12 @@ internal class RestoredInventoryPhotoFolder private constructor(private val dire
             }
         }
 
-        private fun root(filesDir: File): Path {
+        private fun rootPath(filesDir: File): Path {
             val base = filesDir.toPath().toAbsolutePath()
-            require(Files.isDirectory(base, LinkOption.NOFOLLOW_LINKS)) { "Invalid private photo root" }
-            val root = base.resolve(ROOT_NAME)
-            Files.createDirectories(root)
-            require(Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) { "Invalid restore photo namespace" }
-            return root
+            require(base.normalize() == base && Files.isDirectory(base, LinkOption.NOFOLLOW_LINKS)) {
+                "Invalid private photo root"
+            }
+            return base.resolve(ROOT_NAME)
         }
 
         private fun verifyAndTransfer(
@@ -136,6 +142,19 @@ internal class RoomPortableInventoryRestore(
     private val filesDir: File
 ) {
     data class RestoredCounts(val sessions: Int, val records: Int, val catalog: Int, val photos: Int)
+
+    /** Reconcile interrupted final copies without initiating an inventory restore. */
+    suspend fun reconcileUnreferencedPhotos() = withContext(Dispatchers.IO) {
+        // The same process-wide restore mutex prevents the startup job from
+        // touching an in-progress copy. Room excludes concurrent DB writers
+        // during exact reference checks. Failure propagates; no blind removal.
+        mutex.withLock {
+            database.withTransaction {
+                val dao = database.portableInventoryDao()
+                RestoredInventoryPhotoFolder.reconcile(filesDir) { dao.countPhotoReferences(it) > 0 }
+            }
+        }
+    }
 
     suspend fun restoreConfirmed(prepared: PreparedInventoryRestore, confirmed: Boolean): RestoredCounts =
         withContext(Dispatchers.IO) {
