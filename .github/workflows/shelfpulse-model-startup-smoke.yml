@@ -2,7 +2,7 @@ name: ShelfPulse Model Startup Smoke
 
 on:
   push:
-    branches: [test/cloud-history-settlement]
+    branches: [test/cloud-history-settlement-integrated]
 
 permissions:
   contents: read
@@ -148,7 +148,8 @@ jobs:
           # The dedicated regression branch stops here; the integrated branch
           # still requires every original History/security/native/restore gate.
           if [[ "${{ github.ref_name }}" == "test/cloud-photo-publication-integrity" ||
-                "${{ github.ref_name }}" == "test/cloud-video-tracker-ownership" ]]; then
+                "${{ github.ref_name }}" == "test/cloud-video-tracker-ownership" ||
+                "${{ github.ref_name }}" == "test/cloud-history-settlement-integrated" ]]; then
             reset_fixture_app() {
               adb shell am force-stop "$app"
               adb shell pm clear "$app" | tr -d '\r' | grep -Fx 'Success'
@@ -264,19 +265,15 @@ jobs:
           done
           echo 'Verified actual Keystore/revocation/migration, bound queue, pending-photo capture fence and startup orphan reconciliation helper on isolated offline emulator'
           adb shell am force-stop "$app"
-          # Dedicated backup branch runs the existing security/Room/JCA
-          # contract only. The integrated branch below still runs every
-          # original History and native/UI fixture and requires all markers.
-          if [[ "${{ github.ref_name }}" == "test/cloud-history-settlement" ]]; then
-            for language in en ar; do
-              for marker in "history_delete_${language}_protected_and_local_verified" "history_settlement_${language}_confirmed_and_protected_verified"; do
-                test "$(grep -c "${marker}$" "$security_proof")" = 1
-                grep "${marker}$" "$security_proof"
-              done
+          # Require both bilingual History protections and settlement
+          # confirmation in addition to the original full integrated fixtures.
+          for language in en ar; do
+            for marker in "history_delete_${language}_protected_and_local_verified" "history_settlement_${language}_confirmed_and_protected_verified"; do
+              test "$(grep -c "${marker}$" "$security_proof")" = 1
+              grep "${marker}$" "$security_proof"
             done
-            echo "Verified bilingual protected and ordinary deletion in History UI (not full smoke)"
-            exit 0
-          fi
+          done
+          echo "Verified bilingual protected deletion and local recipient settlement in History UI"
           if [[ "${{ github.ref_name }}" == "test/cloud-backup-integrity" ]]; then
             exit 0
           fi
