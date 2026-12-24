@@ -39,6 +39,7 @@ import com.shelfpulse.ai.ui.theme.ShelfPulseTheme
 import com.shelfpulse.ai.ui.theme.Slate800
 import com.shelfpulse.ai.ui.theme.Slate900
 import com.shelfpulse.ai.ui.viewmodel.HistoryViewModel
+import com.shelfpulse.ai.ui.viewmodel.PortableBackupViewModel
 import com.shelfpulse.ai.ui.viewmodel.LiveScanViewModel
 import com.shelfpulse.ai.ui.viewmodel.SnapVerifyViewModel
 import com.shelfpulse.ai.ui.viewmodel.VideoAuditViewModel
@@ -78,11 +79,13 @@ class MainActivity : AppCompatActivity() {
             initializer { LiveScanViewModel(app.nativeEngine, app.repository) }
             initializer { VideoAuditViewModel(app.nativeEngine, app.repository) }
             initializer { HistoryViewModel(app.repository) }
+            initializer { PortableBackupViewModel(app, app.database) }
         })
         val snapViewModel = owners[SnapVerifyViewModel::class.java]
         val liveViewModel = owners[LiveScanViewModel::class.java]
         val videoAuditViewModel = owners[VideoAuditViewModel::class.java]
         val historyViewModel = owners[HistoryViewModel::class.java]
+        val backupViewModel = owners[PortableBackupViewModel::class.java]
 
         fun invalidateActiveScans() {
             if (app.nativeEngine.modelReady.value) return
@@ -94,6 +97,8 @@ class MainActivity : AppCompatActivity() {
         setContent {
             ShelfPulseTheme {
                 var selectedTab by rememberSaveable { mutableStateOf(NavigationTab.SNAP_VERIFY) }
+                var showBackup by rememberSaveable { mutableStateOf(false) }
+                PortableBackupDialog(backupViewModel, showBackup) { showBackup = false }
                 val liveScreenToken = remember { Any() }
                 val engineReady by app.nativeEngine.modelReady.collectAsState()
                 val trackedEpoch by app.nativeEngine.trackedEpochChanges.collectAsState()
@@ -248,7 +253,7 @@ class MainActivity : AppCompatActivity() {
                                 else -> false
                             }
                             when {
-                                selectedTab == NavigationTab.HISTORY -> HistoryScreen(historyViewModel)
+                                selectedTab == NavigationTab.HISTORY -> HistoryScreen(historyViewModel, onBackup = { showBackup = true })
                                 retainedReview -> Column(Modifier.fillMaxSize()) {
                                     Row(
                                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),

@@ -284,6 +284,7 @@ class SyncSecurityFixtureTest {
         } finally { app.deleteDatabase(name) }
         // Real Room + Android crypto/provider round-trip, still only synthetic data.
         PortableInventoryAndroidFixture.verify(app)
+        PortableBackupUiFixture.verify(app.applicationContext as ShelfPulseApplication)
         android.util.Log.i("ShelfPulseSyncQA", "secure_sync_fixture_passed")
         Unit
     }

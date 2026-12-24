@@ -1,0 +1,182 @@
+package com.shelfpulse.ai
+
+import android.app.LocaleManager
+import android.content.Intent
+import android.content.res.Configuration
+import android.os.LocaleList
+import android.os.SystemClock
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
+import com.shelfpulse.ai.data.db.InventorySessionEntity
+import com.shelfpulse.ai.data.sync.SyncPreferences
+import com.shelfpulse.ai.ui.MainActivity
+import java.util.UUID
+
+/** Real offline SAF UI, exclusively in the fresh disposable cloud emulator. */
+internal object PortableBackupUiFixture {
+    suspend fun verify(app: ShelfPulseApplication) {
+        check(app.packageName == "com.shelfpulse.ai.emulator")
+        check(android.os.Build.VERSION.SDK_INT >= 33)
+        check(!SyncPreferences(app).readState().config.enabled)
+        val db = app.database
+        val dao = db.portableInventoryDao()
+        suspend fun empty() {
+            check(dao.countRestoreSessions() == 0L)
+            check(dao.countRestoreRecords() == 0L)
+            check(dao.countRestoreCatalog() == 0L)
+            check(dao.countRestoreUncertainties() == 0L)
+        }
+        empty()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(instrumentation)
+        val localeManager = requireNotNull(app.getSystemService(LocaleManager::class.java))
+        val originalLocales = localeManager.applicationLocales
+        try {
+            for (language in listOf("en", "ar")) {
+                empty()
+                val locales = LocaleList.forLanguageTags(language)
+                localeManager.applicationLocales = locales
+                val localized = app.createConfigurationContext(Configuration(app.resources.configuration).apply { setLocales(locales) })
+                val passphrase = "synthetic-backup-phrase-42"
+                val marker = "QA portable fixture $language"
+                val filename = "shelfpulse-qa-$language-${UUID.randomUUID()}.spia"
+                val id = db.inventoryDao().insertSession(InventorySessionEntity(
+                    timestamp = 42, shelfLocation = marker, totalCount = 3,
+                    operatorNotes = "Synthetic only", mode = "SNAP_AND_VERIFY", syncStatus = "HELD"
+                ))
+                check(id > 0)
+                var activity: MainActivity? = null
+                try {
+                    fun label(resource: Int) = By.text(localized.getString(resource)).pkg(app.packageName)
+                    fun await(resource: Int, timeout: Long = 12_000) {
+                        check(device.wait(Until.hasObject(label(resource)), timeout)) { "Missing backup UI resource $resource ($language)" }
+                    }
+                    fun click(resource: Int) {
+                        // The dialog body scrolls independently of History; locate
+                        // the actual visible action, scrolling only if needed.
+                        repeat(4) {
+                            val node = device.wait(Until.findObject(label(resource)), 1_000)
+                            if (node != null) {
+                                var action: UiObject2? = node
+                                while (action != null && !action.isClickable) action = action.parent
+                                if (action != null && !action.visibleBounds.isEmpty && action.isEnabled) {
+                                    action.click()
+                                    return
+                                }
+                            }
+                            device.swipe(device.displayWidth / 2, device.displayHeight * 66 / 100,
+                                device.displayWidth / 2, device.displayHeight * 38 / 100, 15)
+                            SystemClock.sleep(200)
+                        }
+                        error("Backup action unavailable: $resource ($language)")
+                    }
+                    fun passwordFields(expected: Int): List<UiObject2> {
+                        val selector = By.clazz("android.widget.EditText").pkg(app.packageName)
+                        check(device.wait(Until.hasObject(selector), 5_000))
+                        val fields = device.findObjects(selector).sortedBy { it.visibleBounds.top }
+                        check(fields.size == expected) { "Expected $expected passphrase fields; found ${fields.size}" }
+                        return fields
+                    }
+                    fun fillPasswords(expected: Int) {
+                        // Re-query after each fill: Compose may replace semantics nodes.
+                        repeat(expected) { index -> passwordFields(expected)[index].text = passphrase }
+                    }
+                    fun pickerPackage(): String {
+                        val deadline = SystemClock.uptimeMillis() + 8_000
+                        while (SystemClock.uptimeMillis() < deadline) {
+                            val pkg = device.currentPackageName
+                            if (pkg != null && pkg.endsWith(".documentsui")) return pkg
+                            SystemClock.sleep(100)
+                        }
+                        error("Android DocumentsUI did not open")
+                    }
+                    fun selectFile(pkg: String) {
+                        val document = By.text(filename).pkg(pkg)
+                        var item = device.wait(Until.findObject(document), 3_000)
+                        if (item == null) {
+                            // The system (not app) locale is English in the existing CI.
+                            // OpenDocument can start at Recent while CreateDocument starts
+                            // at Downloads. Navigate via the actual provider roots menu.
+                            val roots = device.wait(Until.findObject(By.desc("Show roots").pkg(pkg)), 2_000)
+                            if (roots != null) {
+                                roots.click()
+                                requireNotNull(device.wait(Until.findObject(By.text("Downloads").pkg(pkg)), 3_000)).click()
+                                item = device.wait(Until.findObject(document), 4_000)
+                            }
+                        }
+                        requireNotNull(item) { "Saved document not exposed by system picker" }.click()
+                    }
+
+                    activity = instrumentation.startActivitySync(
+                        Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    ) as MainActivity
+                    click(R.string.tab_history)
+                    await(R.string.history_title)
+                    click(R.string.backup_title)
+                    // Cancel OpenDocument; no imported data or pending grant is used.
+                    click(R.string.backup_open_archive)
+                    pickerPackage()
+                    check(device.pressBack())
+                    await(R.string.backup_passphrase_hint)
+                    check(dao.countRestoreSessions() == 1L)
+                    fillPasswords(2)
+                    click(R.string.backup_prepare_export)
+                    await(R.string.backup_save_new, 25_000)
+                    // CreateDocument cancellation retains the encrypted private handle.
+                    click(R.string.backup_save_new)
+                    pickerPackage()
+                    check(device.pressBack())
+                    await(R.string.backup_save_new)
+                    click(R.string.backup_save_new)
+                    val createPackage = pickerPackage()
+                    val nameField = requireNotNull(device.wait(Until.findObject(
+                        By.clazz("android.widget.EditText").pkg(createPackage)), 5_000))
+                    nameField.text = filename
+                    val save = device.wait(Until.findObject(By.text("Save").pkg(createPackage)), 4_000)
+                        ?: device.wait(Until.findObject(By.text("SAVE").pkg(createPackage)), 2_000)
+                    requireNotNull(save) { "System CreateDocument Save button missing" }.click()
+                    await(R.string.backup_export_verified, 20_000)
+                    click(R.string.backup_done)
+                    await(R.string.backup_open_archive)
+
+                    // Remove ONLY the explicitly seeded fixture, not arbitrary inventory.
+                    val seeded = requireNotNull(db.inventoryDao().getSessionById(id))
+                    check(seeded.shelfLocation == marker)
+                    db.inventoryDao().deleteSession(id)
+                    empty()
+                    click(R.string.backup_open_archive)
+                    selectFile(pickerPackage())
+                    await(R.string.backup_authenticate)
+                    fillPasswords(1)
+                    click(R.string.backup_authenticate)
+                    await(R.string.backup_confirm_restore, 25_000)
+                    // Authentication and preview alone cannot mutate the database.
+                    empty()
+                    click(R.string.backup_confirm_restore)
+                    await(R.string.backup_restore_complete, 20_000)
+                    val restored = requireNotNull(db.inventoryDao().getSessionById(id))
+                    check(restored.shelfLocation == marker && restored.totalCount == 3)
+                    check(restored.syncStatus == "HELD" && restored.syncConnectionId == null)
+                    check(db.inventoryDao().getPendingSyncSessions().isEmpty())
+                    check(dao.countRestoreSessions() == 1L)
+                    click(R.string.backup_done)
+                    await(R.string.backup_close)
+                    click(R.string.backup_close)
+                    await(R.string.history_title)
+                    android.util.Log.i("ShelfPulseSyncQA", "backup_saf_${language}_export_restore_verified")
+                } finally {
+                    activity?.let { current -> instrumentation.runOnMainSync { current.finish() } }
+                    // On failure do not clear the database indiscriminately.
+                    val row = db.inventoryDao().getSessionById(id)
+                    if (row?.shelfLocation == marker) db.inventoryDao().deleteSession(id)
+                }
+                empty()
+            }
+        } finally {
+            localeManager.applicationLocales = originalLocales
+        }
+    }
+}

@@ -1,6 +1,8 @@
 package com.shelfpulse.ai
 
 import android.app.Application
+import android.util.Log
+import com.shelfpulse.ai.data.backup.PortableBackupStagingRegistry
 import com.shelfpulse.ai.data.db.ShelfPulseDatabase
 import com.shelfpulse.ai.data.repository.InventoryRepository
 import com.shelfpulse.ai.nativebridge.ModelStartupGate
@@ -29,6 +31,11 @@ class ShelfPulseApplication : Application() {
         database = ShelfPulseDatabase.getInstance(this)
         repository = InventoryRepository(database.inventoryDao(), database.productCatalogDao())
         nativeEngine = ShelfPulseNativeEngine()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { SyncPreferences(this@ShelfPulseApplication).readState() }
+        val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        applicationScope.launch { SyncPreferences(this@ShelfPulseApplication).readState() }
+        applicationScope.launch {
+            runCatching { PortableBackupStagingRegistry.reapOrphans(noBackupFilesDir) }
+                .onFailure { Log.w("ShelfPulseBackup", "Private backup staging cleanup incomplete") }
+        }
     }
 }
