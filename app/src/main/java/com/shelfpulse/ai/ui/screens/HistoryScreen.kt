@@ -58,7 +58,8 @@ import java.util.Locale
 @Composable
 fun HistoryScreen(
     viewModel: HistoryViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onBackup: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val sessions by viewModel.sessions.collectAsState()
@@ -117,6 +118,12 @@ fun HistoryScreen(
             color = Slate400,
             style = MaterialTheme.typography.bodySmall
         )
+
+        if (onBackup != null) {
+            OutlinedButton(onClick = onBackup, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.backup_title))
+            }
+        }
 
         if (sessions.isEmpty()) {
             Box(
