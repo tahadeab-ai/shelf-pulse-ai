@@ -2,7 +2,8 @@ package com.shelfpulse.ai.ui.components
 
 import com.shelfpulse.ai.data.remote.ProductLookupResult
 import com.shelfpulse.ai.data.remote.ProductNotFoundException
-import com.shelfpulse.ai.data.remote.InvalidProductLookupResponse
+import com.shelfpulse.ai.data.remote.ProductLookupFailure
+import com.shelfpulse.ai.data.remote.LookupFailureReason
 
 /** One explicit online lookup, bound to the exact normalized barcode at click. */
 internal data class BarcodeLookupTicket(val sequence: Long, val barcode: String)
@@ -57,11 +58,17 @@ internal data class BarcodeLookupDraft(
 }
 
 /** The UI must distinguish remote absence, unverified responses and failures to look up. */
-internal enum class BarcodeLookupFailure { NOT_FOUND, INVALID_RESPONSE, UNAVAILABLE }
+internal enum class BarcodeLookupFailure { NOT_FOUND, INVALID_RESPONSE, UNAVAILABLE, INVALID_BARCODE, BUSY }
 
 internal fun classifyBarcodeLookupFailure(result: Result<ProductLookupResult>): BarcodeLookupFailure =
-    when (result.exceptionOrNull()) {
+    when (val issue = result.exceptionOrNull()) {
         is ProductNotFoundException -> BarcodeLookupFailure.NOT_FOUND
-        is InvalidProductLookupResponse, null -> BarcodeLookupFailure.INVALID_RESPONSE
+        is ProductLookupFailure -> when (issue.reason) {
+            LookupFailureReason.INVALID_BARCODE -> BarcodeLookupFailure.INVALID_BARCODE
+            LookupFailureReason.BUSY -> BarcodeLookupFailure.BUSY
+            LookupFailureReason.INVALID_RESPONSE -> BarcodeLookupFailure.INVALID_RESPONSE
+            LookupFailureReason.UNAVAILABLE -> BarcodeLookupFailure.UNAVAILABLE
+        }
+        null -> BarcodeLookupFailure.INVALID_RESPONSE
         else -> BarcodeLookupFailure.UNAVAILABLE
     }

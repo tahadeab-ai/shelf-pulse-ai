@@ -78,7 +78,7 @@
 
     <!-- Barcode & SKU Linking -->
     <string name="sheet_barcode_title">ربط الباركود / رمز المنتج (SKU)</string>
-    <string name="sheet_barcode_subtitle">امسح الباركود بالكاميرا أو ابحث عبر Open Food Facts</string>
+    <string name="sheet_barcode_subtitle">امسح الباركود أو أدخل رمز المنتج المحلي. يرسل البحث عبر الإنترنت الباركود فقط إلى Open Food Facts.</string>
     <string name="btn_toggle_camera">تبديل ماسح الكاميرا</string>
     <string name="lbl_barcode_sku">رمز الباركود / EAN / UPC</string>
     <string name="btn_lookup_online">بحث عبر الإنترنت</string>
@@ -86,6 +86,8 @@
     <string name="msg_lookup_in_progress">جارٍ البحث عن المنتج. انتظر النتيجة أو عدّل الرمز أو الاسم لإدخال البيانات يدويًا.</string>
     <string name="msg_product_found">تم العثور على المنتج: %1$s</string>
     <string name="msg_product_not_found">لم يتم العثور على المنتج في Open Food Facts. أدخل بياناته يدويًا.</string>
+    <string name="msg_lookup_invalid_barcode">يتطلب البحث عبر الإنترنت من رقم إلى 14 رقمًا (0–9). يمكنك حفظ أي رمز منتج محلي يدويًا.</string>
+    <string name="msg_lookup_busy">ما زال البحث السابق قيد الإنهاء. حاول بعد قليل أو أدخل البيانات يدويًا.</string>
     <string name="msg_lookup_invalid_response">تعذر التحقق من نتيجة البحث. أدخل البيانات يدويًا أو حاول مجددًا.</string>
     <string name="msg_lookup_unavailable">البحث عبر الإنترنت غير متاح. تحقق من اتصالك أو أدخل البيانات يدويًا.</string>
     <string name="lbl_product_name">اسم المنتج</string>

@@ -3,6 +3,8 @@ package com.shelfpulse.ai.ui.components
 import com.shelfpulse.ai.data.remote.ProductLookupResult
 import com.shelfpulse.ai.data.remote.ProductNotFoundException
 import com.shelfpulse.ai.data.remote.InvalidProductLookupResponse
+import com.shelfpulse.ai.data.remote.ProductLookupFailure
+import com.shelfpulse.ai.data.remote.LookupFailureReason
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -98,6 +100,9 @@ class BarcodeLookupDraftTest {
             Result.failure<ProductLookupResult>(java.io.IOException("private network detail")) to BarcodeLookupFailure.UNAVAILABLE,
             Result.failure<ProductLookupResult>(RuntimeException("HTTP 503")) to BarcodeLookupFailure.UNAVAILABLE,
             Result.failure<ProductLookupResult>(NoSuchElementException("unconfirmed")) to BarcodeLookupFailure.UNAVAILABLE,
+            Result.failure<ProductLookupResult>(ProductLookupFailure(LookupFailureReason.INVALID_BARCODE)) to BarcodeLookupFailure.INVALID_BARCODE,
+            Result.failure<ProductLookupResult>(ProductLookupFailure(LookupFailureReason.BUSY)) to BarcodeLookupFailure.BUSY,
+            Result.failure<ProductLookupResult>(ProductLookupFailure(LookupFailureReason.UNAVAILABLE)) to BarcodeLookupFailure.UNAVAILABLE,
             Result.success(product("B")) to BarcodeLookupFailure.INVALID_RESPONSE
         )
         for ((result, expected) in failures) {
