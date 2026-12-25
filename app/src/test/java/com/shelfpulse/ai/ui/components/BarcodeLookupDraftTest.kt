@@ -1,6 +1,8 @@
 package com.shelfpulse.ai.ui.components
 
 import com.shelfpulse.ai.data.remote.ProductLookupResult
+import com.shelfpulse.ai.data.remote.ProductNotFoundException
+import com.shelfpulse.ai.data.remote.InvalidProductLookupResponse
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -86,5 +88,29 @@ class BarcodeLookupDraftTest {
         val accepted = requireNotNull(edited.finishLookup(ticket, product("A")))
         assertEquals("Product A", accepted.productName)
         assertNull(BarcodeLookupDraft("   ").beginLookup())
+    }
+    @Test fun currentTicketFailureClassificationDoesNotClaimAbsenceOrAlterManualData() {
+        val started = requireNotNull(BarcodeLookupDraft("A", "Manual name", "Manual brand").beginLookup())
+        val ticket = requireNotNull(started.pending)
+        val failures = listOf(
+            Result.failure<ProductLookupResult>(ProductNotFoundException()) to BarcodeLookupFailure.NOT_FOUND,
+            Result.failure<ProductLookupResult>(InvalidProductLookupResponse()) to BarcodeLookupFailure.INVALID_RESPONSE,
+            Result.failure<ProductLookupResult>(java.io.IOException("private network detail")) to BarcodeLookupFailure.UNAVAILABLE,
+            Result.failure<ProductLookupResult>(RuntimeException("HTTP 503")) to BarcodeLookupFailure.UNAVAILABLE,
+            Result.failure<ProductLookupResult>(NoSuchElementException("unconfirmed")) to BarcodeLookupFailure.UNAVAILABLE,
+            Result.success(product("B")) to BarcodeLookupFailure.INVALID_RESPONSE
+        )
+        for ((result, expected) in failures) {
+            val matching = result.getOrNull()?.takeIf { it.barcode.trim() == ticket.barcode }
+            assertNull(matching)
+            val settled = requireNotNull(started.finishLookup(ticket, matching))
+            assertEquals(expected, classifyBarcodeLookupFailure(result))
+            assertNull(settled.pending)
+            assertEquals("Manual name", settled.productName)
+            assertEquals("Manual brand", settled.brand)
+            val newer = requireNotNull(started.editBarcode("B").beginLookup())
+            // The UI must return before setting any message for this old ticket.
+            assertNull(newer.finishLookup(ticket, matching))
+        }
     }
 }

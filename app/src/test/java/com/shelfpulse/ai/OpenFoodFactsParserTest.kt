@@ -2,6 +2,8 @@ package com.shelfpulse.ai
 
 import com.google.common.truth.Truth.assertThat
 import com.shelfpulse.ai.data.remote.OpenFoodFactsClient
+import com.shelfpulse.ai.data.remote.ProductNotFoundException
+import com.shelfpulse.ai.data.remote.InvalidProductLookupResponse
 import org.junit.Test
 
 class OpenFoodFactsParserTest {
@@ -71,7 +73,7 @@ class OpenFoodFactsParserTest {
 
         assertThat(result.isFailure).isTrue()
         val exception = result.exceptionOrNull()
-        assertThat(exception).isInstanceOf(NoSuchElementException::class.java)
+        assertThat(exception).isInstanceOf(ProductNotFoundException::class.java)
         assertThat(exception?.message).contains("Product not found")
     }
 
@@ -100,5 +102,16 @@ class OpenFoodFactsParserTest {
         val result = OpenFoodFactsClient.parseProductJson(barcode, json)
 
         assertThat(result.isFailure).isTrue()
+    }
+    @Test
+    fun onlyExplicitZeroStatusMeansNotFound() {
+        val code = "3017620422003"
+        for (response in listOf("{}", """{"status":-1}""", """{"status":2}""",
+            """{"status":0.5}""", """{"status":"0"}""", """{"status":1}""", "{broken")) {
+            assertThat(OpenFoodFactsClient.parseProductJson(code, response).exceptionOrNull())
+                .isInstanceOf(InvalidProductLookupResponse::class.java)
+        }
+        assertThat(OpenFoodFactsClient.parseProductJson(code, """{"status":0}""").exceptionOrNull())
+            .isInstanceOf(ProductNotFoundException::class.java)
     }
 }

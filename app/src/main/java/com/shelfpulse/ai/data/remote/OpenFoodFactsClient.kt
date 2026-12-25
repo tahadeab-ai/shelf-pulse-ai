@@ -13,6 +13,10 @@ data class ProductLookupResult(
     val quantity: String = ""
 )
 
+/** Only confirmed product absence may be presented as "not found". */
+internal class ProductNotFoundException : NoSuchElementException("Product not found on Open Food Facts")
+internal class InvalidProductLookupResponse : IllegalStateException("Invalid Open Food Facts response")
+
 object OpenFoodFactsClient {
 
     private const val BASE_URL = "https://world.openfoodfacts.org/api/v2/product"
@@ -22,12 +26,13 @@ object OpenFoodFactsClient {
     fun parseProductJson(barcode: String, jsonString: String): Result<ProductLookupResult> {
         return try {
             val root = JSONObject(jsonString)
-            val status = root.optInt("status", -1)
-            if (status != 1) {
-                return Result.failure(NoSuchElementException("Product not found on Open Food Facts (status: $status)"))
-            }
+            // Do not coerce missing, fractional or unexpected status values into
+            // a definite product-absence claim.
+            val status = root.opt("status")
+            if (status == 0) return Result.failure(ProductNotFoundException())
+            if (status != 1) return Result.failure(InvalidProductLookupResponse())
             val productObj = root.optJSONObject("product")
-                ?: return Result.failure(IllegalStateException("Response missing product object"))
+                ?: return Result.failure(InvalidProductLookupResponse())
 
             val name = productObj.optString("product_name", "").ifBlank {
                 productObj.optString("product_name_en", "").ifBlank { "Unknown Product" }
@@ -43,8 +48,8 @@ object OpenFoodFactsClient {
                     quantity = quantity
                 )
             )
-        } catch (e: Exception) {
-            Result.failure(e)
+        } catch (_: Exception) {
+            Result.failure(InvalidProductLookupResponse())
         }
     }
 
