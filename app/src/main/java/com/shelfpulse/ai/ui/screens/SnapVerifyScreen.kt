@@ -59,6 +59,7 @@ fun SnapVerifyScreen(
     modifier: Modifier = Modifier,
     allowNewScan: Boolean = true
 ) {
+    val palette = currentAdaptivePalette()
     val context = LocalContext.current
     val appContext = context.applicationContext
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -135,10 +136,11 @@ fun SnapVerifyScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Slate900)
+            .background(if (uiState.capturedBitmap == null) Slate900 else Color(palette.page.background))
     ) {
         if (uiState.capturedBitmap == null && allowNewScan) {
-            // Live Camera Preview for Capture
+            // Live Camera Preview for Capture (fixed camera-space controls)
+            LegacyShelfPulseContent {
             Box(modifier = Modifier.fillMaxSize()) {
                 AndroidView(
                     factory = { ctx ->
@@ -322,15 +324,16 @@ fun SnapVerifyScreen(
                     }
                 }
             }
+            }
         } else {
             // Captured Freeze Frame: Clean 3-Zone Column Layout
             val bitmap = uiState.capturedBitmap ?: return@Box
 
             Column(modifier = Modifier.fillMaxSize()) {
-                // ZONE A: TOP DEDICATED HUD BAR
+                // ZONE A: DEDICATED RESULT CONTROLS (not drawn over the image)
                 Surface(
-                    color = Slate900,
-                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Slate800),
+                    color = Color(palette.page.background),
+                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(palette.controlOutline)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -349,10 +352,11 @@ fun SnapVerifyScreen(
                             SegmentedModeToggle(
                                 currentMode = uiState.scanMode,
                                 onModeSelected = { if (allowNewScan) viewModel.setScanMode(it) },
-                                enabled = allowNewScan
+                                enabled = allowNewScan,
+                                adaptive = true
                             )
 
-                            LanguageSwitcherTopBarButton()
+                            LanguageSwitcherTopBarButton(useAdaptivePalette = true)
                         }
 
                         // Row 2: Shelf Depth Multiplier Stepper & Live Units Badge
@@ -363,14 +367,15 @@ fun SnapVerifyScreen(
                         ) {
                             CompactDepthStepper(
                                 depth = uiState.depthMultiplier,
-                                onDepthChange = { viewModel.setDepthMultiplier(it) }
+                                onDepthChange = { viewModel.setDepthMultiplier(it) },
+                                useAdaptivePalette = true
                             )
 
                             // A failed or unfinished scan has no count.
                             if (uiState.canSaveResult) Surface(
-                                color = Slate800,
+                                color = Color(palette.success.container),
                                 shape = RoundedCornerShape(14.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.5.dp, Emerald500)
+                                border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(palette.success.foreground))
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -380,26 +385,26 @@ fun SnapVerifyScreen(
                                     if (uiState.depthMultiplier > 1) {
                                         Text(
                                             text = "${uiState.frontFacings}×${uiState.depthMultiplier} = ${uiState.totalCountWithDepth}",
-                                            color = Emerald400,
+                                            color = Color(palette.success.foreground),
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
                                             text = stringResource(R.string.txt_units),
-                                            color = Slate200,
+                                            color = Color(palette.success.foreground),
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium
                                         )
                                     } else {
                                         Text(
                                             text = "${uiState.visibleCount}",
-                                            color = Emerald400,
+                                            color = Color(palette.success.foreground),
                                             fontSize = 16.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
                                             text = stringResource(R.string.txt_products_detected),
-                                            color = Slate200,
+                                            color = Color(palette.success.foreground),
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Medium
                                         )
@@ -411,17 +416,17 @@ fun SnapVerifyScreen(
                         if (uiState.scanStatus == PhotoScanStatus.FAILED) {
                             Text(
                                 text = stringResource(R.string.photo_scan_failed),
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.fillMaxWidth()
+                                color = Color(palette.danger.foreground),
+                                modifier = Modifier.fillMaxWidth().background(Color(palette.danger.container), RoundedCornerShape(8.dp)).padding(4.dp)
                             )
                         }
 
                         if (uiState.showLowConfidenceReviewHint) {
                             Text(
                                 text = stringResource(R.string.photo_low_confidence_review),
-                                color = Amber500,
+                                color = Color(palette.warning.foreground),
                                 fontSize = 12.sp,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().background(Color(palette.warning.container), RoundedCornerShape(8.dp)).padding(4.dp)
                             )
                         }
 
@@ -433,11 +438,11 @@ fun SnapVerifyScreen(
                         ) {
                             // Compact Labels Toggle Pill
                             Surface(
-                                color = if (uiState.showLabels) Emerald500 else Slate800,
+                                color = Color(if (uiState.showLabels) palette.primaryAction.background else palette.surface.background),
                                 shape = RoundedCornerShape(12.dp),
                                 border = androidx.compose.foundation.BorderStroke(
                                     1.dp,
-                                    if (uiState.showLabels) Emerald400 else Slate700
+                                    Color(palette.controlOutline)
                                 ),
                                 modifier = Modifier.clickable { viewModel.toggleLabels() }
                             ) {
@@ -449,7 +454,7 @@ fun SnapVerifyScreen(
                                     Icon(
                                         imageVector = if (uiState.showLabels) Icons.Default.Label else Icons.Default.LabelOff,
                                         contentDescription = null,
-                                        tint = if (uiState.showLabels) Slate900 else Slate400,
+                                        tint = Color(if (uiState.showLabels) palette.primaryAction.foreground else palette.mutedText),
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
@@ -458,7 +463,7 @@ fun SnapVerifyScreen(
                                         } else {
                                             stringResource(R.string.btn_labels_off)
                                         },
-                                        color = if (uiState.showLabels) Slate900 else Slate300,
+                                        color = Color(if (uiState.showLabels) palette.primaryAction.foreground else palette.surface.foreground),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -475,7 +480,7 @@ fun SnapVerifyScreen(
                                         R.string.lbl_confidence_filter,
                                         (uiState.liveConfFilter * 100).toInt()
                                     ),
-                                    color = Slate300,
+                                    color = Color(palette.mutedText),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -486,9 +491,9 @@ fun SnapVerifyScreen(
                                     steps = 9,
                                     modifier = Modifier.width(130.dp),
                                     colors = SliderDefaults.colors(
-                                        thumbColor = Emerald400,
-                                        activeTrackColor = Emerald500,
-                                        inactiveTrackColor = Slate700
+                                        thumbColor = Color(palette.primaryAction.background),
+                                        activeTrackColor = Color(palette.primaryAction.background),
+                                        inactiveTrackColor = Color(palette.controlOutline)
                                     )
                                 )
                             }
@@ -502,9 +507,9 @@ fun SnapVerifyScreen(
                         ) {
                             if (uiState.linkedProductName != null || uiState.linkedBarcode != null) {
                                 Surface(
-                                    color = Slate800,
+                                    color = Color(palette.surface.background),
                                     shape = RoundedCornerShape(12.dp),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.5f)),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.controlOutline)),
                                     modifier = Modifier.clickable { showBarcodeSheet = true }
                                 ) {
                                     Row(
@@ -515,20 +520,20 @@ fun SnapVerifyScreen(
                                         Icon(
                                             imageVector = Icons.Default.QrCode,
                                             contentDescription = null,
-                                            tint = Emerald400,
+                                            tint = Color(palette.success.foreground),
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Text(
                                             text = uiState.linkedProductName ?: uiState.linkedBarcode.orEmpty(),
-                                            color = Slate100,
+                                            color = Color(palette.surface.foreground),
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         uiState.variance?.let { v ->
-                                            val vColor = when {
-                                                v > 0 -> Emerald400
-                                                v < 0 -> Rose500
-                                                else -> Slate300
+                                            val vStatus = when {
+                                                v > 0 -> palette.success
+                                                v < 0 -> palette.danger
+                                                else -> ThemeStatusColors(palette.mutedText, palette.raisedSurface.background)
                                             }
                                             val vText = when {
                                                 v > 0 -> "+$v"
@@ -536,12 +541,12 @@ fun SnapVerifyScreen(
                                                 else -> "±0"
                                             }
                                             Surface(
-                                                color = vColor.copy(alpha = 0.2f),
+                                                color = Color(vStatus.container),
                                                 shape = RoundedCornerShape(4.dp)
                                             ) {
                                                 Text(
                                                     text = vText,
-                                                    color = vColor,
+                                                    color = Color(vStatus.foreground),
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
@@ -551,7 +556,7 @@ fun SnapVerifyScreen(
                                         uiState.totalFinancialValue?.let { fVal ->
                                             Text(
                                                 text = "$${"%.2f".format(fVal)}",
-                                                color = Amber400,
+                                                color = Color(palette.warning.foreground),
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -566,15 +571,15 @@ fun SnapVerifyScreen(
                                     Icon(
                                         imageVector = Icons.Default.Close,
                                         contentDescription = null,
-                                        tint = Slate400,
+                                        tint = Color(palette.mutedText),
                                         modifier = Modifier.size(14.dp)
                                     )
                                 }
                             } else {
                                 Surface(
-                                    color = Slate800,
+                                    color = Color(palette.surface.background),
                                     shape = RoundedCornerShape(12.dp),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, Slate700),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.controlOutline)),
                                     modifier = Modifier.clickable { showBarcodeSheet = true }
                                 ) {
                                     Row(
@@ -585,12 +590,12 @@ fun SnapVerifyScreen(
                                         Icon(
                                             imageVector = Icons.Default.QrCodeScanner,
                                             contentDescription = null,
-                                            tint = Emerald400,
+                                            tint = Color(palette.success.foreground),
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Text(
                                             text = stringResource(R.string.btn_link_barcode_sku),
-                                            color = Emerald400,
+                                            color = Color(palette.success.foreground),
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -606,9 +611,11 @@ fun SnapVerifyScreen(
                 var offsetX by remember { mutableFloatStateOf(0f) }
                 var offsetY by remember { mutableFloatStateOf(0f) }
 
+                LegacyShelfPulseContent {
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .background(Slate900)
                         .fillMaxWidth()
                         .clipToBounds()
                         .pointerInput(Unit) {
@@ -693,19 +700,23 @@ fun SnapVerifyScreen(
                     }
                 }
 
+                }
+
                 if (uiState.committedEarlierSnapshot || uiState.saveFailed) {
                     Text(
                         text = stringResource(if (uiState.saveFailed) R.string.review_save_failed else R.string.review_previous_snapshot_warning),
-                        color = if (uiState.saveFailed) MaterialTheme.colorScheme.error else Slate200,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        color = Color(if (uiState.saveFailed) palette.danger.foreground else palette.warning.foreground),
+                        modifier = Modifier.fillMaxWidth()
+                            .background(Color(if (uiState.saveFailed) palette.danger.container else palette.warning.container))
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
                         fontSize = 12.sp
                     )
                 }
 
                 // ZONE C: BOTTOM DEDICATED ACTION BAR
                 Surface(
-                    color = Slate900,
-                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Slate800),
+                    color = Color(palette.page.background),
+                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(palette.controlOutline)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -719,7 +730,9 @@ fun SnapVerifyScreen(
                         OutlinedButton(
                             onClick = { if (allowNewScan) viewModel.reset() },
                             enabled = allowNewScan,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate100),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(palette.page.foreground),
+                                disabledContentColor = Color(palette.mutedText)),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.controlOutline)),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
@@ -732,7 +745,9 @@ fun SnapVerifyScreen(
                         OutlinedButton(
                             onClick = { launchPhotoPicker() },
                             enabled = allowNewScan,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Emerald400),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(palette.primaryAction.background),
+                                disabledContentColor = Color(palette.mutedText)),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.controlOutline)),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
@@ -745,11 +760,14 @@ fun SnapVerifyScreen(
                         Button(
                             onClick = { showSaveDialog = true },
                             enabled = uiState.canCommitReview && !isSavingDraft,
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(palette.primaryAction.background),
+                                contentColor = Color(palette.primaryAction.foreground),
+                                disabledContainerColor = Color(palette.raisedSurface.background),
+                                disabledContentColor = Color(palette.mutedText)),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Default.Save, contentDescription = null, tint = Slate900, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = stringResource(when {
@@ -757,7 +775,6 @@ fun SnapVerifyScreen(
                                     uiState.lastSavedSessionId != null -> R.string.review_already_saved
                                     else -> R.string.btn_save_session
                                 }),
-                                color = Slate900,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp
                             )
@@ -767,8 +784,9 @@ fun SnapVerifyScreen(
             }
         }
 
-        // Processing Overlay
+        // Processing Overlay uses fixed image-space scrim.
         if (uiState.isProcessing) {
+            LegacyShelfPulseContent {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -777,9 +795,11 @@ fun SnapVerifyScreen(
             ) {
                 CircularProgressIndicator(color = Emerald500)
             }
+            }
         }
 
-        // Save Session Dialog
+        // Save Session and Barcode dialogs retain their legacy Material3 theme.
+        LegacyShelfPulseContent {
         if (showSaveDialog && uiState.canSaveResult) {
             AlertDialog(
                 onDismissRequest = { showSaveDialog = false },
@@ -957,6 +977,7 @@ fun SnapVerifyScreen(
                 }
             )
         }
+        }
     }
 }
 
@@ -966,25 +987,27 @@ fun SnapVerifyScreen(
 private fun SegmentedModeToggle(
     currentMode: ScanMode,
     onModeSelected: (ScanMode) -> Unit,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    adaptive: Boolean = false
 ) {
+    val palette = if (adaptive) currentAdaptivePalette() else null
     Surface(
-        color = Slate900.copy(alpha = 0.9f),
+        color = palette?.let { Color(it.surface.background) } ?: Slate900.copy(alpha = 0.9f),
         shape = RoundedCornerShape(16.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Slate700)
+        border = androidx.compose.foundation.BorderStroke(1.dp, palette?.let { Color(it.controlOutline) } ?: Slate700)
     ) {
         Row(
             modifier = Modifier.padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Surface(
-                color = if (currentMode == ScanMode.SINGLE_640) Emerald500 else Color.Transparent,
+                color = if (currentMode == ScanMode.SINGLE_640) palette?.let { Color(it.primaryAction.background) } ?: Emerald500 else Color.Transparent,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.clickable(enabled = enabled) { onModeSelected(ScanMode.SINGLE_640) }
             ) {
                 Text(
                     text = stringResource(R.string.mode_single_640),
-                    color = if (currentMode == ScanMode.SINGLE_640) Slate900 else Slate400,
+                    color = if (currentMode == ScanMode.SINGLE_640) palette?.let { Color(it.primaryAction.foreground) } ?: Slate900 else palette?.let { Color(it.mutedText) } ?: Slate400,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
@@ -992,13 +1015,13 @@ private fun SegmentedModeToggle(
             }
 
             Surface(
-                color = if (currentMode == ScanMode.SAHI_2X2) Emerald500 else Color.Transparent,
+                color = if (currentMode == ScanMode.SAHI_2X2) palette?.let { Color(it.primaryAction.background) } ?: Emerald500 else Color.Transparent,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.clickable(enabled = enabled) { onModeSelected(ScanMode.SAHI_2X2) }
             ) {
                 Text(
                     text = stringResource(R.string.mode_sahi_2x2),
-                    color = if (currentMode == ScanMode.SAHI_2X2) Slate900 else Slate400,
+                    color = if (currentMode == ScanMode.SAHI_2X2) palette?.let { Color(it.primaryAction.foreground) } ?: Slate900 else palette?.let { Color(it.mutedText) } ?: Slate400,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
@@ -1006,13 +1029,13 @@ private fun SegmentedModeToggle(
             }
 
             Surface(
-                color = if (currentMode == ScanMode.SAHI_3X3) Emerald500 else Color.Transparent,
+                color = if (currentMode == ScanMode.SAHI_3X3) palette?.let { Color(it.primaryAction.background) } ?: Emerald500 else Color.Transparent,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.clickable(enabled = enabled) { onModeSelected(ScanMode.SAHI_3X3) }
             ) {
                 Text(
                     text = stringResource(R.string.mode_sahi_3x3),
-                    color = if (currentMode == ScanMode.SAHI_3X3) Slate900 else Slate400,
+                    color = if (currentMode == ScanMode.SAHI_3X3) palette?.let { Color(it.primaryAction.foreground) } ?: Slate900 else palette?.let { Color(it.mutedText) } ?: Slate400,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
