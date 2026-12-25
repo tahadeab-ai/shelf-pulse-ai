@@ -113,7 +113,7 @@ object OpenFoodFactsClient {
             if (connection.contentLengthLong > 4096) return unavailable
             val stream = connection.errorStream ?: return unavailable
             val bytes = stream.use { readBounded(it, 4096, active) }
-            if (confirmedMissing(barcode, JSONObject(bytes.toString(Charsets.UTF_8.name()))))
+            if (confirmedMissing(barcode, JSONObject(bytes.toString(Charsets.UTF_8))))
                 ProductNotFoundException() else unavailable
         } catch (_: Exception) { unavailable }
     }
@@ -206,7 +206,7 @@ internal class OpenFoodFactsTransport(
                                 val limit = OpenFoodFactsClient.MAX_BODY_BYTES
                                 if (active.contentLengthLong > limit) throw InvalidProductLookupResponse()
                                 val bytes = active.inputStream.use { readBounded(it, limit) { continuation.isActive } }
-                                OpenFoodFactsClient.parseProductJson(trimmed, bytes.toString(Charsets.UTF_8.name()))
+                                OpenFoodFactsClient.parseProductJson(trimmed, bytes.toString(Charsets.UTF_8))
                             }
                         } catch (e: ProductLookupFailure) {
                             Result.failure(e)
