@@ -85,7 +85,9 @@
     <string name="msg_barcode_detected">تم اكتشاف الباركود: %1$s</string>
     <string name="msg_lookup_in_progress">جارٍ البحث عن المنتج. انتظر النتيجة أو عدّل الرمز أو الاسم لإدخال البيانات يدويًا.</string>
     <string name="msg_product_found">تم العثور على المنتج: %1$s</string>
-    <string name="msg_product_not_found">لم يتم العثور على المنتج في Open Food Facts</string>
+    <string name="msg_product_not_found">لم يتم العثور على المنتج في Open Food Facts. أدخل بياناته يدويًا.</string>
+    <string name="msg_lookup_invalid_response">تعذر التحقق من نتيجة البحث. أدخل البيانات يدويًا أو حاول مجددًا.</string>
+    <string name="msg_lookup_unavailable">البحث عبر الإنترنت غير متاح. تحقق من اتصالك أو أدخل البيانات يدويًا.</string>
     <string name="lbl_product_name">اسم المنتج</string>
     <string name="lbl_product_brand">العلامة التجارية (اختياري)</string>
     <string name="lbl_expected_stock">المخزون المتوقع</string>

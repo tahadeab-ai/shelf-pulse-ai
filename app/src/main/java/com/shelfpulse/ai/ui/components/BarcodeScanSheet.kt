@@ -257,7 +257,12 @@ internal fun BarcodeScanSheetContent(
                                         statusMessage = context.getString(R.string.msg_product_found, product.productName)
                                         isError = false
                                     } else {
-                                        statusMessage = context.getString(R.string.msg_product_not_found)
+                                        val message = when (classifyBarcodeLookupFailure(result)) {
+                                            BarcodeLookupFailure.NOT_FOUND -> R.string.msg_product_not_found
+                                            BarcodeLookupFailure.INVALID_RESPONSE -> R.string.msg_lookup_invalid_response
+                                            BarcodeLookupFailure.UNAVAILABLE -> R.string.msg_lookup_unavailable
+                                        }
+                                        statusMessage = context.getString(message)
                                         isError = true
                                     }
                                 }
