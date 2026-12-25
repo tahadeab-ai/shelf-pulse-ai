@@ -92,6 +92,7 @@ class ReleaseContractTest {
         assertNull(ReleaseContract.trustedInstaller(listOf(trusted.copy(enabled = false))))
         assertNull(ReleaseContract.trustedInstaller(listOf(trusted, ambiguous)))
         assertNull(ReleaseContract.trustedInstaller(listOf(viewer.copy(system = true))))
+        assertNull(ReleaseContract.trustedInstaller(listOf(trusted.copy(packageName = "com.samsung.android.packageinstaller"))))
     }
 
     @Test fun protectedHandoffCannotBeDiscardedUntilRecordedVersionIsObsolete() {

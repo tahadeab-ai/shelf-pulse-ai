@@ -113,9 +113,7 @@ internal object ReleaseContract {
     // Allow only known platform/OEM installer package identities and an
     // actual enabled exported system component. Never delegate to a chooser,
     // arbitrary default MIME handler or even an unknown system viewer.
-    private val installerPackages = setOf("com.android.packageinstaller",
-        "com.google.android.packageinstaller", "com.samsung.android.packageinstaller",
-        "com.android.permissioncontroller", "com.google.android.permissioncontroller")
+    private val installerPackages = setOf("com.android.packageinstaller", "com.google.android.packageinstaller")
     fun trustedInstaller(candidates: List<InstallerCandidate>): InstallerCandidate? =
         candidates.filter { it.packageName in installerPackages && it.system && it.enabled &&
             it.exported && it.className.isNotBlank() }.distinctBy { it.packageName to it.className }.singleOrNull()
