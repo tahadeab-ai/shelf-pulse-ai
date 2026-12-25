@@ -1,6 +1,11 @@
 package com.shelfpulse.ai
 
 import android.app.LocaleManager
+import android.app.Activity
+import android.app.Application
+import android.os.Bundle
+import androidx.lifecycle.Lifecycle
+import java.util.concurrent.atomic.AtomicReference
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
@@ -22,6 +27,7 @@ import com.shelfpulse.ai.data.sync.SyncConfig
 import com.shelfpulse.ai.data.sync.SyncPreferences
 import com.shelfpulse.ai.data.sync.processPreparedBoundSync
 import com.shelfpulse.ai.ui.MainActivity
+import com.shelfpulse.ai.ui.util.LocaleHelper
 import com.shelfpulse.ai.ui.viewmodel.BackupPhase
 import com.shelfpulse.ai.ui.viewmodel.LiveScanViewModel
 import com.shelfpulse.ai.ui.viewmodel.PortableBackupViewModel
@@ -61,7 +67,7 @@ class IntegratedInventoryFlowFixtureTest {
         val disabled = prefs.readState()
         check(disabled.issue == null && !disabled.config.enabled)
         val locales = LocaleList.forLanguageTags("ar")
-        requireNotNull(app.getSystemService(LocaleManager::class.java)).applicationLocales = locales
+        val localeManager = requireNotNull(app.getSystemService(LocaleManager::class.java))
         val localized = app.createConfigurationContext(
             Configuration(app.resources.configuration).apply { setLocales(locales) }
         )
@@ -109,21 +115,28 @@ class IntegratedInventoryFlowFixtureTest {
             bearerToken = "integrated-token-synthetic-917", autoSyncOnSave = false)
         var activity: MainActivity? = null
         var videoForCleanup: VideoAuditViewModel? = null
+        val latestResumed = AtomicReference<MainActivity?>()
+        val callbacks = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(a: Activity, state: Bundle?) {}
+            override fun onActivityStarted(a: Activity) {}
+            override fun onActivityResumed(a: Activity) {
+                if (a is MainActivity) latestResumed.set(a)
+            }
+            override fun onActivityPaused(a: Activity) {}
+            override fun onActivityStopped(a: Activity) {}
+            override fun onActivitySaveInstanceState(a: Activity, state: Bundle) {}
+            override fun onActivityDestroyed(a: Activity) {
+                if (a is MainActivity) latestResumed.compareAndSet(a, null)
+            }
+        }
+        instrumentation.runOnMainSync { app.registerActivityLifecycleCallbacks(callbacks) }
         try {
-            val running = instrumentation.startActivitySync(
+            activity = instrumentation.startActivitySync(
                 Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             ) as MainActivity
-            activity = running
             lateinit var video: VideoAuditViewModel
             lateinit var live: LiveScanViewModel
             lateinit var backup: PortableBackupViewModel
-            instrumentation.runOnMainSync {
-                val owners = ViewModelProvider(running)
-                video = owners[VideoAuditViewModel::class.java]
-                videoForCleanup = video
-                live = owners[LiveScanViewModel::class.java]
-                backup = owners[PortableBackupViewModel::class.java]
-            }
             // Do not infer model readiness, active tab or language from one
             // accessibility selector. Explicitly verify each indispensable
             // production condition before selecting the Snap controls.
@@ -150,16 +163,23 @@ class IntegratedInventoryFlowFixtureTest {
             }
             fun cameraGranted() = app.checkSelfPermission(android.Manifest.permission.CAMERA) ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED
-            fun activityArabic(): Boolean {
-                var arabic = false
+            fun activeArabic(requireArabic: Boolean = true): Boolean {
+                var ready = false
                 instrumentation.runOnMainSync {
-                    arabic = running.resources.configuration.locales.get(0).language == "ar"
+                    val active = latestResumed.get()
+                    ready = active != null && !active.isDestroyed &&
+                        active.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                        (!requireArabic || active.resources.configuration.locales.get(0).language == "ar")
                 }
-                return arabic
+                return ready
+            }
+            fun frameworkArabic() = localeManager.applicationLocales.let {
+                !it.isEmpty && it.get(0).language == "ar"
             }
             fun readinessEvidence(): String =
                 "foreground=${device.currentPackageName == app.packageName} " +
-                    "arabic=${activityArabic()} permission=${cameraGranted()} " +
+                    "active=${activeArabic(false)} activityAR=${activeArabic()} platformAR=${frameworkArabic()} " +
+                    "delegateAR=${LocaleHelper.isArabic()} permission=${cameraGranted()} " +
                     "modelReady=${engine.modelReady.value} detector=${engine.detectorEpoch() != null} " +
                     "navAR=${present(R.string.tab_snap_verify)} navEN=${present(R.string.tab_snap_verify, true)} " +
                     "importAR=${present(R.string.btn_import_photo)} importEN=${present(R.string.btn_import_photo, true)} " +
@@ -169,10 +189,26 @@ class IntegratedInventoryFlowFixtureTest {
                     "modelMissing=${present(R.string.model_missing_title) || present(R.string.model_missing_title, true)} " +
                     "permissionScreen=${present(R.string.camera_permission_required) || present(R.string.camera_permission_required, true)}"
             try {
-                await("app foreground") { device.currentPackageName == app.packageName }
+                await("app foreground and resumed Activity") {
+                    device.currentPackageName == app.packageName && activeArabic(false)
+                }
                 check(cameraGranted()) { "Camera permission was not granted to the disposable app" }
-                await("active Arabic Activity and navigation") {
-                    activityArabic() && present(R.string.tab_snap_verify) && present(R.string.tab_video_audit)
+                // Exercise the actual in-app language setter after an AppCompat
+                // Activity is resumed. Platform locale changes can recreate the
+                // Activity, so never keep using the first returned instance.
+                instrumentation.runOnMainSync { LocaleHelper.setLanguage("ar") }
+                await("active Arabic Activity and navigation", 40_000) {
+                    activeArabic() && present(R.string.tab_snap_verify) && present(R.string.tab_video_audit)
+                }
+                instrumentation.runOnMainSync {
+                    val current = requireNotNull(latestResumed.get())
+                    check(!current.isDestroyed && current.resources.configuration.locales.get(0).language == "ar")
+                    activity = current
+                    val owners = ViewModelProvider(current)
+                    video = owners[VideoAuditViewModel::class.java]
+                    videoForCleanup = video
+                    live = owners[LiveScanViewModel::class.java]
+                    backup = owners[PortableBackupViewModel::class.java]
                 }
                 click(R.string.tab_snap_verify)
                 await("native detector startup", 60_000) {
@@ -186,14 +222,14 @@ class IntegratedInventoryFlowFixtureTest {
                 await("visible enabled Arabic Snap import and capture actions") {
                     actionVisible(R.string.btn_import_photo) && actionVisible(R.string.btn_capture)
                 }
-                check(device.currentPackageName == app.packageName && activityArabic() && engine.modelReady.value)
+                check(device.currentPackageName == app.packageName && activeArabic() && engine.modelReady.value)
                 Log.i("ShelfPulseIntegratedQA", "integrated_startup_real_arabic_snap_verified")
             } catch (failure: Throwable) {
                 // Only known boolean control probes, never raw hierarchy text,
                 // paths, screenshots, credentials or inventory contents.
-                Log.e("ShelfPulseIntegratedQA", "integrated_startup_evidence " +
-                    runCatching { readinessEvidence() }.getOrDefault("known-control probes unavailable"))
-                throw failure
+                val evidence = runCatching { readinessEvidence() }.getOrDefault("known-control probes unavailable")
+                Log.e("ShelfPulseIntegratedQA", "integrated_startup_evidence " + evidence)
+                throw AssertionError("Integrated startup failed; $evidence", failure)
             }
             val detector = requireNotNull(engine.detectorEpoch())
             click(R.string.tab_video_audit)
@@ -338,7 +374,10 @@ class IntegratedInventoryFlowFixtureTest {
                 instrumentation.runOnMainSync { vm.cancelAudit() }
                 withTimeout(20_000) { vm.awaitRetiredAudit() }
             }
-            instrumentation.runOnMainSync { activity?.finish() }
+            instrumentation.runOnMainSync {
+                app.unregisterActivityLifecycleCallbacks(callbacks)
+                (latestResumed.get() ?: activity)?.finish()
+            }
             prefs.clearSyncCredentials()
         }
         Unit

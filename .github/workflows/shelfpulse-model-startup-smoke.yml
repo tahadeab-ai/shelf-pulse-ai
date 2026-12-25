@@ -144,6 +144,12 @@ jobs:
           adb shell pm grant "$app" android.permission.CAMERA
           adb shell input keyevent 82
           adb install --no-streaming app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          # Match the earlier successful bilingual fixture setup exactly:
+          # reset only the disposable target package before seeding the clip.
+          adb shell am force-stop "$app"
+          adb shell pm clear "$app" | tr -d '\r' | grep -Fx 'Success'
+          adb shell pm grant "$app" android.permission.CAMERA
+          adb shell input keyevent 82
           fixture=cloud-test-fixtures/synthetic-short.mp4
           printf '%s  %s\n' 5e1001e10e4d9307f8c85caea94f8e861eeccbbcc2be542560d37fdb4a45a649 "$fixture" | sha256sum -c -
           adb shell "run-as $app sh -c 'mkdir -p cache'"
@@ -151,18 +157,21 @@ jobs:
           test "$(adb shell "run-as $app wc -c cache/synthetic-short.mp4" | tr -d '\r' | awk '{print $1}')" = "$(wc -c < "$fixture")"
           adb logcat -c
           report="$RUNNER_TEMP/shelfpulse-integrated-flow.txt"
-          if ! timeout 300 "$adb_bin" -s "$serial" shell am instrument -w -r \
+          # am instrument can return shell success even if JUnit reports
+          # failure. Always print the fixture's redacted markers BEFORE
+          # checking either exit status or JUnit success.
+          status=0
+          timeout 300 "$adb_bin" -s "$serial" shell am instrument -w -r \
             -e class com.shelfpulse.ai.IntegratedInventoryFlowFixtureTest#completedVideoToLocalSaveUncertainRecipientAndVerifiedBackup \
-            "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report"; then
-            adb logcat -d -v brief -s ShelfPulseIntegratedQA:I AndroidRuntime:E | tail -n 80 || true
-            exit 1
-          fi
+            "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report" || status=$?
+          proof="$RUNNER_TEMP/shelfpulse-integrated-proof.txt"
+          adb logcat -d -v brief -s ShelfPulseIntegratedQA:I > "$proof" || true
+          cat "$proof"
+          test "$status" = 0
           grep -Fxq 'OK (1 test)' "$report"
           grep -Fxq 'INSTRUMENTATION_CODE: -1' "$report"
           if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Short Msg:' "$report"; then exit 1; fi
-          proof="$RUNNER_TEMP/shelfpulse-integrated-proof.txt"
-          adb logcat -d -v brief -s ShelfPulseIntegratedQA:I > "$proof"
-          cat "$proof"
+          test "$(grep -c 'integrated_startup_real_arabic_snap_verified$' "$proof")" = 1
           test "$(grep -c 'integrated_video_live_explicit_local_photo_saved$' "$proof")" = 1
           test "$(grep -c 'integrated_uncertain_original_recipient_verified_backup_no_binding_export$' "$proof")" = 1
           if adb logcat -d -v brief | grep -E 'integrated-token-synthetic-917|private-integrated-path' >/dev/null; then
