@@ -2,7 +2,7 @@ name: ShelfPulse Model Startup Smoke
 
 on:
   push:
-    branches: [test/cloud-history-settlement-integrated]
+    branches: [test/cloud-video-accessibility]
 
 permissions:
   contents: read
@@ -144,6 +144,54 @@ jobs:
           adb shell pm grant "$app" android.permission.CAMERA
           adb shell input keyevent 82
           adb install --no-streaming app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          # Dedicated test-only branch; retain all three configurations even if one fails.
+          if [[ "${{ github.ref_name }}" == "test/cloud-video-accessibility" ]]; then
+            printf '%s  %s\n' 5e1001e10e4d9307f8c85caea94f8e861eeccbbcc2be542560d37fdb4a45a649 cloud-test-fixtures/synthetic-short.mp4 | sha256sum -c -
+            failures=0
+            for profile in normal largePortrait largeLandscape; do
+              case "$profile" in
+                normal) size=480x800; font=1.0; rotation=0 ;;
+                largePortrait) size=320x640; font=2.0; rotation=0 ;;
+                largeLandscape) size=320x640; font=2.0; rotation=1 ;;
+              esac
+              for language in en ar; do
+                adb shell am force-stop "$app"
+                adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
+                adb shell pm grant "$app" android.permission.CAMERA
+                adb shell wm size "$size"
+                adb shell settings put system font_scale "$font"
+                adb shell settings put system accelerometer_rotation 0
+                adb shell wm user-rotation lock "$rotation"
+                adb shell "run-as $app sh -c 'mkdir -p cache'"
+                adb shell -T "run-as $app sh -c 'cat > cache/synthetic-short.mp4'" < cloud-test-fixtures/synthetic-short.mp4
+                test "$(adb shell "run-as $app wc -c cache/synthetic-short.mp4" | tr -d '\r' | awk '{print $1}')" = "$(wc -c < cloud-test-fixtures/synthetic-short.mp4)"
+                sleep 2
+                adb logcat -c
+                report="$RUNNER_TEMP/video-${language}-${profile}.log"
+                proof="$RUNNER_TEMP/video-proof-${language}-${profile}.log"
+                if timeout 120 "$adb_bin" -s "$serial" shell am instrument -w -r \
+                  -e videoLocale "$language" -e videoProfile "$profile" \
+                  -e class com.shelfpulse.ai.VideoAccessibilityFixtureTest \
+                  "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report"; then :; else failures=1; fi
+                adb logcat -d -v brief -s ShelfPulseVideoQA:I > "$proof"
+                cat "$proof"
+                if ! grep -Fxq 'OK (1 test)' "$report" || ! grep -Fxq 'INSTRUMENTATION_CODE: -1' "$report"; then failures=1; fi
+                if ! grep -Fq "video_config_${language}_${profile}" "$proof" || ! grep -E "video_config_${language}_${profile} .*matched=true$" "$proof"; then failures=1; fi
+                for marker in selected empty_import_picker picker_cancel localized_clear clear_touch_target clear_action no_new_inventory; do
+                  if ! grep -Fq "video_${language}_${profile}_${marker}=true" "$proof"; then failures=1; fi
+                done
+              done
+            done
+            adb shell am force-stop "$app"
+            adb shell settings put system font_scale 1.0
+            adb shell wm user-rotation lock 0
+            adb shell wm user-rotation free
+            adb shell settings put system accelerometer_rotation 1
+            adb shell wm size 480x800
+            test "$failures" = 0
+            exit 0
+          fi
+
           # These fixtures use separate fresh app processes and only synthetic data.
           # The dedicated regression branch stops here; the integrated branch
           # still requires every original History/security/native/restore gate.
