@@ -84,6 +84,12 @@ internal object PrivateEncryptedInventoryExport {
     internal const val ROOT_NAME = "inventory_export_staging"
     private const val FREE_MARGIN_BYTES = 32L * 1024 * 1024
 
+    internal fun requirePrivateStorage(archiveBytes: Long, usableBytes: Long) {
+        require(archiveBytes in 0..Long.MAX_VALUE - FREE_MARGIN_BYTES) { "Invalid backup size" }
+        requireBackupCapacity(BackupCapacityKind.PRIVATE_STORAGE_BYTES,
+            archiveBytes + FREE_MARGIN_BYTES, usableBytes)
+    }
+
     fun prepare(
         rows: CapturedInventoryRows,
         filesDir: File,
@@ -95,14 +101,27 @@ internal object PrivateEncryptedInventoryExport {
         checkCancelled()
         require(passphrase.size in 12..256) { "Backup passphrase must be 12–256 characters" }
         val sourceReader = TrustedInventoryPhotoSources(filesDir)
+        // Size-check all trusted photos before hashing even one of them.
+        // A large invalid inventory otherwise reads up to 2 GiB before denial.
+        var measuredPhotoBytes = 0L
+        for ((sessionId, path) in rows.sourcePhotos) {
+            checkCancelled()
+            measuredPhotoBytes += sourceReader.measureBytes(sessionId, path)
+            requireBackupCapacity(BackupCapacityKind.TOTAL_PHOTO_BYTES,
+                measuredPhotoBytes, PortableInventorySnapshot.MAX_TOTAL_PHOTO_BYTES)
+        }
+        // This is only a lower bound. Exact encrypted size is checked again
+        // after actual hashing, snapshot validation and metadata encoding.
+        val minimumBytes = 36L + PortableCaptureLimits.METADATA_HEADER_BYTES +
+            measuredPhotoBytes + 16L * (rows.sourcePhotos.size + 2)
+        requirePrivateStorage(minimumBytes, noBackupDir.usableSpace)
         val sources = linkedMapOf<Long, TrustedInventoryPhotoSources.Source>()
         var totalPhotoBytes = 0L
         for ((sessionId, path) in rows.sourcePhotos) {
             val source = sourceReader.describe(sessionId, path, checkCancelled)
             totalPhotoBytes += source.descriptor.byteCount
-            require(totalPhotoBytes <= PortableInventorySnapshot.MAX_TOTAL_PHOTO_BYTES) {
-                "Backup exceeds photo size limit"
-            }
+            requireBackupCapacity(BackupCapacityKind.TOTAL_PHOTO_BYTES,
+                totalPhotoBytes, PortableInventorySnapshot.MAX_TOTAL_PHOTO_BYTES)
             sources[sessionId] = source
         }
         val snapshot = rows.snapshot(sources.values.map { it.descriptor })
@@ -114,9 +133,7 @@ internal object PrivateEncryptedInventoryExport {
             encodedMetadata.fill(0)
         }
         val expectedBytes = 36L + metadataSize + totalPhotoBytes + 16L * (snapshot.photos.size + 2)
-        if (noBackupDir.usableSpace < expectedBytes + FREE_MARGIN_BYTES) {
-            throw IOException("Insufficient private storage for encrypted backup")
-        }
+        requirePrivateStorage(expectedBytes, noBackupDir.usableSpace)
         val directory = PortableBackupStagingRegistry.create(noBackupDir, PortableBackupStagingRegistry.Kind.EXPORT)
         val file = directory.resolve("inventory.spia")
         try {

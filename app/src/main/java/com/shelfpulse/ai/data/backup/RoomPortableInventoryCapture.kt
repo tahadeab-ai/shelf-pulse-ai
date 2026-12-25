@@ -11,26 +11,42 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+/** Only nonsecret scalar budget facts may cross from export to the UI. */
+internal enum class BackupCapacityKind {
+    SESSIONS, RECORDS, CATALOG, METADATA_BYTES, PATH_BYTES, OVERSIZED_ROWS,
+    PHOTO_BYTES, TOTAL_PHOTO_BYTES, PRIVATE_STORAGE_BYTES
+}
+internal data class BackupCapacityLimit(val kind: BackupCapacityKind, val measured: Long, val maximum: Long)
+internal class BackupCapacityException(val limit: BackupCapacityLimit) :
+    IllegalArgumentException("Inventory exceeds portable backup capacity")
+
+internal fun requireBackupCapacity(kind: BackupCapacityKind, measured: Long, maximum: Long) {
+    require(measured >= 0 && maximum >= 0) { "Invalid backup capacity measurement" }
+    if (measured > maximum) throw BackupCapacityException(BackupCapacityLimit(kind, measured, maximum))
+}
+
 /** Preflight before loading any potentially large Room result set. */
 internal object PortableCaptureLimits {
     const val MAX_PATH_BYTES = 4L * 1024 * 1024
-    private const val METADATA_HEADER_BYTES = 24L
+    internal const val METADATA_HEADER_BYTES = 24L
 
     fun validateCounts(sessions: Long, records: Long, catalog: Long) {
-        require(sessions in 0..PortableInventorySnapshot.MAX_SESSIONS.toLong() &&
-            records in 0..PortableInventorySnapshot.MAX_RECORDS.toLong() &&
-            catalog in 0..PortableInventorySnapshot.MAX_CATALOG.toLong()) {
-            "Inventory exceeds portable backup row limits"
-        }
+        requireBackupCapacity(BackupCapacityKind.SESSIONS, sessions, PortableInventorySnapshot.MAX_SESSIONS.toLong())
+        requireBackupCapacity(BackupCapacityKind.RECORDS, records, PortableInventorySnapshot.MAX_RECORDS.toLong())
+        requireBackupCapacity(BackupCapacityKind.CATALOG, catalog, PortableInventorySnapshot.MAX_CATALOG.toLong())
         // Even zero-length fields consume positional framing bytes.
         validateBytes(sessions * 62, records * 47, catalog * 32, 0)
     }
 
     fun validateBytes(sessions: Long, records: Long, catalog: Long, paths: Long) {
         val max = PortableInventoryMetadataCodec.MAX_METADATA_BYTES.toLong()
-        require(listOf(sessions, records, catalog).all { it in 0..max } &&
-            METADATA_HEADER_BYTES + sessions + records + catalog <= max &&
-            paths in 0..MAX_PATH_BYTES) { "Inventory exceeds portable backup metadata limits" }
+        require(listOf(sessions, records, catalog, paths).all { it >= 0 }) { "Invalid backup metadata budget" }
+        // Saturate an unexpected huge aggregate instead of allowing overflow.
+        val total = listOf(sessions, records, catalog).fold(METADATA_HEADER_BYTES) { sum, size ->
+            if (size > Long.MAX_VALUE - sum) Long.MAX_VALUE else sum + size
+        }
+        requireBackupCapacity(BackupCapacityKind.METADATA_BYTES, total, max)
+        requireBackupCapacity(BackupCapacityKind.PATH_BYTES, paths, MAX_PATH_BYTES)
     }
 }
 
@@ -66,9 +82,10 @@ internal class RoomPortableInventoryCapture(private val database: ShelfPulseData
                 val recordCount = dao.countRestoreRecords()
                 val catalogCount = dao.countRestoreCatalog()
                 PortableCaptureLimits.validateCounts(sessionCount, recordCount, catalogCount)
-                require(dao.oversizedSessionFields() == 0L &&
-                    dao.oversizedRecordFields() == 0L &&
-                    dao.oversizedCatalogFields() == 0L) { "Inventory contains an oversized backup field" }
+                // Counts are bounded above; this sum counts affected rows,
+                // not field contents or any paths.
+                requireBackupCapacity(BackupCapacityKind.OVERSIZED_ROWS,
+                    dao.oversizedSessionFields() + dao.oversizedRecordFields() + dao.oversizedCatalogFields(), 0)
                 PortableCaptureLimits.validateBytes(
                     dao.sessionMetadataBytes(), dao.recordMetadataBytes(),
                     dao.catalogMetadataBytes(), dao.photoPathBytes()
