@@ -31,6 +31,8 @@ import com.shelfpulse.ai.R
 import com.shelfpulse.ai.data.barcode.BarcodeScannerHelper
 import com.shelfpulse.ai.data.remote.OpenFoodFactsClient
 import com.shelfpulse.ai.data.remote.ProductLookupResult
+import com.shelfpulse.ai.data.remote.ProductLookupFailure
+import com.shelfpulse.ai.data.remote.LookupFailureReason
 import com.shelfpulse.ai.domain.model.InventoryNumberInput
 import com.shelfpulse.ai.ui.theme.*
 import kotlinx.coroutines.Job
@@ -257,7 +259,19 @@ internal fun BarcodeScanSheetContent(
                                         statusMessage = context.getString(R.string.msg_product_found, product.productName)
                                         isError = false
                                     } else {
-                                        statusMessage = context.getString(R.string.msg_product_not_found)
+                                        val issue = result.exceptionOrNull()
+                                        val message = when {
+                                            issue is NoSuchElementException -> R.string.msg_product_not_found
+                                            issue is ProductLookupFailure -> when (issue.reason) {
+                                                LookupFailureReason.INVALID_BARCODE -> R.string.msg_lookup_invalid_barcode
+                                                LookupFailureReason.BUSY -> R.string.msg_lookup_busy
+                                                LookupFailureReason.INVALID_RESPONSE -> R.string.msg_lookup_invalid_response
+                                                LookupFailureReason.UNAVAILABLE -> R.string.msg_lookup_unavailable
+                                            }
+                                            result.isSuccess -> R.string.msg_lookup_invalid_response
+                                            else -> R.string.msg_lookup_unavailable
+                                        }
+                                        statusMessage = context.getString(message)
                                         isError = true
                                     }
                                 }
