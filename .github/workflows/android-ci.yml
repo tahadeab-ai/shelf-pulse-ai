@@ -2,10 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ main ]
-  pull_request:
-    branches: [ main ]
-  workflow_dispatch:
+    branches: [test/cloud-video-cancel-source-ci]
 
 permissions:
   contents: read
