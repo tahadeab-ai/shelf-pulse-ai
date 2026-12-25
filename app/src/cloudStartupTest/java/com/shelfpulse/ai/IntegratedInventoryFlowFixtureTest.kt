@@ -35,6 +35,7 @@ import com.shelfpulse.ai.ui.viewmodel.VideoAuditStatus
 import com.shelfpulse.ai.ui.viewmodel.VideoAuditViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -310,21 +311,54 @@ class IntegratedInventoryFlowFixtureTest {
             assertEquals(review, video.uiState.value)
             assertEquals(0L, portable.countRestoreSessions())
             selectTab(R.string.tab_video_audit)
-            click(R.string.btn_save_session)
-            check(device.wait(Until.hasObject(text(R.string.dialog_session_title)), 15_000))
-            click(R.string.btn_save)
-            await("explicit local save and photo link") {
-                video.uiState.value.isSaved && video.savingDrafts.value.isEmpty()
+            // The normal unchanged-draft save clears that exact review
+            // (new IDLE generation). lastSavedSessionId is reserved for an
+            // earlier committed snapshot when concurrent edits are retained.
+            // Prove the actual row and photo, not an impossible isSaved flag.
+            val saved = try {
+                click(R.string.btn_save_session)
+                check(device.wait(Until.hasObject(text(R.string.dialog_session_title)), 15_000))
+                click(R.string.btn_save)
+                check(device.wait(Until.gone(text(R.string.dialog_session_title)), 15_000)) {
+                    "Explicit save dialog did not close"
+                }
+                await("committed unchanged Video draft cleared") {
+                    val state = video.uiState.value
+                    check(!state.saveFailed) { "Production Video save reported a failure" }
+                    state.generation == review.generation + 1 &&
+                        state.auditStatus == VideoAuditStatus.IDLE && state.videoUri == null &&
+                        !state.canCommitReview && video.savingDrafts.value.isEmpty()
+                }
+                assertFalse(video.uiState.value.isSaved)
+                assertNull(video.uiState.value.lastSavedSessionId)
+                val rows = withTimeout(5_000) { repository.allSessions.first() }
+                assertEquals(1, rows.size)
+                val row = rows.single()
+                assertEquals("VIDEO_AUDIT", row.mode)
+                assertEquals(review.totalCountWithDepth, row.totalCount)
+                assertEquals("LOCAL_ONLY", row.syncStatus)
+                assertEquals(1L, portable.countRestoreSessions())
+                assertEquals(review.verifiedRecords.size.toLong(), portable.countRestoreRecords())
+                val linked = File(requireNotNull(row.photoPath) { "Committed Video row has no linked photo" })
+                check(linked.isFile && linked.length() > 0) { "Linked Video photo missing or empty" }
+                row
+            } catch (failure: Throwable) {
+                val state = video.uiState.value
+                val evidence = runCatching {
+                    val rows = withTimeout(5_000) { repository.allSessions.first() }
+                    "status=${state.auditStatus} nextGeneration=${state.generation == review.generation + 1} " +
+                        "uriCleared=${state.videoUri == null} isSaved=${state.isSaved} " +
+                        "savedMarker=${state.lastSavedSessionId != null} saveFailed=${state.saveFailed} " +
+                        "pendingSaves=${video.savingDrafts.value.size} sessions=${rows.size} " +
+                        "records=${portable.countRestoreRecords()} linkedPhoto=${rows.singleOrNull()?.photoPath != null} " +
+                        "dialogVisible=${device.hasObject(text(R.string.dialog_session_title))}"
+                }.getOrDefault("post-save known-state probes unavailable")
+                Log.e("ShelfPulseIntegratedQA", "integrated_save_evidence " + evidence)
+                throw AssertionError("Integrated explicit save failed; $evidence", failure)
             }
-            val savedId = requireNotNull(video.uiState.value.lastSavedSessionId)
-            val saved = requireNotNull(repository.getSessionById(savedId))
-            assertEquals("VIDEO_AUDIT", saved.mode)
-            assertEquals("LOCAL_ONLY", saved.syncStatus)
-            assertEquals(1L, portable.countRestoreSessions())
-            assertEquals(review.verifiedRecords.size.toLong(), portable.countRestoreRecords())
+            val savedId = saved.id
             val photoPath = requireNotNull(saved.photoPath)
             val photo = File(photoPath)
-            check(photo.isFile && photo.length() > 0)
             Log.i("ShelfPulseIntegratedQA", "integrated_video_live_explicit_local_photo_saved")
 
             // Synthetic receiver is never contacted. Do not enqueue WorkManager
