@@ -11,12 +11,13 @@ import kotlinx.coroutines.flow.asStateFlow
 
 internal data class BackupCounts(val sessions: Int, val records: Int, val catalog: Int, val photos: Int)
 internal enum class BackupPhase { IDLE, EXPORT_PREPARING, EXPORT_READY, EXPORT_PICKER, EXPORT_WRITING, IMPORT_PICKER, IMPORT_PASSWORD, IMPORT_PREPARING, RESTORE_READY, RESTORING, CLEANING, COMPLETE }
-internal enum class BackupNotice { NONE, PREPARE_FAILED, WRITE_UNVERIFIED, WRITE_CANCELLED, IMPORT_FAILED, RESTORE_UNCERTAIN, CANCELLED, CLEANUP_WARNING, EXPORT_VERIFIED, RESTORE_COMPLETE }
+internal enum class BackupNotice { NONE, PREPARE_FAILED, CAPACITY_LIMIT, WRITE_UNVERIFIED, WRITE_CANCELLED, IMPORT_FAILED, RESTORE_UNCERTAIN, CANCELLED, CLEANUP_WARNING, EXPORT_VERIFIED, RESTORE_COMPLETE }
 internal data class BackupState(
     val phase: BackupPhase = BackupPhase.IDLE,
     val counts: BackupCounts? = null,
     val notice: BackupNotice = BackupNotice.NONE,
-    val cleanupWarning: Boolean = false
+    val cleanupWarning: Boolean = false,
+    val capacityLimit: BackupCapacityLimit? = null
 )
 internal interface BackupExportHandle : AutoCloseable { val counts: BackupCounts }
 internal interface BackupImportHandle : AutoCloseable { val counts: BackupCounts }
@@ -96,6 +97,9 @@ internal class PortableBackupViewModel(
                 export = operations.prepareExport(passphrase)
                 publish(BackupState(BackupPhase.EXPORT_READY, export!!.counts))
             } catch (cancelled: CancellationException) { throw cancelled }
+            catch (capacity: BackupCapacityException) {
+                publish(BackupState(notice = BackupNotice.CAPACITY_LIMIT, capacityLimit = capacity.limit))
+            }
             catch (_: Exception) { publish(BackupState(notice = BackupNotice.PREPARE_FAILED)) }
         }
     }
