@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "scope": "Public demonstration-only, two independently reviewed complete-frontage ROI references. Not a protected split, training data, general detector accuracy or qualification benchmark. Approximate manual boxes are descriptive only. All image derivatives retain CC BY-SA 4.0 attribution and changes; no images committed or published.",
+  "decoder": "Pillow 13.0.0 EXIF transpose then exact native RGB sample crop; maple canonical variant rebuilds RGB pixel buffer without ancillary metadata, preserving sample values but not color-managed original appearance.",
+  "cases": [
+    {
+      "id": "detergent-sparse",
+      "author": "BlueShirtz",
+      "sourcePage": "https://commons.wikimedia.org/w/index.php?title=File:Springfield_TN_Kroger%27s_during_the_2019%E2%80%9320_coronavirus_pandemic.jpg&oldid=1211517296",
+      "originalUrl": "https://upload.wikimedia.org/wikipedia/commons/e/ec/Springfield_TN_Kroger%27s_during_the_2019%E2%80%9320_coronavirus_pandemic.jpg",
+      "license": "CC BY-SA 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "originalSha1": "5678e4d8f4ca4775bab74932b2c70b85a362cb0e",
+      "originalBytes": 3458631,
+      "originalSha256": "a2aebdc24301de2f3fc87c36b771380b9625ff624e2e9bf2f0068ccd00809d7f",
+      "sourceRgbSha256": "42f389d42d2efab95664f51e86c0993c270596b034f9ee93d788b8e5cce44317",
+      "sourceWidth": 4032,
+      "sourceHeight": 3024,
+      "cropXYXY": [
+        2480,
+        1820,
+        3060,
+        2310
+      ],
+      "pngSha256": "e253fc7383ac812651c28be7ea746ce0a02e267b49368f7f61a2cf8f7d9e459f",
+      "rgbSha256": "be2ee610e84dab2696de33d940dfc7badbf4715406fe9b49dd48a9800813f755",
+      "width": 580,
+      "height": 490,
+      "referenceCompleteFrontageCount": 2,
+      "approxBoxesXYXY": [
+        [
+          110,
+          124,
+          257,
+          442
+        ],
+        [
+          411,
+          70,
+          555,
+          367
+        ]
+      ],
+      "scope": "all complete sellable foreground facings within ROI; no visible rear/partial product, price labels excluded; manual approximate half-open boxes",
+      "modification": "EXIF orientation to RGB, exact crop only, metadata-free PNG no resize, Pillow13.0.0 optimize=False",
+      "captureGroup": "commons-blueshirtz-springfield-kroger-tn-20200316"
+    },
+    {
+      "id": "maple-frontages",
+      "author": "Andre Carrotflower",
+      "sourcePage": "https://commons.wikimedia.org/w/index.php?title=File:New_York-made_maple_syrup_for_sale_at_Sauders_Store,_Seneca_Falls,_New_York_-_20230131.jpg&oldid=1093785100",
+      "originalUrl": "https://upload.wikimedia.org/wikipedia/commons/6/61/New_York-made_maple_syrup_for_sale_at_Sauders_Store%2C_Seneca_Falls%2C_New_York_-_20230131.jpg",
+      "license": "CC BY-SA 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "originalSha1": "0bdef59aef6bfc6ace700fb68d1461c37f2f25cd",
+      "originalBytes": 2893886,
+      "originalSha256": "91fe2257f397e1a8a8bbfc7bb9f7c89c45768a7eea93cc5fb48f4f964b9960fb",
+      "sourceRgbSha256": "51ce40ed4aeae06aedb31618353c21d2c341f9d3bb55404176e8564409a3bb96",
+      "sourceWidth": 3704,
+      "sourceHeight": 2219,
+      "cropXYXY": [
+        900,
+        1143,
+        2680,
+        1565
+      ],
+      "pngSha256": "e02511ca89317a3818efad96dc7bb45c79adb374ca690c715cc6169c2369b5c1",
+      "rgbSha256": "936ea433660d3a9256ae1a9ea52c2bb068439e59a98b80a53b6159d61dd43842",
+      "width": 1780,
+      "height": 422,
+      "referenceCompleteFrontageCount": 8,
+      "approxBoxesXYXY": [
+        [
+          21,
+          9,
+          240,
+          391
+        ],
+        [
+          235,
+          11,
+          455,
+          395
+        ],
+        [
+          448,
+          11,
+          665,
+          401
+        ],
+        [
+          666,
+          15,
+          881,
+          401
+        ],
+        [
+          876,
+          11,
+          1092,
+          401
+        ],
+        [
+          1083,
+          29,
+          1304,
+          407
+        ],
+        [
+          1305,
+          23,
+          1527,
+          407
+        ],
+        [
+          1520,
+          17,
+          1745,
+          407
+        ]
+      ],
+      "scope": "all 8 complete foreground jug facings within ROI; left/right clipped neighbors and rear/depth caps or bodies explicitly excluded; price labels excluded; manual approximate half-open boxes scaled from 900x213 preview",
+      "modification": "EXIF orientation to RGB, exact native crop only, rebuild RGB buffer preserving sample values, remove Display P3 ICC and all ancillary metadata, no resize or color-space conversion; metadata-free PNG Pillow13.0.0 optimize=False. Canonical sample interpretation as sRGB may change color-managed appearance versus original.",
+      "captureGroup": "commons-andre-carrotflower-sauders-seneca-falls-ny-20230131",
+      "legacyProfiledPngSha256": "59f06b8fceb9c345cd8c4aab03260b631a1958bfef4abf870b701f42c6122580",
+      "pngBytes": 981591,
+      "originalIccProfile": {
+        "name": "Display P3",
+        "bytes": 536,
+        "sha256": "20789fdbea9835251a4f0796c8bf45cbd964896044886540da21ffc7457af0ab"
+      },
+      "priorAttempt": {
+        "runId": "51818296465",
+        "reason": "Pinned profiled PNG had Display P3 iCCP; decoded Bitmap.getPixels reports sRGB. Dimension check passed, RGB hash failed; no accepted result.",
+        "androidReference": "https://developer.android.com/reference/android/graphics/Bitmap#getPixels(int[],%20int,%20int,%20int,%20int,%20int,%20int)"
+      }
+    }
+  ]
+}
