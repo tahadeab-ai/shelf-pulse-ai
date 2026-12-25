@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 class ShelfPulseApplication : Application() {
 
     val modelStartupGate = ModelStartupGate()
+    internal val appUpdater by lazy { com.shelfpulse.ai.update.AppUpdater(this) }
 
     lateinit var database: ShelfPulseDatabase
         private set

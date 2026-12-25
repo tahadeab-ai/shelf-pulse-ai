@@ -39,7 +39,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            // Normal CI remains debug-signed; gated packaging creates an unsigned input.
+            signingConfig = if (providers.gradleProperty("otaUnsigned").orNull == "true") null
+                else signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

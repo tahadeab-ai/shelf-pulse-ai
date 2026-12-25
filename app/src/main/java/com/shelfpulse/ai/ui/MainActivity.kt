@@ -100,6 +100,8 @@ class MainActivity : AppCompatActivity() {
             ShelfPulseTheme {
                 var selectedTab by rememberSaveable { mutableStateOf(NavigationTab.SNAP_VERIFY) }
                 var showBackup by rememberSaveable { mutableStateOf(false) }
+                var showUpdates by rememberSaveable { mutableStateOf(false) }
+                UpdateDialog(app.appUpdater, this@MainActivity, showUpdates) { showUpdates = false }
                 PortableBackupDialog(backupViewModel, showBackup) { showBackup = false }
                 val liveScreenToken = remember { Any() }
                 val engineReady by app.nativeEngine.modelReady.collectAsState()
@@ -257,7 +259,7 @@ class MainActivity : AppCompatActivity() {
                                 else -> false
                             }
                             when {
-                                selectedTab == NavigationTab.HISTORY -> HistoryScreen(historyViewModel, onBackup = { showBackup = true })
+                                selectedTab == NavigationTab.HISTORY -> HistoryScreen(historyViewModel, onBackup = { showBackup = true }, onUpdates = { showUpdates = true })
                                 retainedReview -> Column(Modifier.fillMaxSize()) {
                                     Row(
                                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),

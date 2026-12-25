@@ -64,7 +64,8 @@ import java.util.Locale
 fun HistoryScreen(
     viewModel: HistoryViewModel,
     modifier: Modifier = Modifier,
-    onBackup: (() -> Unit)? = null
+    onBackup: (() -> Unit)? = null,
+    onUpdates: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val sessions by viewModel.sessions.collectAsState()
@@ -142,6 +143,14 @@ fun HistoryScreen(
             item(key = "inventory-backup") {
                 OutlinedButton(onClick = onBackup, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.backup_title))
+                }
+            }
+        }
+
+        if (onUpdates != null) {
+            item(key = "app-updates") {
+                OutlinedButton(onClick = onUpdates, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.ota_title))
                 }
             }
         }

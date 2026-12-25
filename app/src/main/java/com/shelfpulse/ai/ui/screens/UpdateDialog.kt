@@ -1,0 +1,98 @@
+package com.shelfpulse.ai.ui.screens
+
+import android.app.Activity
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.shelfpulse.ai.R
+import com.shelfpulse.ai.update.AppUpdater
+import com.shelfpulse.ai.update.AppUpdater.Phase
+
+@Composable
+internal fun UpdateDialog(updater: AppUpdater, activity: Activity, visible: Boolean, onClose: () -> Unit) {
+    if (!visible) return
+    val status by updater.state.collectAsState()
+    val phase = status.phase
+    val busy = phase in listOf(Phase.CHECKING, Phase.DOWNLOADING, Phase.VERIFYING)
+    Dialog(onDismissRequest = { if (!busy) onClose() },
+        properties = DialogProperties(dismissOnBackPress = !busy, dismissOnClickOutside = !busy)) {
+        Surface(shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.ota_title), style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.ota_description))
+                Text(stringResource(when (phase) {
+                    Phase.IDLE -> R.string.ota_idle
+                    Phase.CHECKING -> R.string.ota_checking
+                    Phase.CURRENT -> R.string.ota_current
+                    Phase.AVAILABLE -> R.string.ota_available
+                    Phase.DOWNLOADING -> R.string.ota_downloading
+                    Phase.READY -> R.string.ota_ready
+                    Phase.VERIFYING -> R.string.ota_verifying
+                    Phase.PERMISSION -> R.string.ota_permission
+                    Phase.INSTALL_READY -> R.string.ota_install_ready
+                    Phase.INSTALLER_OPENED -> R.string.ota_installer_opened
+                    Phase.CANCELLED -> R.string.ota_cancelled
+                    Phase.WIFI_REQUIRED -> R.string.ota_wifi_required
+                    Phase.NO_FEED -> R.string.ota_no_feed
+                    Phase.INVALID -> R.string.ota_invalid
+                    Phase.FAILED -> R.string.ota_failed
+                }))
+                status.release?.let {
+                    Text(stringResource(R.string.ota_release_details, it.versionName, it.sizeBytes))
+                    Text(it.changelog, style = MaterialTheme.typography.bodySmall)
+                }
+                if (phase == Phase.DOWNLOADING)
+                    Text(stringResource(R.string.ota_progress, status.progress))
+                if (busy) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    OutlinedButton(onClick = updater::cancel, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.ota_cancel))
+                    }
+                } else {
+                    when {
+                        phase == Phase.INSTALL_READY ->
+                            Button(onClick = { updater.openInstaller(activity) }, modifier = Modifier.fillMaxWidth()) {
+                                Text(stringResource(R.string.ota_open_installer))
+                            }
+                        phase == Phase.PERMISSION -> {
+                            Button(onClick = { updater.openPermissionSettings(activity) }, modifier = Modifier.fillMaxWidth()) {
+                                Text(stringResource(R.string.ota_open_settings))
+                            }
+                            OutlinedButton(onClick = updater::prepareInstall, modifier = Modifier.fillMaxWidth()) {
+                                Text(stringResource(R.string.ota_verify_again))
+                            }
+                        }
+                        status.cached ->
+                            Button(onClick = updater::prepareInstall, modifier = Modifier.fillMaxWidth()) {
+                                Text(stringResource(R.string.ota_verify_again))
+                            }
+                        else -> {
+                            if (status.release != null && phase in listOf(Phase.AVAILABLE, Phase.CANCELLED, Phase.WIFI_REQUIRED, Phase.FAILED)) {
+                                Button(onClick = updater::download, modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(R.string.ota_download))
+                                }
+                            }
+                            OutlinedButton(onClick = updater::check, modifier = Modifier.fillMaxWidth()) {
+                                Text(stringResource(R.string.ota_check))
+                            }
+                        }
+                    }
+                    OutlinedButton(onClick = updater::discard, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.ota_discard))
+                    }
+                    TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.ota_close))
+                    }
+                }
+            }
+        }
+    }
+}

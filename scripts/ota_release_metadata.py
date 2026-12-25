@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Verify the immutable existing release and a signed OTA candidate. Never publishes."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+if not __debug__:
+    raise RuntimeError("Do not disable release verification assertions")
+
+APP = "com.shelfpulse.ai"
+REPO = "tahadeab-ai/shelf-pulse-ai"
+APK = "ShelfPulse-AI-arm64-v8a.apk"
+BASELINE_SHA = "082d7f740c645f6e1b8e04b88f1a724273cf5153f10b42c702a784eac7d93d20"
+BASELINE_SIGNER = "4c5e86453cc34fc7c921d7041c254546ca8bdfe825dc57b60e06b7608cf9e938"
+MAX_APK = 134217728
+SEMVER = re.compile(r"(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}\Z")
+SHA = re.compile(r"[0-9a-f]{64}\Z")
+
+def run(*cmd):
+    return subprocess.run(cmd, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+
+def digest(path):
+    assert 0 < path.stat().st_size <= MAX_APK
+    with path.open("rb") as src:
+        return hashlib.file_digest(src, "sha256").hexdigest()
+
+def signer(apksigner, path):
+    result = run(apksigner, "verify", "--min-sdk-version", "26", "--print-certs", str(path))
+    fingerprints = re.findall(r"(?m)^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$", result)
+    assert len(fingerprints) == 1, "APK must have exactly one signer"
+    return fingerprints[0].lower(), bool(re.search(r"(?mi)^Signer #1 certificate DN:.*(?:CN=Android Debug|CN=AndroidDebug)", result))
+
+def identity(aapt, path):
+    result = run(aapt, "dump", "badging", str(path))
+    m = re.search(r"(?m)^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'", result)
+    assert m and m[1] == APP and SEMVER.fullmatch(m[3]), "Unexpected application identity"
+    assert re.search(r"(?m)^native-code: 'arm64-v8a'\s*$", result), "Expected arm64-only APK"
+    assert re.search(r"(?m)^sdkVersion:'26'\s*$", result), "Unexpected minimum Android SDK"
+    assert re.search(r"(?m)^targetSdkVersion:'35'\s*$", result), "Unexpected target Android SDK"
+    code = int(m[2])
+    assert 0 < code <= 2147483647, "Unsupported Android version code"
+    return code, m[3]
+
+def baseline(args):
+    assert digest(args.previous) == BASELINE_SHA, "Published baseline bytes mismatch"
+    actual, debug = signer(args.apksigner, args.previous)
+    assert SHA.fullmatch(args.expected_signer) and actual == args.expected_signer == BASELINE_SIGNER, "Existing signing identity mismatch"
+    assert not debug or args.allow_legacy_debug, "Legacy debug signing requires explicit owner approval and recovered original key"
+    code, name = identity(args.aapt, args.previous)
+    assert (code, name) == (13, "2.4.0"), "Unexpected published baseline version"
+    return actual, code
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--previous", type=Path, required=True)
+    p.add_argument("--expected-signer", required=True)
+    p.add_argument("--allow-legacy-debug", action="store_true")
+    p.add_argument("--apksigner", required=True)
+    p.add_argument("--aapt", required=True)
+    p.add_argument("--candidate", type=Path)
+    p.add_argument("--unsigned", type=Path)
+    p.add_argument("--output", type=Path)
+    args = p.parse_args()
+    expected, old_version = baseline(args)
+    if args.unsigned:
+        code, _ = identity(args.aapt, args.unsigned)
+        assert code > old_version, "OTA version must increase"
+        assert digest(args.unsigned)
+    if args.candidate:
+        assert args.output and args.candidate.name == APK
+        current, debug = signer(args.apksigner, args.candidate)
+        assert current == expected and (not debug or args.allow_legacy_debug)
+        code, name = identity(args.aapt, args.candidate)
+        assert code > old_version, "OTA version must increase"
+        notes = os.environ["OTA_CHANGELOG"]
+        assert 0 < len(notes.encode("utf-16-le")) // 2 <= 2000 and notes.strip()
+        assert not any((ord(c) < 32 and c not in "\r\n\t") or 0x7f <= ord(c) <= 0x9f
+                       or 0x202a <= ord(c) <= 0x202e or 0x2066 <= ord(c) <= 0x2069 for c in notes)
+        tag = "v" + name
+        payload = dict(schemaVersion=1, applicationId=APP, tag=tag, apkFilename=APK,
+                       versionCode=code, versionName=name,
+                       apkUrl=f"https://github.com/{REPO}/releases/download/{tag}/{APK}",
+                       sha256=digest(args.candidate), sizeBytes=args.candidate.stat().st_size,
+                       signerSha256=current, changelog=notes)
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        assert len(body) <= 16384
+        with args.output.open("xb") as out:
+            out.write(body)
+        print(f"Verified OTA candidate identity, versionCode={code}, sha256={payload['sha256']}")
+    else:
+        print(f"Verified published baseline signer SHA-256: {expected}; no signing performed")
+
+if __name__ == "__main__":
+    main()
