@@ -299,7 +299,7 @@
     <string name="ota_handoff_protected">A copy handed to Android is retained until its installed version is confirmed. Return and verify the same file to retry.</string>
     <string name="ota_cleanup_failed">Update cleanup is incomplete. Discard unprotected cached files before starting another operation.</string>
     <string name="appearance_title">Appearance</string>
-    <string name="appearance_partial_scope">This preference changes navigation, appearance settings, startup screens, the History list and Snap &amp; Verify result controls, plus dedicated Video Audit controls. Camera and image views, over-video controls, Live screens, and legacy dialogs remain dark while their contrast-safe migration is in progress.</string>
+    <string name="appearance_partial_scope">This preference changes navigation, settings, startup screens, History, Snap &amp; Verify result controls, dedicated Video Audit controls, and Live Scan waiting and retired review screens. Live camera HUD, image views, over-video controls, and legacy dialogs intentionally remain dark.</string>
     <string name="appearance_dark">Dark</string>
     <string name="appearance_light">Light</string>
     <string name="appearance_system">Follow system</string>

@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
@@ -43,6 +44,7 @@ import com.shelfpulse.ai.ui.theme.ShelfPulseShellTheme
 import com.shelfpulse.ai.ui.theme.ShelfPulseThemeStorage
 import com.shelfpulse.ai.ui.theme.LegacyShelfPulseContent
 import com.shelfpulse.ai.ui.theme.LocalShelfPulseShellDark
+import com.shelfpulse.ai.ui.theme.currentAdaptivePalette
 import com.shelfpulse.ai.ui.components.AppearanceSettingsDialog
 import com.shelfpulse.ai.ui.viewmodel.HistoryViewModel
 import com.shelfpulse.ai.ui.viewmodel.PortableBackupViewModel
@@ -122,6 +124,7 @@ class MainActivity : AppCompatActivity() {
                 var showUpdates by rememberSaveable { mutableStateOf(false) }
                 var showAppearance by rememberSaveable { mutableStateOf(false) }
                 val shellDark = LocalShelfPulseShellDark.current
+                val adaptivePalette = currentAdaptivePalette()
                 val barColor = MaterialTheme.colorScheme.background.toArgb()
                 // The shell owns system-bar areas; legacy scan contents sit inside
                 // their existing dark surface rather than inheriting a light palette.
@@ -357,7 +360,7 @@ class MainActivity : AppCompatActivity() {
                                         if (selectedTab == NavigationTab.SNAP_VERIFY) {
                                             SnapVerifyScreen(snapViewModel, allowNewScan = false)
                                         } else if (selectedTab == NavigationTab.LIVE_SCAN) {
-                                            LegacyScanSurface { RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner, canRecover = false) }
+                                            RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner, canRecover = false)
                                         } else VideoAuditScreen(videoAuditViewModel, allowNewScan = false)
                                     }
                                 }
@@ -390,26 +393,30 @@ class MainActivity : AppCompatActivity() {
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Text(stringResource(if (activeVideoEpoch != null)
-                                        R.string.live_video_tracker_busy else R.string.live_video_tracker_released))
+                                        R.string.live_video_tracker_busy else R.string.live_video_tracker_released),
+                                        color = Color(adaptivePalette.warning.foreground),
+                                        modifier = Modifier.background(Color(adaptivePalette.warning.container)).padding(8.dp))
                                     Button(
                                         enabled = activeVideoEpoch == null && liveWaitingForVideo && !recoveringLiveOwner,
-                                        onClick = { liveViewModel.retryInitialLiveOwner() }
+                                        onClick = { liveViewModel.retryInitialLiveOwner() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(adaptivePalette.primaryAction.background),
+                                            contentColor = Color(adaptivePalette.primaryAction.foreground),
+                                            disabledContainerColor = Color(adaptivePalette.raisedSurface.background),
+                                            disabledContentColor = Color(adaptivePalette.mutedText))
                                     ) { Text(stringResource(R.string.live_video_tracker_retry)) }
                                 }
                                 selectedTab == NavigationTab.LIVE_SCAN && !liveHasClaimedOwner -> Box(
                                     Modifier.fillMaxSize(), contentAlignment = Alignment.Center
                                 ) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        CircularProgressIndicator()
-                                        Text(stringResource(R.string.live_tracker_preparing))
+                                        CircularProgressIndicator(color = Color(adaptivePalette.primaryAction.background))
+                                        Text(stringResource(R.string.live_tracker_preparing), color = Color(adaptivePalette.page.foreground))
                                     }
                                 }
                                 selectedTab == NavigationTab.LIVE_SCAN && (!liveOwnsTracker || liveDetachedReview) ->
-                                    LegacyScanSurface {
-                                        RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner,
-                                            canRecover = activeVideoEpoch == null,
-                                            videoTrackerBusy = activeVideoEpoch != null)
-                                    }
+                                    RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner,
+                                        canRecover = activeVideoEpoch == null,
+                                        videoTrackerBusy = activeVideoEpoch != null)
                                 // Disposing the old screen closes its binding and
                                 // analyzer. A queued frame cannot borrow the replacement epoch.
                                 selectedTab == NavigationTab.LIVE_SCAN -> key(trackedEpoch) {
