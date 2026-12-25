@@ -143,6 +143,14 @@ interface InventoryDao {
     @Query("UPDATE inventory_sessions SET syncStatus = 'HELD', syncRevision = syncRevision + 1, lastSyncedAt = NULL WHERE syncStatus IN ('QUEUED','FAILED') AND syncConnectionId = :retiredConnectionId")
     suspend fun holdRetiredConnectionRows(retiredConnectionId: String): Int
 
+    @Query("SELECT DISTINCT syncConnectionId FROM inventory_sessions WHERE syncStatus = 'QUEUED'")
+    suspend fun getQueuedConnectionIds(): List<String?>
+
+    // Never change SENDING/UNCERTAIN/FAILED or recipient/settlement history here.
+    // A published connection ID is never reused after its retirement.
+    @Query("UPDATE inventory_sessions SET syncStatus = 'HELD', syncRevision = syncRevision + 1, lastSyncedAt = NULL WHERE syncStatus = 'QUEUED' AND syncConnectionId IS :retiredConnectionId AND syncRevision < 9223372036854775807")
+    suspend fun holdRetiredQueuedConnection(retiredConnectionId: String?): Int
+
     @Query("UPDATE inventory_sessions SET photoPath = :photoPath WHERE id = :sessionId")
     suspend fun updatePhotoPath(sessionId: Long, photoPath: String)
 

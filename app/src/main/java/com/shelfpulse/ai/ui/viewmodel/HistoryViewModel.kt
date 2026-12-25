@@ -174,6 +174,13 @@ class HistoryViewModel(
         }
     }
 
+    /** Local-only maintenance also runs when History is reopened or a delayed queue insert arrives. */
+    internal suspend fun reconcileLocalQueue(context: Context) = withContext(Dispatchers.IO) {
+        try { repository.reconcileRetiredQueuedRows(SyncPreferences(context.applicationContext)) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { false }
+    }
+
     /** Persistence and post-persistence recovery have distinct outcomes. */
     internal fun saveSyncConfig(context: Context, generation: Long, config: SyncConfig, onResult: (Result<SyncSettingsOutcome>) -> Unit) =
         updateSyncConfig(context, generation, config, explicitDisconnect = false, onResult = onResult)
@@ -202,6 +209,9 @@ class HistoryViewModel(
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (_: Exception) { followUpSucceeded = false }
                 }
+                // Even if the old secure binding was unreadable before an
+                // explicit Disconnect, locally retire only proven retired queued IDs.
+                if (!reconcileLocalQueue(app)) followUpSucceeded = false
                 if (bound != null) {
                     try {
                         SyncAuditWorker.enqueuePeriodicSync(app).result.get(10, TimeUnit.SECONDS)

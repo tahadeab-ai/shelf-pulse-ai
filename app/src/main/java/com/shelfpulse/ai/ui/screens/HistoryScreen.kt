@@ -68,6 +68,11 @@ fun HistoryScreen(
 ) {
     val context = LocalContext.current
     val sessions by viewModel.sessions.collectAsState()
+    val syncGeneration by SyncPreferences.settingsGeneration.collectAsState()
+    val queuedRevisions = sessions.filter { it.syncStatus == "QUEUED" }.map { it.id to it.syncRevision }
+    LaunchedEffect(queuedRevisions, syncGeneration) {
+        if (queuedRevisions.isNotEmpty()) viewModel.reconcileLocalQueue(context)
+    }
     var selectedSessionForExport by remember { mutableStateOf<InventorySession?>(null) }
     var selectedPhotoSessionForViewer by remember { mutableStateOf<InventorySession?>(null) }
     var showIntegrationsSheet by remember { mutableStateOf(false) }
@@ -419,7 +424,7 @@ fun HistoryScreen(
     // ERP & Webhook Integrations Settings Sheet
     if (showIntegrationsSheet) {
         var loaded by remember { mutableStateOf<SyncSettingsDraft?>(null) }
-        val generation by SyncPreferences.settingsGeneration.collectAsState()
+        val generation = syncGeneration
         LaunchedEffect(Unit) { loaded = withContext(Dispatchers.IO) { SyncPreferences(context).openSettingsDraft() } }
         val draft = loaded
         // Drop the parent's retained credential copy as soon as a different

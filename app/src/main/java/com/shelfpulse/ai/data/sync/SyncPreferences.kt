@@ -70,6 +70,13 @@ class SyncPreferences(context: Context) {
 
     private fun clearBlock(): Boolean = blockPrefs().edit().remove(KEY_BLOCKED).commit()
 
+    private fun persistConfirmedDisconnect(): Boolean =
+        blockPrefs().edit().putBoolean(KEY_DISCONNECT_CONFIRMED, true).commit()
+
+    // Only a new, successfully published connection clears the revocation proof.
+    private fun clearBlockAfterSave(): Boolean =
+        blockPrefs().edit().remove(KEY_BLOCKED).remove(KEY_DISCONNECT_CONFIRMED).commit()
+
     private fun securePrefs(): SharedPreferences {
         cachedPrefs?.let { return it }
         val key = MasterKey.Builder(app, MASTER_ALIAS).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
@@ -109,6 +116,16 @@ class SyncPreferences(context: Context) {
         } catch (_: Exception) {
             SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE).also { cachedState = it; cachedPrefs = null }
         }
+    }
+
+    /** Read after a snapshot of queued connection IDs. A temporary Keystore
+     * failure is not revocation; only confirmed credential removal permits
+     * local retirement when the secure store cannot be read. */
+    internal fun readQueueRetirementProof(): SyncQueueRetirementProof? = synchronized(lock) {
+        val current = readState()
+        val confirmed = disconnectConfirmedInProcess ||
+            runCatching { blockPrefs().getBoolean(KEY_DISCONNECT_CONFIRMED, false) }.getOrDefault(false)
+        queueRetirementProof(current, confirmed)
     }
 
     /** Main-thread admission cannot wait on Keystore or disk; unavailable or
@@ -180,7 +197,8 @@ class SyncPreferences(context: Context) {
                 .putString(KEY_TOKEN, normalized.bearerToken)
                 .putBoolean(KEY_AUTO_SYNC, normalized.autoSyncOnSave)
                 .putString(KEY_CONNECTION, id).commit()) { "Encrypted sync write failed" }
-            check(clearBlock()) { "Sync safety marker could not be removed" }
+            check(clearBlockAfterSave()) { "Sync safety marker could not be removed" }
+            disconnectConfirmedInProcess = false
             secureWriteFailed = false
             cachedState = SyncPreferenceState(normalized, id)
             Result.success(Unit)
@@ -211,9 +229,13 @@ class SyncPreferences(context: Context) {
             cachedPrefs = null
             check(app.deleteSharedPreferences(SECURE_NAME)) { "Sync credentials could not be removed" }
             check(app.getSharedPreferences(LEGACY_NAME, Context.MODE_PRIVATE).edit().clear().commit())
+            // Credential and legacy stores have actually been removed. Keep
+            // this nonsecret proof even if reopening the Keystore is impossible.
+            disconnectConfirmedInProcess = true
+            val retirementProofPersisted = runCatching { persistConfirmedDisconnect() }.getOrDefault(false)
             val markerCleared = runCatching { clearMarker() }.getOrDefault(false)
-            secureWriteFailed = !markerCleared
-            cachedState = if (markerCleared) SyncPreferenceState() else SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
+            secureWriteFailed = !markerCleared || !retirementProofPersisted
+            cachedState = if (!secureWriteFailed) SyncPreferenceState() else SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
             Result.success(Unit)
         } catch (_: Exception) {
             cachedState = SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
@@ -229,11 +251,13 @@ class SyncPreferences(context: Context) {
         private fun advanceSettingsGeneration() { mutableSettingsGeneration.value += 1L }
         private var cachedPrefs: SharedPreferences? = null
         private var secureWriteFailed = false
+        private var disconnectConfirmedInProcess = false
         @Volatile private var cachedState: SyncPreferenceState? = null
         internal const val LEGACY_NAME = "shelfpulse_sync_prefs"
         internal const val SECURE_NAME = "shelfpulse_secure_sync_v1"
         internal const val BLOCK_NAME = "shelfpulse_sync_safety"
         internal const val KEY_BLOCKED = "blocked"
+        internal const val KEY_DISCONNECT_CONFIRMED = "disconnect_confirmed"
         private const val MASTER_ALIAS = "shelfpulse_sync_master_v1"
         private const val KEY_ENABLED = "sync_enabled"
         private const val KEY_PRESET = "sync_preset"
