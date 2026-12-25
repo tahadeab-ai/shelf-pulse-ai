@@ -97,6 +97,55 @@ class IntegratedInventoryFlowFixtureTest {
             try { withTimeout(timeoutMs) { while (!predicate()) delay(50) } }
             catch (failure: kotlinx.coroutines.TimeoutCancellationException) { throw AssertionError("Timeout: $label", failure) }
         }
+        // Material NavigationBarItem exposes selectable semantics; the
+        // localized label may not itself be clickable and an already-selected
+        // tab need not expose a redundant action. Resolve both text/icon
+        // semantics and prove the destination selection after a real tap.
+        fun navNodes(id: Int): List<UiObject2> {
+            val value = label(id)
+            return device.findObjects(By.text(value).pkg(app.packageName)) +
+                device.findObjects(By.desc(value).pkg(app.packageName))
+        }
+        fun navSelected(id: Int): Boolean = navNodes(id).any { node ->
+            var candidate: UiObject2? = node
+            var selected = false
+            while (candidate != null) {
+                if (candidate.isSelected && !candidate.visibleBounds.isEmpty) {
+                    selected = true
+                    break
+                }
+                candidate = candidate.parent
+            }
+            selected
+        }
+        suspend fun selectTab(id: Int) {
+            check(id in setOf(R.string.tab_snap_verify, R.string.tab_video_audit,
+                R.string.tab_live_scan, R.string.tab_history))
+            if (navSelected(id)) return
+            var tapped = false
+            await("visible localized navigation item $id") {
+                val visible = navNodes(id).filter { !it.visibleBounds.isEmpty && it.isEnabled }
+                for (node in visible) {
+                    var action: UiObject2? = node
+                    while (action != null && !action.isClickable) action = action.parent
+                    if (action != null && action.isEnabled && !action.visibleBounds.isEmpty) {
+                        action.click()
+                        tapped = true
+                        break
+                    }
+                }
+                // The already-verified bilingual startup fixture taps the
+                // exact visible navigation label directly when Compose places
+                // the selectable role on its enclosing layout. This is a
+                // targeted UI node, not a screen-coordinate guess.
+                if (!tapped && visible.isNotEmpty()) {
+                    visible.first().click()
+                    tapped = true
+                }
+                tapped
+            }
+            await("selected navigation item $id", 15_000) { navSelected(id) }
+        }
         fun passwords(): List<UiObject2> {
             val selector = By.clazz("android.widget.EditText").pkg(app.packageName)
             repeat(8) {
@@ -182,6 +231,7 @@ class IntegratedInventoryFlowFixtureTest {
                     "delegateAR=${LocaleHelper.isArabic()} permission=${cameraGranted()} " +
                     "modelReady=${engine.modelReady.value} detector=${engine.detectorEpoch() != null} " +
                     "navAR=${present(R.string.tab_snap_verify)} navEN=${present(R.string.tab_snap_verify, true)} " +
+                    "snapSelected=${navSelected(R.string.tab_snap_verify)} " +
                     "importAR=${present(R.string.btn_import_photo)} importEN=${present(R.string.btn_import_photo, true)} " +
                     "captureAR=${present(R.string.btn_capture)} importAction=${actionVisible(R.string.btn_import_photo)} " +
                     "loading=${present(R.string.model_loading) || present(R.string.model_loading, true)} " +
@@ -210,13 +260,16 @@ class IntegratedInventoryFlowFixtureTest {
                     live = owners[LiveScanViewModel::class.java]
                     backup = owners[PortableBackupViewModel::class.java]
                 }
-                click(R.string.tab_snap_verify)
+                // Model startup is independent of tab selection. If Snap
+                // controls are already present, do not tap the selected tab.
                 await("native detector startup", 60_000) {
                     check(!present(R.string.model_init_failed_title) && !present(R.string.model_missing_title)) {
                         "Production model startup displayed a failure"
                     }
                     engine.modelReady.value && engine.detectorEpoch() != null
                 }
+                if (!actionVisible(R.string.btn_import_photo) || !actionVisible(R.string.btn_capture))
+                    selectTab(R.string.tab_snap_verify)
                 // Empty Snap uses localized icon semantics; a visible Text
                 // action is also legitimate per the existing screen source.
                 await("visible enabled Arabic Snap import and capture actions") {
@@ -232,7 +285,7 @@ class IntegratedInventoryFlowFixtureTest {
                 throw AssertionError("Integrated startup failed; $evidence", failure)
             }
             val detector = requireNotNull(engine.detectorEpoch())
-            click(R.string.tab_video_audit)
+            selectTab(R.string.tab_video_audit)
             check(device.wait(Until.hasObject(text(R.string.btn_import_video)), 15_000))
             instrumentation.runOnMainSync { video.setVideoUri(app, Uri.fromFile(short)) }
             await("real MP4 metadata") { video.uiState.value.canStart }
@@ -250,13 +303,13 @@ class IntegratedInventoryFlowFixtureTest {
 
             // The same Activity can now start Live without resetting or
             // implicitly saving the completed Video review.
-            click(R.string.tab_live_scan)
+            selectTab(R.string.tab_live_scan)
             await("Live after real Video release") { live.captureModelEpoch() != null }
             assertNotEquals(completedEpoch, live.captureModelEpoch())
             assertEquals(detector, engine.detectorEpoch())
             assertEquals(review, video.uiState.value)
             assertEquals(0L, portable.countRestoreSessions())
-            click(R.string.tab_video_audit)
+            selectTab(R.string.tab_video_audit)
             click(R.string.btn_save_session)
             check(device.wait(Until.hasObject(text(R.string.dialog_session_title)), 15_000))
             click(R.string.btn_save)
@@ -308,7 +361,7 @@ class IntegratedInventoryFlowFixtureTest {
 
             // Exercise actual new capacity preflight on a valid archive,
             // through real Arabic History dialog. No SAF destination chosen.
-            click(R.string.tab_history)
+            selectTab(R.string.tab_history)
             check(device.wait(Until.hasObject(text(R.string.history_title)), 15_000))
             click(R.string.backup_title)
             repeat(2) { index -> passwords()[index].text = phrase }
