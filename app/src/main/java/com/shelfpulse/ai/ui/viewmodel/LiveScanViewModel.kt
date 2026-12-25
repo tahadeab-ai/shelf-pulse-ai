@@ -137,6 +137,11 @@ class LiveScanViewModel(
     private var eligibleLiveScreen: Any? = null
     private var pendingOwnerClaim: TrackerAdmission? = null
 
+    // A blocked initial request requires an explicit retry after Video
+    // releases. Lifecycle reconciliation alone must not steal the tracker.
+    private val _waitingForVideo = MutableStateFlow(false)
+    val waitingForVideo = _waitingForVideo.asStateFlow()
+
     private fun withdrawOwnerClaimLocked() {
         pendingOwnerClaim?.cancel()
         pendingOwnerClaim = null
@@ -175,17 +180,30 @@ class LiveScanViewModel(
         }
     }
 
-    internal fun admitInitialLiveOwner() {
-        if (liveOwner.value != null) return
+    internal fun admitInitialLiveOwner() = claimInitialLiveOwner(explicitRetry = false)
+
+    fun retryInitialLiveOwner() {
+        if (!_waitingForVideo.value || nativeEngine.activeVideoTrackerEpoch.value != null) return
+        claimInitialLiveOwner(explicitRetry = true)
+    }
+
+    private fun claimInitialLiveOwner(explicitRetry: Boolean) {
+        if (liveOwner.value != null || (_waitingForVideo.value && !explicitRetry)) return
         val (permit, detector) = beginOwnerClaim() ?: return
         viewModelScope.launch {
+            val videoBusy = AtomicBoolean(false)
             try {
                 val replacement = withContext(Dispatchers.Default) {
-                    nativeEngine.claimFreshLiveOwner(detector, permit::tryClaim)
-                } ?: return@launch
+                    nativeEngine.claimFreshLiveOwner(detector, permit::tryClaim) { videoBusy.set(true) }
+                }
                 publishOwnerIfCurrent(permit) {
-                    clearLocalCounter(LiveFrameStatus.WAITING)
-                    liveOwner.value = replacement
+                    if (replacement != null) {
+                        _waitingForVideo.value = false
+                        clearLocalCounter(LiveFrameStatus.WAITING)
+                        liveOwner.value = replacement
+                    } else if (videoBusy.get()) {
+                        _waitingForVideo.value = true
+                    }
                 }
             } finally {
                 finishOwnerClaim(permit)
@@ -236,7 +254,7 @@ class LiveScanViewModel(
     fun recoverRetiredOwner() {
         reconcileDetectorEpoch()
         if (liveOwner.value == null || (!_uiState.value.isDetachedReview && liveOwner.value == nativeEngine.liveOwnerChanges.value) ||
-            !nativeEngine.modelReady.value || _saving.value) return
+            !nativeEngine.modelReady.value || _saving.value || nativeEngine.activeVideoTrackerEpoch.value != null) return
         val (permit, detector) = beginOwnerClaim() ?: return
         viewModelScope.launch {
             try {
