@@ -181,6 +181,17 @@ class VideoAccessibilityFixtureTest {
                     state.linkedUnitPrice == null
             }
             log("clear_action", cleared)
+            // The responsive panel may scroll, but the Start control must
+            // remain reachable with an actual user scroll and no audit start.
+            val startReachable = (0..3).any { attempt ->
+                if (await(1_500) { control(R.string.btn_start_audit) != null }) true
+                else {
+                    if (attempt < 3) device.findObjects(By.scrollable(true).pkg(app.packageName))
+                        .firstOrNull(::visible)?.scroll(Direction.DOWN, 0.8f)
+                    false
+                }
+            }
+            log("loaded_start_reachable", startReachable)
             log("no_new_inventory", port.countRestoreSessions() == 0L && dao.getPendingSyncSessions().isEmpty())
             check(failures.isEmpty()) { "Video accessibility failures ($language/$profile): ${failures.joinToString()}; expected resource=$expectedClear" }
         } finally {

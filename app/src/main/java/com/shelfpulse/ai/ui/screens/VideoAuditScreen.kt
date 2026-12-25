@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -140,211 +141,217 @@ fun VideoAuditScreen(
             }
         } else {
             // Video Loaded Viewport & Audit Controls
-            Box(modifier = Modifier.fillMaxSize()) {
-                val previewBitmap = uiState.currentPreviewBitmap
-                if (previewBitmap != null) {
-                    Image(
-                        bitmap = previewBitmap.asImageBitmap(),
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Fit
-                    )
-
-                    InteractiveBoundingBoxCanvas(
-                        detections = uiState.currentDetections,
-                        frameWidth = previewBitmap.width,
-                        frameHeight = previewBitmap.height,
-                        isInteractive = false,
-                        showLabels = true,
-                        onTapBox = {},
-                        onTapEmptyArea = { _, _ -> },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Movie,
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                // Keep the established full viewport on spacious screens. On
+                // short/narrow windows or enlarged text, give controls their
+                // own scrollable region rather than covering/clipping them.
+                val compact = maxWidth < 420.dp || maxHeight < 420.dp ||
+                    LocalDensity.current.fontScale >= 1.3f
+                val preview: @Composable () -> Unit = {
+                    Box(Modifier.fillMaxSize()) {
+                        val previewBitmap = uiState.currentPreviewBitmap
+                        if (previewBitmap != null) {
+                            Image(
+                                bitmap = previewBitmap.asImageBitmap(),
                                 contentDescription = null,
-                                tint = Slate600,
-                                modifier = Modifier.size(48.dp)
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Fit
+                            )
+
+                            InteractiveBoundingBoxCanvas(
+                                detections = uiState.currentDetections,
+                                frameWidth = previewBitmap.width,
+                                frameHeight = previewBitmap.height,
+                                isInteractive = false,
+                                showLabels = true,
+                                onTapBox = {},
+                                onTapEmptyArea = { _, _ -> },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (compact) {
+                                    Icon(Icons.Default.Movie, contentDescription = null, tint = Slate600,
+                                        modifier = Modifier.size(32.dp))
+                                } else Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Movie,
+                                        contentDescription = null,
+                                        tint = Slate600,
+                                        modifier = Modifier.size(48.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.txt_video_ready),
+                                        color = Slate300,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = String.format(
+                                            java.util.Locale.US,
+                                            stringResource(R.string.txt_video_duration),
+                                            uiState.videoDurationMs / 1000f,
+                                            uiState.totalFrames
+                                        ),
+                                        color = Slate500,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                val countBadge: @Composable () -> Unit = {
+                    // Unique Products Tracked Badge
+                    Surface(
+                        color = Slate900.copy(alpha = 0.9f),
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.5.dp, Emerald500)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (uiState.canSave) "${uiState.frontFacings}" else "—",
+                                color = Emerald400,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = stringResource(R.string.txt_video_ready),
-                                color = Slate300,
-                                fontSize = 16.sp,
+                                text = stringResource(R.string.txt_unique_products),
+                                color = Slate100,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = String.format(
-                                    java.util.Locale.US,
-                                    stringResource(R.string.txt_video_duration),
-                                    uiState.videoDurationMs / 1000f,
-                                    uiState.totalFrames
-                                ),
-                                color = Slate500,
-                                fontSize = 13.sp
                             )
                         }
                     }
                 }
-
-                // Top Progress & Count HUD
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                        .align(Alignment.TopCenter),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Count Badges, Depth Stepper & Resolution Toggle Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                val depthControl: @Composable () -> Unit = {
+                    // Compact Depth Stepper
+                    CompactDepthStepper(
+                        depth = uiState.depthMultiplier,
+                        onDepthChange = { viewModel.setDepthMultiplier(it) }
+                    )
+                }
+                val liveBadge: @Composable () -> Unit = {
+                    // Live Frame Detections Badge
+                    Surface(
+                        color = Slate900.copy(alpha = 0.9f),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, Cyan400)
                     ) {
-                        // Unique Products Tracked Badge
-                        Surface(
-                            color = Slate900.copy(alpha = 0.9f),
-                            shape = RoundedCornerShape(20.dp),
-                            border = BorderStroke(1.5.dp, Emerald500)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = if (uiState.canSave) "${uiState.frontFacings}" else "—",
-                                    color = Emerald400,
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = stringResource(R.string.txt_unique_products),
-                                    color = Slate100,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-
-                        // Compact Depth Stepper
-                        CompactDepthStepper(
-                            depth = uiState.depthMultiplier,
-                            onDepthChange = { viewModel.setDepthMultiplier(it) }
-                        )
-
-                        // Live Frame Detection Badge & Resolution Toggle
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            // Live Frame Detections Badge
-                            Surface(
-                                color = Slate900.copy(alpha = 0.9f),
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(1.dp, Cyan400)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "${uiState.currentDetections.size}",
-                                        color = Cyan400,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.txt_live_frame, uiState.currentDetections.size),
-                                        color = Slate300,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
-
-                            // Resolution Toggle Button [320px Fast | 640px HD]
-                            Surface(
-                                color = if (uiState.targetResolution == 640) Emerald500.copy(alpha = 0.2f) else Slate800,
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (uiState.targetResolution == 640) Emerald500 else Slate600
-                                ),
-                                modifier = Modifier.clickable {
-                                    if (allowNewScan && !uiState.isAuditing) {
-                                        viewModel.toggleResolution()
-                                    }
-                                }
-                            ) {
-                                Text(
-                                    text = if (uiState.targetResolution == 640) stringResource(R.string.res_640_hd) else stringResource(R.string.res_320_fast),
-                                    color = if (uiState.targetResolution == 640) Emerald400 else Slate300,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
+                            Text(
+                                text = "${uiState.currentDetections.size}",
+                                color = Cyan400,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = stringResource(R.string.txt_live_frame, uiState.currentDetections.size),
+                                color = Slate300,
+                                fontSize = 11.sp
+                            )
                         }
                     }
-
-                    // Link SKU Chip / Button Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Start,
-                        verticalAlignment = Alignment.CenterVertically
+                }
+                val resolutionControl: @Composable () -> Unit = {
+                    // Resolution Toggle Button [320px Fast | 640px HD]
+                    Surface(
+                        color = if (uiState.targetResolution == 640) Emerald500.copy(alpha = 0.2f) else Slate800,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (uiState.targetResolution == 640) Emerald500 else Slate600
+                        ),
+                        modifier = Modifier.clickable(enabled = allowNewScan && !uiState.isAuditing) {
+                            if (allowNewScan && !uiState.isAuditing) {
+                                viewModel.toggleResolution()
+                            }
+                        }
                     ) {
-                        if (uiState.linkedBarcode != null) {
-                            Surface(
-                                color = Slate800.copy(alpha = 0.9f),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, Emerald500),
-                                modifier = Modifier.clickable { showBarcodeSheet = true }
+                        Text(
+                            text = if (uiState.targetResolution == 640) stringResource(R.string.res_640_hd) else stringResource(R.string.res_320_fast),
+                            color = if (uiState.targetResolution == 640) Emerald400 else Slate300,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+                val skuControl: @Composable () -> Unit = {
+                    if (uiState.linkedBarcode != null) {
+                        Surface(
+                            color = Slate800.copy(alpha = 0.9f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Emerald500),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
                                 Row(
+                                    modifier = Modifier.weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clickable { showBarcodeSheet = true }
+                                        .padding(vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(Icons.Default.QrCode, contentDescription = null, tint = Emerald400, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.QrCode, contentDescription = null,
+                                        tint = Emerald400, modifier = Modifier.size(16.dp))
                                     Text(
                                         text = "${uiState.linkedProductName ?: uiState.linkedBarcode} (${uiState.linkedBarcode})",
                                         color = Emerald400,
                                         fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f)
                                     )
-                                    IconButton(
-                                        onClick = { viewModel.clearLinkedProduct() },
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.scan_clear_linked_sku), tint = Slate400, modifier = Modifier.size(18.dp))
-                                    }
+                                }
+                                // Reserve a separate, non-shrinking target. Its semantics
+                                // must not be merged into the edit/link action's parent.
+                                IconButton(
+                                    onClick = { viewModel.clearLinkedProduct() },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.Default.Close,
+                                        contentDescription = stringResource(R.string.scan_clear_linked_sku),
+                                        tint = Slate400, modifier = Modifier.size(18.dp))
                                 }
                             }
-                        } else {
-                            OutlinedButton(
-                                onClick = { showBarcodeSheet = true },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate300),
-                                border = BorderStroke(1.dp, Slate700),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = Cyan400, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(text = stringResource(R.string.btn_link_barcode_sku), fontSize = 12.sp, color = Slate200)
-                            }
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { showBarcodeSheet = true },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate300),
+                            border = BorderStroke(1.dp, Slate700),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = null,
+                                tint = Cyan400, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(text = stringResource(R.string.btn_link_barcode_sku),
+                                fontSize = 12.sp, color = Slate200)
                         }
                     }
-
+                }
+                val statusHud: @Composable () -> Unit = {
                     // Linear Frame Progress Bar
                     if (uiState.totalFrames > 0) {
                         val progress = if (uiState.totalFrames > 0) {
@@ -400,22 +407,13 @@ fun VideoAuditScreen(
                         )
                     }
                 }
-
-                // Bottom Action Bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
-                        .background(Slate900.copy(alpha = 0.95f))
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                val actionButtons: @Composable (Modifier) -> Unit = { buttonModifier ->
                     if (uiState.isAuditing) {
                         Button(
                             onClick = { viewModel.cancelAudit() },
                             colors = ButtonDefaults.buttonColors(containerColor = Rose600),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = buttonModifier
                         ) {
                             Icon(Icons.Default.Stop, contentDescription = null, tint = Slate100)
                             Spacer(modifier = Modifier.width(8.dp))
@@ -432,7 +430,7 @@ fun VideoAuditScreen(
                             enabled = allowNewScan,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate100),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = buttonModifier
                         ) {
                             Icon(Icons.Default.Movie, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -446,7 +444,7 @@ fun VideoAuditScreen(
                                 enabled = allowNewScan && uiState.canStart,
                                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
+                                modifier = buttonModifier
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Slate900, modifier = Modifier.size(20.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -464,7 +462,7 @@ fun VideoAuditScreen(
                                 enabled = uiState.canCommitReview && !isSavingDraft,
                                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
+                                modifier = buttonModifier
                             ) {
                                 Icon(Icons.Default.Save, contentDescription = null, tint = Slate900, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -480,6 +478,89 @@ fun VideoAuditScreen(
                                 )
                             }
                         }
+                    }
+                }
+                val compactControls: @Composable (Modifier) -> Unit = { panelModifier ->
+                    Column(panelModifier.background(Slate900)) {
+                        Column(
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            skuControl()
+                            if (!uiState.isAuditing) actionButtons(Modifier.fillMaxWidth())
+                            if (uiState.currentPreviewBitmap == null) {
+                                Text(stringResource(R.string.txt_video_ready), color = Slate300,
+                                    fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                                Text(String.format(java.util.Locale.US,
+                                    stringResource(R.string.txt_video_duration),
+                                    uiState.videoDurationMs / 1000f, uiState.totalFrames),
+                                    color = Slate400, fontSize = 13.sp)
+                            }
+                            countBadge()
+                            depthControl()
+                            liveBadge()
+                            resolutionControl()
+                            statusHud()
+                        }
+                        // Keep the existing urgent Cancel control pinned rather
+                        // than letting scrolling hide it during native work.
+                        if (uiState.isAuditing) {
+                            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                                actionButtons(Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                }
+                if (compact) {
+                    if (maxHeight < 300.dp && maxWidth >= 480.dp) {
+                        Row(Modifier.fillMaxSize()) {
+                            Box(Modifier.weight(0.35f).fillMaxHeight()) {
+                                preview()
+                            }
+                            compactControls(Modifier.weight(0.65f).fillMaxHeight())
+                        }
+                    } else {
+                        Column(Modifier.fillMaxSize()) {
+                            // Image and overlay always share this FIT viewport.
+                            // Controls never overlap it, even with enlarged text.
+                            Box(Modifier.fillMaxWidth().height(maxHeight * 0.25f)) {
+                                preview()
+                            }
+                            compactControls(Modifier.weight(1f).fillMaxWidth())
+                        }
+                    }
+                } else {
+                    preview()
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp)
+                            .align(Alignment.TopCenter),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            countBadge()
+                            depthControl()
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                liveBadge()
+                                resolutionControl()
+                            }
+                        }
+                        skuControl()
+                        statusHud()
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter)
+                            .background(Slate900.copy(alpha = 0.95f)).padding(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        actionButtons(Modifier.weight(1f))
                     }
                 }
             }

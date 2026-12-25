@@ -177,7 +177,7 @@ jobs:
                 cat "$proof"
                 if ! grep -Fxq 'OK (1 test)' "$report" || ! grep -Fxq 'INSTRUMENTATION_CODE: -1' "$report"; then failures=1; fi
                 if ! grep -Fq "video_config_${language}_${profile}" "$proof" || ! grep -E "video_config_${language}_${profile} .*matched=true$" "$proof"; then failures=1; fi
-                for marker in selected empty_import_picker picker_cancel localized_clear clear_touch_target clear_action no_new_inventory; do
+                for marker in selected empty_import_picker picker_cancel localized_clear clear_touch_target clear_action loaded_start_reachable no_new_inventory; do
                   if ! grep -Fq "video_${language}_${profile}_${marker}=true" "$proof"; then failures=1; fi
                 done
               done
