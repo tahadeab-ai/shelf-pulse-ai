@@ -1,11 +1,20 @@
 package com.shelfpulse.ai.data.remote
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.resume
 
 data class ProductLookupResult(
     val barcode: String,
@@ -14,85 +23,25 @@ data class ProductLookupResult(
     val quantity: String = ""
 )
 
-/** Only confirmed product absence may be presented as "not found". */
+internal enum class LookupFailureReason { INVALID_BARCODE, BUSY, UNAVAILABLE, INVALID_RESPONSE }
+
+internal open class ProductLookupFailure(val reason: LookupFailureReason) :
+    IllegalStateException("Open Food Facts lookup: ${reason.name}")
+
+/** Only an explicit integral status zero is confirmed product absence. */
 internal class ProductNotFoundException : NoSuchElementException("Product not found on Open Food Facts")
-internal class InvalidProductLookupResponse : IllegalStateException("Invalid Open Food Facts response")
+internal class InvalidProductLookupResponse : ProductLookupFailure(LookupFailureReason.INVALID_RESPONSE)
 
 object OpenFoodFactsClient {
+    private val transport = OpenFoodFactsTransport()
 
-    private const val BASE_URL = "https://world.openfoodfacts.org/api/v2/product"
-    private const val USER_AGENT = "ShelfPulseAI/2.1 (Android)"
-    private const val TIMEOUT_MS = 5000
-    private const val MAX_MISSING_BODY_BYTES = 4096
+    internal fun onlineBarcode(barcode: String): String? =
+        barcode.trim().takeIf { it.length in 1..14 && it.all { digit -> digit in '0'..'9' } }
 
-    fun parseProductJson(barcode: String, jsonString: String): Result<ProductLookupResult> {
-        return try {
-            val root = JSONObject(jsonString)
-            // Do not coerce missing, fractional or unexpected status values into
-            // a definite product-absence claim.
-            val status = root.opt("status")
-            if (status == 0) return Result.failure(
-                if (confirmedMissing(barcode, root)) ProductNotFoundException() else InvalidProductLookupResponse()
-            )
-            if (status != 1) return Result.failure(InvalidProductLookupResponse())
-            val productObj = root.optJSONObject("product")
-                ?: return Result.failure(InvalidProductLookupResponse())
-
-            val name = productObj.optString("product_name", "").ifBlank {
-                productObj.optString("product_name_en", "").ifBlank { "Unknown Product" }
-            }
-            val brand = productObj.optString("brands", "")
-            val quantity = productObj.optString("quantity", "")
-
-            Result.success(
-                ProductLookupResult(
-                    barcode = barcode,
-                    productName = name,
-                    brand = brand,
-                    quantity = quantity
-                )
-            )
-        } catch (_: Exception) {
-            Result.failure(InvalidProductLookupResponse())
-        }
-    }
-
-    suspend fun lookupProduct(barcode: String): Result<ProductLookupResult> = withContext(Dispatchers.IO) {
-        val trimmed = barcode.trim()
-        if (trimmed.isEmpty()) {
-            return@withContext Result.failure(IllegalArgumentException("Empty barcode"))
-        }
-
-        val urlString = "$BASE_URL/$trimmed.json?fields=product_name,brands,quantity"
-        var connection: HttpURLConnection? = null
-        try {
-            val url = URL(urlString)
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = TIMEOUT_MS
-                readTimeout = TIMEOUT_MS
-                setRequestProperty("User-Agent", USER_AGENT)
-                setRequestProperty("Accept", "application/json")
-                // No product_type override: never treat redirected errors as absence.
-                instanceFollowRedirects = false
-            }
-
-            val responseCode = connection.responseCode
-            if (responseCode !in 200..299) {
-                return@withContext Result.failure(classifyHttpFailure(connection, url, trimmed, responseCode))
-            }
-
-            val responseBody = connection.inputStream.bufferedReader().use { it.readText() }
-            parseProductJson(trimmed, responseBody)
-        } catch (e: Exception) {
-            Result.failure(e)
-        } finally {
-            connection?.disconnect()
-        }
-    }
-    private fun normalizedMissingCode(code: String): String? {
-        if (code.length !in 1..14 || code.any { it !in '0'..'9' }) return null
-        val digits = code.trimStart('0')
+    // OFF stores short numeric codes padded to 8 or 13 digits. This is
+    // for comparing remote identity only; the local SKU is never rewritten.
+    internal fun normalizedRemoteCode(barcode: String): String? {
+        val digits = onlineBarcode(barcode)?.trimStart('0') ?: return null
         return when (digits.length) {
             in 0..7 -> digits.padStart(8, '0')
             in 9..12 -> digits.padStart(13, '0')
@@ -100,48 +49,180 @@ object OpenFoodFactsClient {
         }
     }
 
-    // OFF v2 uses status=0 for invalid codes and different product types too.
+    internal const val MAX_BODY_BYTES = 64 * 1024
+    private const val MAX_FIELD_CHARS = 512
+
+    fun parseProductJson(barcode: String, jsonString: String): Result<ProductLookupResult> {
+        val original = onlineBarcode(barcode)
+            ?: return Result.failure(ProductLookupFailure(LookupFailureReason.INVALID_BARCODE))
+        return try {
+            if (jsonString.length > MAX_BODY_BYTES)
+                return Result.failure(InvalidProductLookupResponse())
+            val root = JSONObject(jsonString)
+            val status = root.opt("status")
+            if (status == 0) return Result.failure(
+                if (confirmedMissing(original, root)) ProductNotFoundException() else InvalidProductLookupResponse()
+            )
+            if (status != 1) return Result.failure(InvalidProductLookupResponse())
+            val product = root.optJSONObject("product")
+                ?: return Result.failure(InvalidProductLookupResponse())
+            val expected = normalizedRemoteCode(original)
+            fun matchingCode(obj: JSONObject): Boolean {
+                val code = obj.opt("code") as? String ?: return false
+                // Server code must be numeric, not whitespace or an encoded path.
+                return code == code.trim() && normalizedRemoteCode(code) == expected
+            }
+            if (!matchingCode(root) || !matchingCode(product))
+                return Result.failure(InvalidProductLookupResponse())
+
+            fun field(key: String): String {
+                val raw = product.opt(key)
+                if (raw == null || raw == JSONObject.NULL) return ""
+                if (raw !is String || raw.length > MAX_FIELD_CHARS ||
+                    raw.any { it.isISOControl() && it != '\n' && it != '\t' })
+                    throw InvalidProductLookupResponse()
+                return raw
+            }
+            val name = field("product_name").ifBlank {
+                field("product_name_en").ifBlank { "Unknown Product" }
+            }
+            Result.success(ProductLookupResult(original, name, field("brands"), field("quantity")))
+        } catch (_: Exception) {
+            Result.failure(InvalidProductLookupResponse())
+        }
+    }
+
     private fun confirmedMissing(barcode: String, body: JSONObject): Boolean {
-        val expected = normalizedMissingCode(barcode) ?: return false
+        val expected = normalizedRemoteCode(barcode) ?: return false
         val returned = body.opt("code") as? String ?: return false
-        return body.opt("status") == 0 &&
-            body.opt("status_verbose") == "product not found" &&
-            normalizedMissingCode(returned) == expected &&
+        return body.opt("status") == 0 && body.opt("status_verbose") == "product not found" &&
+            returned == returned.trim() && normalizedRemoteCode(returned) == expected &&
             (body.opt("product") == null || body.opt("product") == JSONObject.NULL)
     }
 
-    /** OFF v2 sends 404 for both missing products and other negative outcomes.
-     * Confirm only the exact missing-product envelope for this direct request.
-     */
-    internal fun classifyHttpFailure(
-        connection: HttpURLConnection, requestedUrl: URL, barcode: String, status: Int
-    ): Exception {
-        val unavailable = RuntimeException("HTTP $status from Open Food Facts")
-        if (status != 404 || connection.instanceFollowRedirects ||
-            barcode.length !in 1..14 || barcode.any { it !in '0'..'9' }) return unavailable
-        val expectedUrl = "$BASE_URL/$barcode.json?fields=product_name,brands,quantity"
-        if (requestedUrl.toExternalForm() != expectedUrl ||
-            connection.url.toExternalForm() != expectedUrl) return unavailable
+    internal fun requestUrl(barcode: String): URL =
+        URL("https://world.openfoodfacts.org/api/v2/product/$barcode.json?fields=code,product_name,product_name_en,brands,quantity")
+
+    internal fun classifyHttpFailure(connection: HttpURLConnection, requestedUrl: URL, barcode: String,
+        status: Int, active: () -> Boolean = { true }): Exception {
+        val unavailable = ProductLookupFailure(LookupFailureReason.UNAVAILABLE)
+        if (status != 404 || connection.instanceFollowRedirects || onlineBarcode(barcode) != barcode ||
+            connection.url.toExternalForm() != requestUrl(barcode).toExternalForm() ||
+            requestedUrl.toExternalForm() != requestUrl(barcode).toExternalForm()) return unavailable
         return try {
-            if (connection.contentLengthLong > MAX_MISSING_BODY_BYTES) return unavailable
-            val started = System.nanoTime()
-            val bytes = ByteArrayOutputStream()
+            if (connection.contentLengthLong > 4096) return unavailable
             val stream = connection.errorStream ?: return unavailable
-            stream.use { input ->
-                val buffer = ByteArray(1024)
-                while (true) {
-                    if (System.nanoTime() - started >= TIMEOUT_MS * 1_000_000L) return unavailable
-                    val read = input.read(buffer, 0, minOf(buffer.size, MAX_MISSING_BODY_BYTES - bytes.size() + 1))
-                    if (System.nanoTime() - started >= TIMEOUT_MS * 1_000_000L) return unavailable
-                    if (read < 0) break
-                    if (read > MAX_MISSING_BODY_BYTES - bytes.size()) return unavailable
-                    bytes.write(buffer, 0, read)
+            val bytes = stream.use { readBounded(it, 4096, active) }
+            if (confirmedMissing(barcode, JSONObject(bytes.toString(Charsets.UTF_8))))
+                ProductNotFoundException() else unavailable
+        } catch (_: Exception) { unavailable }
+    }
+
+    suspend fun lookupProduct(barcode: String): Result<ProductLookupResult> = transport.lookup(barcode)
+}
+
+
+private fun readBounded(input: java.io.InputStream, limit: Int, active: () -> Boolean): ByteArray {
+    val bytes = ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    while (true) {
+        if (!active()) throw ProductLookupFailure(LookupFailureReason.UNAVAILABLE)
+        val count = input.read(buffer, 0, minOf(buffer.size, limit - bytes.size() + 1))
+        if (!active()) throw ProductLookupFailure(LookupFailureReason.UNAVAILABLE)
+        if (count < 0) return bytes.toByteArray()
+        if (count > limit - bytes.size()) throw InvalidProductLookupResponse()
+        bytes.write(buffer, 0, count)
+    }
+}
+
+/**
+ * Logical deadline is independent of blocking HTTP I/O. The physical admission
+ * permit is held until the actual worker drains, even if cancellation/disconnect
+ * cannot interrupt a device's network stack. No queued retries.
+ */
+internal class OpenFoodFactsTransport(
+    private val timeoutMs: Long = 5000L,
+    private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }
+) {
+    private val admission = Semaphore(1)
+    // One best-effort asynchronous abort, no queue. Even if disconnect blocks,
+    // the logical deadline and other application work do not wait for it.
+    companion object {
+        private val abortExecutor = ThreadPoolExecutor(0, 1, 30L, TimeUnit.SECONDS,
+            SynchronousQueue<Runnable>(), { runnable ->
+                Thread(runnable, "off-lookup-abort").apply { isDaemon = true }
+            })
+    }
+
+    suspend fun lookup(barcode: String): Result<ProductLookupResult> {
+        val trimmed = OpenFoodFactsClient.onlineBarcode(barcode)
+            ?: return Result.failure(ProductLookupFailure(LookupFailureReason.INVALID_BARCODE))
+        return withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine<Result<ProductLookupResult>> { continuation ->
+                if (!admission.tryAcquire()) {
+                    continuation.resume(Result.failure(ProductLookupFailure(LookupFailureReason.BUSY)))
+                    return@suspendCancellableCoroutine
+                }
+                val connection = AtomicReference<HttpURLConnection?>()
+                val aborted = AtomicBoolean(false)
+                fun abort() {
+                    val active = connection.get() ?: return
+                    if (!aborted.compareAndSet(false, true)) return
+                    try {
+                        abortExecutor.execute { runCatching { active.disconnect() } }
+                    } catch (_: java.util.concurrent.RejectedExecutionException) {
+                        // No queued or unbounded abort threads; the physical
+                        // worker remains admitted and performs final cleanup.
+                    }
+                }
+                continuation.invokeOnCancellation { abort() }
+                try {
+                    Dispatchers.IO.dispatch(EmptyCoroutineContext, Runnable {
+                        val result = try {
+                            if (!continuation.isActive) throw ProductLookupFailure(LookupFailureReason.UNAVAILABLE)
+                            val url = OpenFoodFactsClient.requestUrl(trimmed)
+                            val active = open(url)
+                            connection.set(active)
+                            if (!continuation.isActive) {
+                                abort()
+                                throw ProductLookupFailure(LookupFailureReason.UNAVAILABLE)
+                            }
+                            active.requestMethod = "GET"
+                            active.connectTimeout = timeoutMs.coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
+                            active.readTimeout = active.connectTimeout
+                            active.setRequestProperty("User-Agent", "ShelfPulseAI/2.1 (Android)")
+                            active.setRequestProperty("Accept", "application/json")
+                            active.instanceFollowRedirects = false
+                            active.useCaches = false
+                            val response = active.responseCode
+                            if (!continuation.isActive) throw ProductLookupFailure(LookupFailureReason.UNAVAILABLE)
+                            if (active.url.toExternalForm() != url.toExternalForm())
+                                throw InvalidProductLookupResponse()
+                            if (response !in 200..299) {
+                                Result.failure(OpenFoodFactsClient.classifyHttpFailure(active, url, trimmed, response) {
+                                    continuation.isActive
+                                })
+                            } else {
+                                val limit = OpenFoodFactsClient.MAX_BODY_BYTES
+                                if (active.contentLengthLong > limit) throw InvalidProductLookupResponse()
+                                val bytes = active.inputStream.use { readBounded(it, limit) { continuation.isActive } }
+                                OpenFoodFactsClient.parseProductJson(trimmed, bytes.toString(Charsets.UTF_8))
+                            }
+                        } catch (e: ProductLookupFailure) {
+                            Result.failure(e)
+                        } catch (_: Exception) {
+                            Result.failure(ProductLookupFailure(LookupFailureReason.UNAVAILABLE))
+                        } finally {
+                            try { runCatching { connection.get()?.disconnect() } } finally { admission.release() }
+                        }
+                        if (continuation.isActive) continuation.resume(result)
+                    })
+                } catch (_: Exception) {
+                    admission.release()
+                    if (continuation.isActive)
+                        continuation.resume(Result.failure(ProductLookupFailure(LookupFailureReason.UNAVAILABLE)))
                 }
             }
-            val body = JSONObject(bytes.toString(Charsets.UTF_8.name()))
-            if (confirmedMissing(barcode, body)) ProductNotFoundException() else unavailable
-        } catch (_: Exception) {
-            unavailable
-        }
+        } ?: Result.failure(ProductLookupFailure(LookupFailureReason.UNAVAILABLE))
     }
 }
