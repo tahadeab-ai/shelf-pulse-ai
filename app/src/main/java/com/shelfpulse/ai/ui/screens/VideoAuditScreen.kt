@@ -145,7 +145,8 @@ fun VideoAuditScreen(
                 // Keep the established full viewport on spacious screens. On
                 // short/narrow windows or enlarged text, give controls their
                 // own scrollable region rather than covering/clipping them.
-                val compact = maxWidth < 420.dp || maxHeight < 420.dp ||
+                val viewportHeight = maxHeight
+                val compact = maxWidth < 420.dp || viewportHeight < 420.dp ||
                     LocalDensity.current.fontScale >= 1.3f
                 val preview: @Composable () -> Unit = {
                     Box(Modifier.fillMaxSize()) {
@@ -525,7 +526,7 @@ fun VideoAuditScreen(
                         Column(Modifier.fillMaxSize()) {
                             // Image and overlay always share this FIT viewport.
                             // Controls never overlap it, even with enlarged text.
-                            Box(Modifier.fillMaxWidth().height(maxHeight * 0.25f)) {
+                            Box(Modifier.fillMaxWidth().height(viewportHeight * 0.25f)) {
                                 preview()
                             }
                             compactControls(Modifier.weight(1f).fillMaxWidth())
