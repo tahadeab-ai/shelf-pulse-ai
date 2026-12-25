@@ -50,6 +50,8 @@ fun LiveScanScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsState()
+    val saving by viewModel.saving.collectAsState()
+    val saveFailed by viewModel.saveFailed.collectAsState()
 
     var cameraControl: CameraControl? by remember { mutableStateOf(null) }
     var hasFlashUnit by remember { mutableStateOf(false) }
@@ -64,9 +66,13 @@ fun LiveScanScreen(
     var previewViewRef: PreviewView? by remember { mutableStateOf(null) }
 
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val cameraLifetime = remember { CameraScreenLifetime() }
+    // A queued analyzer from before a model failure cannot join a new epoch.
+    val modelEpoch = remember { viewModel.captureModelEpoch() }
 
     DisposableEffect(Unit) {
         onDispose {
+            cameraLifetime.close()
             analysisExecutor.shutdown()
         }
     }
@@ -75,10 +81,10 @@ fun LiveScanScreen(
         cameraControl?.enableTorch(uiState.isTorchOn)
     }
 
-    val bindCamera: () -> Unit = {
+    val bindCamera: () -> Unit = bind@{
         val provider = cameraProvider
         val pv = previewViewRef
-        if (provider != null && pv != null && !showBarcodeSheet) {
+        if (provider != null && pv != null && !showBarcodeSheet && cameraLifetime.active) {
             val preview = Preview.Builder().build().also {
                 it.setSurfaceProvider(pv.surfaceProvider)
             }
@@ -98,9 +104,13 @@ fun LiveScanScreen(
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                 .build()
 
+            val binding = cameraLifetime.beginBinding {
+                runCatching { imageAnalysis.clearAnalyzer() }
+                runCatching { provider.unbind(preview, imageAnalysis) }
+            } ?: return@bind
             imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
                 try {
-                    if (!showBarcodeSheet && !uiState.isPaused) {
+                    if (binding.active && !showBarcodeSheet && !uiState.isPaused) {
                         val plane = imageProxy.planes[0]
                         val rotation = imageProxy.imageInfo.rotationDegrees
 
@@ -109,7 +119,8 @@ fun LiveScanScreen(
                             width = imageProxy.width,
                             height = imageProxy.height,
                             rowStride = plane.rowStride,
-                            rotationDegrees = rotation
+                            rotationDegrees = rotation,
+                            modelEpoch = modelEpoch
                         )
                     }
                 } finally {
@@ -129,6 +140,7 @@ fun LiveScanScreen(
                 cameraControl = camera.cameraControl
                 hasFlashUnit = camera.cameraInfo.hasFlashUnit()
             } catch (e: Exception) {
+                cameraLifetime.clearBinding()
                 android.util.Log.e("LiveScan", "Camera binding failed", e)
             }
         }
@@ -137,7 +149,7 @@ fun LiveScanScreen(
     // CameraX Lifecycle Guard: Temporarily unbind camera when BarcodeScanSheet opens
     LaunchedEffect(showBarcodeSheet) {
         if (showBarcodeSheet) {
-            cameraProvider?.unbindAll()
+            cameraLifetime.clearBinding()
         } else {
             bindCamera()
         }
@@ -158,8 +170,10 @@ fun LiveScanScreen(
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
 
                 cameraProviderFuture.addListener({
-                    cameraProvider = cameraProviderFuture.get()
-                    bindCamera()
+                    if (cameraLifetime.active) {
+                        cameraProvider = cameraProviderFuture.get()
+                        bindCamera()
+                    }
                 }, ContextCompat.getMainExecutor(ctx))
                 pv
             },
@@ -217,7 +231,8 @@ fun LiveScanScreen(
                 // Compact Depth Stepper
                 CompactDepthStepper(
                     depth = uiState.depthMultiplier,
-                    onDepthChange = { viewModel.setDepthMultiplier(it) }
+                    onDepthChange = { viewModel.setDepthMultiplier(it) },
+                    enabled = !saving
                 )
 
                 // Torch Toggle Button (guarded by hardware flash unit availability)
@@ -265,6 +280,7 @@ fun LiveScanScreen(
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(
+                                enabled = !saving,
                                 onClickLabel = stringResource(R.string.scan_replace_linked_sku),
                                 role = Role.Button
                             ) { showBarcodeSheet = true }
@@ -288,6 +304,7 @@ fun LiveScanScreen(
                     }
                     IconButton(
                         onClick = { viewModel.clearLinkedProduct() },
+                        enabled = !saving,
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
@@ -300,6 +317,7 @@ fun LiveScanScreen(
                 } else {
                     OutlinedButton(
                         onClick = { showBarcodeSheet = true },
+                        enabled = !saving,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate300),
                         border = BorderStroke(1.dp, Slate700),
@@ -336,7 +354,7 @@ fun LiveScanScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (!uiState.isVulkanBackend) Amber500 else Color.Transparent)
-                                .clickable { if (uiState.isVulkanBackend) viewModel.toggleBackend() }
+                                .clickable(enabled = uiState.canSwitchBackend) { if (uiState.isVulkanBackend) viewModel.toggleBackend() }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
@@ -350,7 +368,7 @@ fun LiveScanScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (uiState.isVulkanBackend) Cyan500 else Color.Transparent)
-                                .clickable { if (!uiState.isVulkanBackend) viewModel.toggleBackend() }
+                                .clickable(enabled = uiState.canSwitchBackend) { if (!uiState.isVulkanBackend) viewModel.toggleBackend() }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
@@ -402,9 +420,13 @@ fun LiveScanScreen(
                 }
             }
 
+            if (!uiState.canSwitchBackend) {
+                Text(stringResource(R.string.live_save_before_backend), color = Amber500, fontSize = 12.sp)
+            }
+
             TelemetryChip(
                 telemetry = uiState.telemetry,
-                onToggleBackend = { viewModel.toggleBackend() },
+                onToggleBackend = if (uiState.canSwitchBackend) ({ viewModel.toggleBackend(); Unit }) else null,
                 onToggleResolution = { viewModel.toggleResolution() }
             )
         }
@@ -490,7 +512,7 @@ fun LiveScanScreen(
                 }
 
                 Button(
-                    enabled = uiState.canSaveLiveResult,
+                    enabled = uiState.canSaveLiveResult && !uiState.isSaved && !saving,
                     onClick = {
                         viewModel.updateCapturedBitmap(previewViewRef?.bitmap)
                         showSaveDialog = true
@@ -529,7 +551,7 @@ fun LiveScanScreen(
         // Save Live Scan Session Dialog
         if (showSaveDialog && uiState.canSaveLiveResult) {
             AlertDialog(
-                onDismissRequest = { showSaveDialog = false },
+                onDismissRequest = { if (!saving) showSaveDialog = false },
                 containerColor = Slate800,
                 title = {
                     Text(
@@ -627,7 +649,8 @@ fun LiveScanScreen(
                                     )
                                     CompactDepthStepper(
                                         depth = uiState.depthMultiplier,
-                                        onDepthChange = { viewModel.setDepthMultiplier(it) }
+                                        onDepthChange = { viewModel.setDepthMultiplier(it) },
+                                        enabled = !saving
                                     )
                                 }
                                 val summaryText = if (uiState.depthMultiplier > 1) {
@@ -649,9 +672,13 @@ fun LiveScanScreen(
                             }
                         }
 
+                        if (saveFailed) {
+                            Text(stringResource(R.string.live_save_failed), color = MaterialTheme.colorScheme.error)
+                        }
                         OutlinedTextField(
                             value = shelfInput,
                             onValueChange = { shelfInput = it },
+                            enabled = !saving,
                             label = { Text(stringResource(R.string.lbl_shelf_aisle)) },
                             placeholder = { Text(stringResource(R.string.hint_shelf_aisle)) },
                             colors = OutlinedTextFieldDefaults.colors(
@@ -667,6 +694,7 @@ fun LiveScanScreen(
                         OutlinedTextField(
                             value = notesInput,
                             onValueChange = { notesInput = it },
+                            enabled = !saving,
                             label = { Text(stringResource(R.string.lbl_notes)) },
                             placeholder = { Text(stringResource(R.string.hint_notes)) },
                             colors = OutlinedTextFieldDefaults.colors(
@@ -681,22 +709,24 @@ fun LiveScanScreen(
                 },
                 confirmButton = {
                     Button(
+                        enabled = !saving && !uiState.isSaved,
                         onClick = {
-                            val syncPrefs = SyncPreferences(context)
-                            val syncConfig = syncPrefs.getSyncConfig()
-                            val initialStatus = if (syncConfig.enabled && syncConfig.autoSyncOnSave) "QUEUED" else "LOCAL_ONLY"
+                            val syncAdmission = SyncPreferences(context).captureAutoSave()
+                            val initialStatus = syncAdmission.status
 
                             viewModel.saveSession(
                                 shelfLocation = shelfInput,
                                 notes = notesInput,
                                 initialSyncStatus = initialStatus,
-                                context = context
+                                syncConnectionId = syncAdmission.connectionId,
+                                syncRecipientLabel = syncAdmission.recipientLabel,
+                                context = context,
+                                resetAfterSave = true
                             ) {
                                 if (initialStatus == "QUEUED") {
                                     SyncAuditWorker.enqueueOneTimeSync(context)
                                 }
                                 showSaveDialog = false
-                                viewModel.resetCounter()
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500)
@@ -705,7 +735,7 @@ fun LiveScanScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showSaveDialog = false }) {
+                    TextButton(enabled = !saving, onClick = { showSaveDialog = false }) {
                         Text(text = stringResource(R.string.btn_cancel), color = Slate400)
                     }
                 }
@@ -713,7 +743,8 @@ fun LiveScanScreen(
         }
 
         // Barcode / SKU Scan & Lookup Sheet
-        if (showBarcodeSheet) {
+        LaunchedEffect(saving) { if (saving) showBarcodeSheet = false }
+        if (showBarcodeSheet && !saving) {
             BarcodeScanSheet(
                 initialBarcode = uiState.linkedBarcode,
                 initialProductName = uiState.linkedProductName,

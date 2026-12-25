@@ -56,18 +56,23 @@ import java.util.concurrent.Executors
 @Composable
 fun SnapVerifyScreen(
     viewModel: SnapVerifyViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    allowNewScan: Boolean = true
 ) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsState()
+    val savingDrafts by viewModel.savingDrafts.collectAsState()
+    val isSavingDraft = uiState.generation in savingDrafts
 
-    var showSaveDialog by remember(uiState.capturedBitmap, uiState.scanMode) { mutableStateOf(false) }
+    var showSaveDialog by remember(uiState.generation) { mutableStateOf(false) }
     var showBarcodeSheet by remember { mutableStateOf(false) }
     var shelfInput by remember { mutableStateOf("") }
     var notesInput by remember { mutableStateOf("") }
 
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
+    val cameraLifetime = remember { CameraScreenLifetime() }
     var imageCapture: ImageCapture? by remember { mutableStateOf(null) }
     var cameraControl: CameraControl? by remember { mutableStateOf(null) }
     var hasFlashUnit by remember { mutableStateOf(false) }
@@ -75,23 +80,52 @@ fun SnapVerifyScreen(
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) {
+        val epoch = viewModel.consumePicker()
+        if (uri != null && epoch == null) {
+            android.widget.Toast.makeText(context, R.string.picker_selection_expired, android.widget.Toast.LENGTH_SHORT).show()
+        }
+        if (uri != null && allowNewScan && cameraLifetime.active && epoch != null &&
+            epoch == viewModel.captureModelEpoch()
+        ) {
             val cappedBitmap = ImageImportHelper.loadCappedBitmap(context, uri, maxDimension = 2048)
-            if (cappedBitmap != null) {
-                viewModel.processImportedBitmap(cappedBitmap)
+            if (cappedBitmap != null && !viewModel.processImportedBitmap(cappedBitmap, epoch)) {
+                cappedBitmap.recycle()
             }
+        }
+    }
+    fun launchPhotoPicker() {
+        if (!allowNewScan || !cameraLifetime.active) return
+        if (!viewModel.beginPicker()) return
+        try {
+            photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } catch (_: RuntimeException) {
+            viewModel.cancelPicker()
+            android.widget.Toast.makeText(context, R.string.picker_selection_expired, android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
     DisposableEffect(Unit) {
         onDispose {
+            cameraLifetime.close()
             cameraExecutor.shutdown()
+        }
+    }
+
+    LaunchedEffect(uiState.capturedBitmap != null) {
+        if (uiState.capturedBitmap != null) {
+            cameraLifetime.clearBinding()
+            imageCapture = null
+            cameraControl = null
         }
     }
 
     // Synchronize flash mode & torch assist
     LaunchedEffect(uiState.flashMode) {
-        imageCapture?.flashMode = uiState.flashMode
+        imageCapture?.flashMode = when (uiState.flashMode) {
+            ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_AUTO
+            ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_ON
+            else -> ImageCapture.FLASH_MODE_OFF
+        }
     }
 
     LaunchedEffect(uiState.isTorchOn) {
@@ -103,7 +137,7 @@ fun SnapVerifyScreen(
             .fillMaxSize()
             .background(Slate900)
     ) {
-        if (uiState.capturedBitmap == null) {
+        if (uiState.capturedBitmap == null && allowNewScan) {
             // Live Camera Preview for Capture
             Box(modifier = Modifier.fillMaxSize()) {
                 AndroidView(
@@ -113,6 +147,7 @@ fun SnapVerifyScreen(
                         }
                         val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                         cameraProviderFuture.addListener({
+                            if (!cameraLifetime.active || viewModel.uiState.value.capturedBitmap != null) return@addListener
                             val cameraProvider = cameraProviderFuture.get()
                             val preview = Preview.Builder().build().also {
                                 it.setSurfaceProvider(previewView.surfaceProvider)
@@ -120,8 +155,17 @@ fun SnapVerifyScreen(
 
                             val capture = ImageCapture.Builder()
                                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-                                .setFlashMode(uiState.flashMode)
+                                .setFlashMode(
+                                    when (viewModel.uiState.value.flashMode) {
+                                        ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_AUTO
+                                        ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_ON
+                                        else -> ImageCapture.FLASH_MODE_OFF
+                                    }
+                                )
                                 .build()
+                            cameraLifetime.beginBinding {
+                                runCatching { cameraProvider.unbind(preview, capture) }
+                            } ?: return@addListener
                             imageCapture = capture
 
                             val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
@@ -136,6 +180,7 @@ fun SnapVerifyScreen(
                                 cameraControl = camera.cameraControl
                                 hasFlashUnit = camera.cameraInfo.hasFlashUnit()
                             } catch (exc: Exception) {
+                                cameraLifetime.clearBinding()
                                 android.util.Log.e("SnapVerify", "Camera bind failed", exc)
                             }
                         }, ContextCompat.getMainExecutor(ctx))
@@ -160,17 +205,17 @@ fun SnapVerifyScreen(
                                 .size(44.dp)
                                 .clip(CircleShape)
                                 .background(Slate900.copy(alpha = 0.8f))
-                                .border(1.5.dp, if (uiState.flashMode != 2) Amber500 else Slate600, CircleShape)
+                                .border(1.5.dp, if (uiState.flashMode != ImageCapture.FLASH_MODE_OFF) Amber500 else Slate600, CircleShape)
                         ) {
                             val (icon, desc) = when (uiState.flashMode) {
-                                0 -> Pair(Icons.Default.FlashAuto, stringResource(R.string.flash_auto))
-                                1 -> Pair(Icons.Default.FlashOn, stringResource(R.string.flash_on))
+                                ImageCapture.FLASH_MODE_AUTO -> Pair(Icons.Default.FlashAuto, stringResource(R.string.flash_auto))
+                                ImageCapture.FLASH_MODE_ON -> Pair(Icons.Default.FlashOn, stringResource(R.string.flash_on))
                                 else -> Pair(Icons.Default.FlashOff, stringResource(R.string.flash_off))
                             }
                             Icon(
                                 imageVector = icon,
                                 contentDescription = desc,
-                                tint = if (uiState.flashMode != 2) Amber400 else Slate300,
+                                tint = if (uiState.flashMode != ImageCapture.FLASH_MODE_OFF) Amber400 else Slate300,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -180,7 +225,8 @@ fun SnapVerifyScreen(
 
                     SegmentedModeToggle(
                         currentMode = uiState.scanMode,
-                        onModeSelected = { viewModel.setScanMode(it) }
+                        onModeSelected = { if (allowNewScan) viewModel.setScanMode(it) },
+                        enabled = allowNewScan
                     )
 
                     Spacer(modifier = Modifier.size(44.dp))
@@ -201,9 +247,7 @@ fun SnapVerifyScreen(
                         // Import Photo from Gallery Button
                         IconButton(
                             onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
+                                launchPhotoPicker()
                             },
                             modifier = Modifier
                                 .size(56.dp)
@@ -223,26 +267,33 @@ fun SnapVerifyScreen(
                         IconButton(
                             onClick = {
                                 val capture = imageCapture ?: return@IconButton
+                                val epoch = viewModel.captureModelEpoch() ?: return@IconButton
                                 capture.takePicture(
                                     cameraExecutor,
                                     object : ImageCapture.OnImageCapturedCallback() {
                                         override fun onCaptureSuccess(imageProxy: ImageProxy) {
-                                            val rotation = imageProxy.imageInfo.rotationDegrees
-                                            val plane = imageProxy.planes[0].buffer
-                                            val bytes = ByteArray(plane.remaining())
-                                            plane.get(bytes)
-                                            val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-
-                                            val finalBitmap = if (rotation != 0 && rawBitmap != null) {
-                                                val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-                                                Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
-                                            } else {
-                                                rawBitmap
+                                            val finalBitmap = try {
+                                                val rotation = imageProxy.imageInfo.rotationDegrees
+                                                val plane = imageProxy.planes[0].buffer
+                                                val bytes = ByteArray(plane.remaining())
+                                                plane.get(bytes)
+                                                val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                                if (rotation != 0 && rawBitmap != null) {
+                                                    val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+                                                    Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
+                                                        .also { if (it !== rawBitmap) rawBitmap.recycle() }
+                                                } else rawBitmap
+                                            } finally {
+                                                imageProxy.close()
                                             }
-                                            imageProxy.close()
-
                                             if (finalBitmap != null) {
-                                                viewModel.processCapturedBitmap(finalBitmap)
+                                                // Disposal and acceptance are both serialized on Main.
+                                                ContextCompat.getMainExecutor(context).execute {
+                                                    val accepted = cameraLifetime.acceptCapture(imageCapture === capture) {
+                                                        viewModel.processCapturedBitmap(finalBitmap, epoch)
+                                                    }
+                                                    if (!accepted) finalBitmap.recycle()
+                                                }
                                             }
                                         }
 
@@ -273,7 +324,7 @@ fun SnapVerifyScreen(
             }
         } else {
             // Captured Freeze Frame: Clean 3-Zone Column Layout
-            val bitmap = uiState.capturedBitmap!!
+            val bitmap = uiState.capturedBitmap ?: return@Box
 
             Column(modifier = Modifier.fillMaxSize()) {
                 // ZONE A: TOP DEDICATED HUD BAR
@@ -297,7 +348,8 @@ fun SnapVerifyScreen(
                         ) {
                             SegmentedModeToggle(
                                 currentMode = uiState.scanMode,
-                                onModeSelected = { viewModel.setScanMode(it) }
+                                onModeSelected = { if (allowNewScan) viewModel.setScanMode(it) },
+                                enabled = allowNewScan
                             )
 
                             LanguageSwitcherTopBarButton()
@@ -641,6 +693,15 @@ fun SnapVerifyScreen(
                     }
                 }
 
+                if (uiState.committedEarlierSnapshot || uiState.saveFailed) {
+                    Text(
+                        text = stringResource(if (uiState.saveFailed) R.string.review_save_failed else R.string.review_previous_snapshot_warning),
+                        color = if (uiState.saveFailed) MaterialTheme.colorScheme.error else Slate200,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        fontSize = 12.sp
+                    )
+                }
+
                 // ZONE C: BOTTOM DEDICATED ACTION BAR
                 Surface(
                     color = Slate900,
@@ -656,7 +717,8 @@ fun SnapVerifyScreen(
                     ) {
                         // Retake
                         OutlinedButton(
-                            onClick = { viewModel.reset() },
+                            onClick = { if (allowNewScan) viewModel.reset() },
+                            enabled = allowNewScan,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate100),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
@@ -668,11 +730,8 @@ fun SnapVerifyScreen(
 
                         // Import Photo
                         OutlinedButton(
-                            onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
+                            onClick = { launchPhotoPicker() },
+                            enabled = allowNewScan,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Emerald400),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
@@ -685,7 +744,7 @@ fun SnapVerifyScreen(
                         // Save Session
                         Button(
                             onClick = { showSaveDialog = true },
-                            enabled = uiState.canSaveResult,
+                            enabled = uiState.canCommitReview && !isSavingDraft,
                             colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
@@ -693,7 +752,11 @@ fun SnapVerifyScreen(
                             Icon(Icons.Default.Save, contentDescription = null, tint = Slate900, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = stringResource(R.string.btn_save_session),
+                                text = stringResource(when {
+                                    uiState.committedEarlierSnapshot -> R.string.review_previous_snapshot_saved
+                                    uiState.lastSavedSessionId != null -> R.string.review_already_saved
+                                    else -> R.string.btn_save_session
+                                }),
                                 color = Slate900,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp
@@ -848,23 +911,25 @@ fun SnapVerifyScreen(
                 confirmButton = {
                     Button(
                         onClick = {
-                            val syncPrefs = SyncPreferences(context)
-                            val syncConfig = syncPrefs.getSyncConfig()
-                            val initialStatus = if (syncConfig.enabled && syncConfig.autoSyncOnSave) "QUEUED" else "LOCAL_ONLY"
+                            val syncAdmission = SyncPreferences(context).captureAutoSave()
+                            val initialStatus = syncAdmission.status
 
-                            viewModel.saveSession(
+                            val accepted = viewModel.saveSession(
                                 shelfLocation = shelfInput,
                                 notes = notesInput,
                                 initialSyncStatus = initialStatus,
-                                context = context
+                                syncConnectionId = syncAdmission.connectionId,
+                                syncRecipientLabel = syncAdmission.recipientLabel,
+                                context = appContext
                             ) {
                                 if (initialStatus == "QUEUED") {
-                                    SyncAuditWorker.enqueueOneTimeSync(context)
+                                    SyncAuditWorker.enqueueOneTimeSync(appContext)
                                 }
-                                showSaveDialog = false
-                                viewModel.reset()
+
                             }
+                            if (accepted) showSaveDialog = false
                         },
+                        enabled = uiState.canCommitReview && !isSavingDraft,
                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500)
                     ) {
                         Text(text = stringResource(R.string.btn_save), color = Slate900)
@@ -900,7 +965,8 @@ fun SnapVerifyScreen(
 @Composable
 private fun SegmentedModeToggle(
     currentMode: ScanMode,
-    onModeSelected: (ScanMode) -> Unit
+    onModeSelected: (ScanMode) -> Unit,
+    enabled: Boolean = true
 ) {
     Surface(
         color = Slate900.copy(alpha = 0.9f),
@@ -914,7 +980,7 @@ private fun SegmentedModeToggle(
             Surface(
                 color = if (currentMode == ScanMode.SINGLE_640) Emerald500 else Color.Transparent,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.clickable { onModeSelected(ScanMode.SINGLE_640) }
+                modifier = Modifier.clickable(enabled = enabled) { onModeSelected(ScanMode.SINGLE_640) }
             ) {
                 Text(
                     text = stringResource(R.string.mode_single_640),
@@ -928,7 +994,7 @@ private fun SegmentedModeToggle(
             Surface(
                 color = if (currentMode == ScanMode.SAHI_2X2) Emerald500 else Color.Transparent,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.clickable { onModeSelected(ScanMode.SAHI_2X2) }
+                modifier = Modifier.clickable(enabled = enabled) { onModeSelected(ScanMode.SAHI_2X2) }
             ) {
                 Text(
                     text = stringResource(R.string.mode_sahi_2x2),
@@ -942,7 +1008,7 @@ private fun SegmentedModeToggle(
             Surface(
                 color = if (currentMode == ScanMode.SAHI_3X3) Emerald500 else Color.Transparent,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.clickable { onModeSelected(ScanMode.SAHI_3X3) }
+                modifier = Modifier.clickable(enabled = enabled) { onModeSelected(ScanMode.SAHI_3X3) }
             ) {
                 Text(
                     text = stringResource(R.string.mode_sahi_3x3),

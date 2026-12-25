@@ -1,6 +1,9 @@
 package com.shelfpulse.ai.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Embedded
+import androidx.room.Relation
 import androidx.room.PrimaryKey
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -25,7 +28,62 @@ data class InventorySessionEntity(
     val syncStatus: String = "LOCAL_ONLY",
     val lastSyncedAt: Long? = null,
     val photoPath: String? = null,
-    val depthMultiplier: Int = 1
+    val depthMultiplier: Int = 1,
+    val syncConnectionId: String? = null,
+    @ColumnInfo(defaultValue = "0") val syncRevision: Long = 0,
+    val syncRecipientLabel: String? = null
+)
+
+// One durable record per distinct unresolved receiver. Requeue/hold/success
+// of the next request does not reconcile a previous possible write.
+internal const val UNKNOWN_SYNC_CONNECTION = "<unknown>"
+
+@Entity(
+    tableName = "sync_uncertain_recipients",
+    primaryKeys = ["sessionId", "connectionKey"],
+    foreignKeys = [ForeignKey(
+        entity = InventorySessionEntity::class,
+        parentColumns = ["id"],
+        childColumns = ["sessionId"],
+        onDelete = ForeignKey.CASCADE
+    )],
+    indices = [Index("sessionId")]
+)
+data class SyncUncertainRecipientEntity(
+    val sessionId: Long,
+    val connectionKey: String,
+    // Origin, connector and opaque discriminator only; never a token, path or query.
+    val recipientLabel: String? = null
+)
+
+// Local operator acknowledgement, not a receiver-verified delivery result.
+// Each distinct revision is retained until the session is explicitly deleted.
+@Entity(
+    tableName = "sync_recipient_settlements",
+    primaryKeys = ["sessionId", "connectionKey", "settledRevision"],
+    foreignKeys = [ForeignKey(
+        entity = InventorySessionEntity::class,
+        parentColumns = ["id"],
+        childColumns = ["sessionId"],
+        onDelete = ForeignKey.CASCADE
+    )],
+    indices = [Index("sessionId")]
+)
+data class SyncRecipientSettlementEntity(
+    val sessionId: Long,
+    val connectionKey: String,
+    val settledRevision: Long,
+    val recipientLabel: String?,
+    val reviewedStatus: String,
+    val settledAt: Long
+)
+
+data class InventorySessionWithUncertainty(
+    @Embedded val session: InventorySessionEntity,
+    @Relation(parentColumn = "id", entityColumn = "sessionId")
+    val uncertainRecipients: List<SyncUncertainRecipientEntity>,
+    val settlementCount: Long = 0,
+    val lastSettlementAt: Long? = null
 )
 
 @Entity(tableName = "product_catalog")

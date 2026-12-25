@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.shelfpulse.ai.data.db.SessionDeletionOutcome
 import com.shelfpulse.ai.data.export.ExportManager
 import com.shelfpulse.ai.data.repository.InventoryRepository
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
@@ -13,6 +14,8 @@ import com.shelfpulse.ai.data.sync.HttpSyncConnector
 import com.shelfpulse.ai.data.sync.SyncAuditWorker
 import com.shelfpulse.ai.data.sync.SyncConfig
 import com.shelfpulse.ai.data.sync.SyncPreferences
+import com.shelfpulse.ai.data.sync.SyncBinding
+import com.shelfpulse.ai.data.sync.SyncStorageIssue
 import com.shelfpulse.ai.domain.model.InventorySession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
@@ -20,6 +23,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
+
+internal enum class SessionSyncAdmissionOutcome { REJECTED, QUEUED, QUEUED_DISPATCH_PENDING }
+internal enum class SyncSettingsOutcome { COMPLETE, FOLLOW_UP_PENDING, RECONNECT_BLOCKED }
 
 enum class ExportFormat {
     PDF,
@@ -39,13 +46,28 @@ class HistoryViewModel(
             initialValue = emptyList()
         )
 
-    fun deleteSession(sessionId: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val session = repository.getSessionById(sessionId)
-            session?.photoPath?.let { path ->
-                SessionPhotoStore.deletePhoto(path)
-            }
-            repository.deleteSession(sessionId)
+    fun deleteSession(sessionId: Long, onResult: (SessionDeletionOutcome?) -> Unit = {}) {
+        viewModelScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) { repository.deleteSession(sessionId) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { null }
+            onResult(result)
+        }
+    }
+
+    internal fun settleRecipient(reviewed: InventorySession,
+        recipient: com.shelfpulse.ai.domain.model.UncertainSyncRecipient,
+        confirmed: Boolean, unknownConfirmed: Boolean, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val accepted = try {
+                withContext(Dispatchers.IO) {
+                    repository.settleRecipient(reviewed, recipient, confirmed, unknownConfirmed)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { false }
+            onResult(accepted)
         }
     }
 
@@ -119,28 +141,95 @@ class HistoryViewModel(
         }
     }
 
-    fun triggerSessionSync(context: Context, session: InventorySession) {
+    internal fun triggerSessionSync(context: Context, session: InventorySession, binding: SyncBinding, onResult: (SessionSyncAdmissionOutcome) -> Unit) {
+        val app = context.applicationContext
         viewModelScope.launch(Dispatchers.IO) {
-            repository.updateSyncStatus(session.id, "QUEUED")
-            SyncAuditWorker.enqueueOneTimeSync(context)
+            val accepted = try {
+                val current = SyncPreferences(app).readState().binding()
+                val queued = current?.connectionId == binding.connectionId &&
+                    repository.queueForSync(session, binding)
+                if (!queued) SessionSyncAdmissionOutcome.REJECTED else {
+                    try {
+                        SyncAuditWorker.enqueueOneTimeSync(app).result.get(10, TimeUnit.SECONDS)
+                        SessionSyncAdmissionOutcome.QUEUED
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { SessionSyncAdmissionOutcome.QUEUED_DISPATCH_PENDING }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { SessionSyncAdmissionOutcome.REJECTED }
+            withContext(Dispatchers.Main) { onResult(accepted) }
         }
     }
 
-    fun testConnection(config: SyncConfig, onResult: (Result<String>) -> Unit) {
+    internal fun testConnection(context: Context, generation: Long, config: SyncConfig, onResult: (Result<String>) -> Unit) {
+        val app = context.applicationContext
         viewModelScope.launch(Dispatchers.IO) {
             val connector = HttpSyncConnector()
-            val result = connector.testConnection(config)
+            val result = connector.testConnection(config) {
+                SyncPreferences(app).admitSettingsTest(generation)
+            }
             withContext(Dispatchers.Main) {
                 onResult(result)
             }
         }
     }
 
-    fun saveSyncConfig(context: Context, config: SyncConfig) {
-        SyncPreferences(context).saveSyncConfig(config)
-        if (config.enabled) {
-            SyncAuditWorker.enqueuePeriodicSync(context)
-            SyncAuditWorker.enqueueOneTimeSync(context)
+    /** Local-only maintenance also runs when History is reopened or a delayed queue insert arrives. */
+    internal suspend fun reconcileLocalQueue(context: Context) = withContext(Dispatchers.IO) {
+        try { repository.reconcileRetiredQueuedRows(SyncPreferences(context.applicationContext)) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { false }
+    }
+
+    /** Persistence and post-persistence recovery have distinct outcomes. */
+    internal fun saveSyncConfig(context: Context, generation: Long, config: SyncConfig, onResult: (Result<SyncSettingsOutcome>) -> Unit) =
+        updateSyncConfig(context, generation, config, explicitDisconnect = false, onResult = onResult)
+
+    private fun updateSyncConfig(
+        context: Context,
+        generation: Long,
+        config: SyncConfig,
+        explicitDisconnect: Boolean,
+        onResult: (Result<SyncSettingsOutcome>) -> Unit
+    ) {
+        val app = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            val prefs = SyncPreferences(app)
+            val saved = prefs.updateSettingsDraft(generation, config, explicitDisconnect)
+            val result = if (saved.isFailure) Result.failure(checkNotNull(saved.exceptionOrNull())) else {
+                val mutation = saved.getOrThrow()
+                val previousConnection = mutation.previousConnection
+                val bound = mutation.binding
+                var followUpSucceeded = !config.enabled || bound != null
+                // Old IDs are never reused. A concurrent settings update can
+                // only retire this exact old connection, not new admissions.
+                if (previousConnection != null && previousConnection != bound?.connectionId &&
+                    (!config.enabled || mutation.issue != SyncStorageIssue.UNAVAILABLE)) {
+                    try { repository.holdRetiredConnectionRows(previousConnection) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { followUpSucceeded = false }
+                }
+                // Even if the old secure binding was unreadable before an
+                // explicit Disconnect, locally retire only proven retired queued IDs.
+                if (!reconcileLocalQueue(app)) followUpSucceeded = false
+                if (bound != null) {
+                    try {
+                        SyncAuditWorker.enqueuePeriodicSync(app).result.get(10, TimeUnit.SECONDS)
+                        SyncAuditWorker.enqueueOneTimeSync(app).result.get(10, TimeUnit.SECONDS)
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { followUpSucceeded = false }
+                }
+                Result.success(when {
+                    !config.enabled && mutation.issue == SyncStorageIssue.UNAVAILABLE -> SyncSettingsOutcome.RECONNECT_BLOCKED
+                    !followUpSucceeded -> SyncSettingsOutcome.FOLLOW_UP_PENDING
+                    else -> SyncSettingsOutcome.COMPLETE
+                })
+            }
+            withContext(Dispatchers.Main) { onResult(result) }
         }
     }
+
+    internal fun clearSyncCredentials(context: Context, generation: Long, onResult: (Result<SyncSettingsOutcome>) -> Unit) =
+        updateSyncConfig(context, generation, SyncConfig(enabled = false), explicitDisconnect = true, onResult = onResult)
+
 }

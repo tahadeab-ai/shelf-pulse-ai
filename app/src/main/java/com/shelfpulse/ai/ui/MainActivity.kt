@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -20,17 +21,25 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.shelfpulse.ai.R
 import com.shelfpulse.ai.ShelfPulseApplication
 import com.shelfpulse.ai.nativebridge.ModelAssetValidator
-import com.shelfpulse.ai.nativebridge.ModelStatus
+import com.shelfpulse.ai.nativebridge.ModelStartupResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import com.shelfpulse.ai.ui.screens.*
 import com.shelfpulse.ai.ui.theme.Emerald500
 import com.shelfpulse.ai.ui.theme.ShelfPulseTheme
 import com.shelfpulse.ai.ui.theme.Slate800
 import com.shelfpulse.ai.ui.theme.Slate900
 import com.shelfpulse.ai.ui.viewmodel.HistoryViewModel
+import com.shelfpulse.ai.ui.viewmodel.PortableBackupViewModel
 import com.shelfpulse.ai.ui.viewmodel.LiveScanViewModel
 import com.shelfpulse.ai.ui.viewmodel.SnapVerifyViewModel
 import com.shelfpulse.ai.ui.viewmodel.VideoAuditViewModel
@@ -42,17 +51,78 @@ enum class NavigationTab(val titleRes: Int, val icon: ImageVector) {
     HISTORY(R.string.tab_history, Icons.Default.History)
 }
 
+/** Shared navigation/lifecycle gate; repeated reconciliation is idempotent
+ * because LiveScanViewModel fences pending and already-owned claims. */
+internal fun reconcileLiveScreenAdmission(
+    tab: NavigationTab,
+    ready: Boolean,
+    cameraGranted: Boolean,
+    started: Boolean,
+    setEligible: (Boolean) -> Unit,
+    admit: () -> Unit
+) {
+    val eligible = tab == NavigationTab.LIVE_SCAN && ready && cameraGranted && started
+    setEligible(eligible)
+    if (eligible) admit()
+}
+
 class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val app = application as ShelfPulseApplication
+        // Stable Activity-scoped owners preserve completed review drafts and
+        // confirmed saves when the model is temporarily unavailable.
+        val owners = ViewModelProvider(this, viewModelFactory {
+            initializer { SnapVerifyViewModel(app.nativeEngine, app.repository) }
+            initializer { LiveScanViewModel(app.nativeEngine, app.repository) }
+            initializer { VideoAuditViewModel(app.nativeEngine, app.repository) }
+            initializer { HistoryViewModel(app.repository) }
+            initializer { PortableBackupViewModel(app, app.database) }
+        })
+        val snapViewModel = owners[SnapVerifyViewModel::class.java]
+        val liveViewModel = owners[LiveScanViewModel::class.java]
+        val videoAuditViewModel = owners[VideoAuditViewModel::class.java]
+        val historyViewModel = owners[HistoryViewModel::class.java]
+        val backupViewModel = owners[PortableBackupViewModel::class.java]
+
+        fun invalidateActiveScans() {
+            if (app.nativeEngine.modelReady.value) return
+            snapViewModel.invalidateRunningInference()
+            videoAuditViewModel.invalidateRunningAudit()
+            liveViewModel.invalidateModelTracking()
+        }
 
         setContent {
             ShelfPulseTheme {
-                var selectedTab by remember { mutableStateOf(NavigationTab.SNAP_VERIFY) }
-                var modelStatus by remember { mutableStateOf(ModelAssetValidator.prepareModels(this)) }
+                var selectedTab by rememberSaveable { mutableStateOf(NavigationTab.SNAP_VERIFY) }
+                var showBackup by rememberSaveable { mutableStateOf(false) }
+                PortableBackupDialog(backupViewModel, showBackup) { showBackup = false }
+                val liveScreenToken = remember { Any() }
+                val engineReady by app.nativeEngine.modelReady.collectAsState()
+                val trackedEpoch by app.nativeEngine.trackedEpochChanges.collectAsState()
+                val liveOwnsTracker by liveViewModel.ownsTracker.collectAsState()
+                val liveHasClaimedOwner by liveViewModel.hasClaimedOwner.collectAsState()
+                val recoveringLiveOwner by liveViewModel.recoveringOwner.collectAsState()
+                // Collect from StateFlow directly (including its current value),
+                // but expose only the boolean projections to the navigation UI.
+                // Live frame updates with unchanged eligibility must not recompose
+                // the Activity-level navigation or retire an existing draft.
+                val liveState = liveViewModel.uiState.collectAsState()
+                val liveDetachedReview by remember(liveState) {
+                    derivedStateOf(structuralEqualityPolicy()) { liveState.value.isDetachedReview }
+                }
+                val snapState = snapViewModel.uiState.collectAsState()
+                val snapCanSave by remember(snapState) {
+                    derivedStateOf(structuralEqualityPolicy()) { snapState.value.canSaveResult }
+                }
+                val videoState = videoAuditViewModel.uiState.collectAsState()
+                val videoCanSave by remember(videoState) {
+                    derivedStateOf(structuralEqualityPolicy()) { videoState.value.canSave }
+                }
+                var modelResult by remember { mutableStateOf<ModelStartupResult?>(null) }
+                var startupAttempt by remember { mutableIntStateOf(0) }
                 var hasCameraPermission by remember {
                     mutableStateOf(
                         ContextCompat.checkSelfPermission(
@@ -74,13 +144,65 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                LaunchedEffect(modelStatus) {
-                    if (modelStatus.isReady) {
-                        app.nativeEngine.initialize(
-                            paramPath = modelStatus.paramPath!!,
-                            binPath = modelStatus.binPath!!,
-                            useGpu = false // Default to CPU (4 big cores, ARM NEON FP16) on Adreno 640
+                LaunchedEffect(engineReady) {
+                    if (!app.nativeEngine.modelReady.value) invalidateActiveScans()
+                }
+
+                LaunchedEffect(startupAttempt) {
+                    if (!app.nativeEngine.modelReady.value) {
+                        invalidateActiveScans()
+                        // Cancel and drain only inference workers. Confirmed DB
+                        // saves use their own jobs and are not cancelled here.
+                        val drained = withTimeoutOrNull(5_000) {
+                            snapViewModel.awaitRetiredInference()
+                            videoAuditViewModel.awaitRetiredAudit()
+                            true
+                        } == true
+                        if (!drained) {
+                            modelResult = ModelStartupResult.NATIVE_INIT_FAILED
+                            return@LaunchedEffect
+                        }
+                    }
+                    val refreshPackaged = startupAttempt > 0
+                    modelResult = withContext(Dispatchers.IO) {
+                        app.modelStartupGate.start(
+                            prepare = { ModelAssetValidator.prepareModels(app, refreshPackaged) },
+                            isEngineReady = { app.nativeEngine.modelReady.value },
+                            initialize = { param, bin ->
+                                app.nativeEngine.initialize(param, bin, useGpu = false)
+                            }
                         )
+                    }
+                }
+
+                // Only a selected, ready, camera-authorized Live screen may
+                // initially claim the process tracker. Opening History or Snap
+                // never retires another window's active scan.
+                val activityLifecycle = this@MainActivity.lifecycle
+                fun reconcileLiveAdmission(tab: NavigationTab) {
+                    reconcileLiveScreenAdmission(tab, app.nativeEngine.modelReady.value,
+                        hasCameraPermission, activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+                        { liveViewModel.setLiveScreenEligible(liveScreenToken, it) },
+                        liveViewModel::admitInitialLiveOwner)
+                }
+
+                // Navigation/readiness changes reconcile without disposing the
+                // lifecycle observer or cancelling an already valid new claim.
+                LaunchedEffect(selectedTab, engineReady, hasCameraPermission) {
+                    reconcileLiveAdmission(selectedTab)
+                }
+
+                DisposableEffect(activityLifecycle, liveScreenToken) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
+                            liveViewModel.setLiveScreenEligible(liveScreenToken, false)
+                        } else if (event == Lifecycle.Event.ON_START) reconcileLiveAdmission(selectedTab)
+                    }
+                    activityLifecycle.addObserver(observer)
+                    reconcileLiveAdmission(selectedTab)
+                    onDispose {
+                        activityLifecycle.removeObserver(observer)
+                        liveViewModel.setLiveScreenEligible(liveScreenToken, false)
                     }
                 }
 
@@ -88,64 +210,118 @@ class MainActivity : AppCompatActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    if (!hasCameraPermission) {
-                        CameraPermissionFallback(onGrant = {
-                            permissionLauncher.launch(Manifest.permission.CAMERA)
-                        })
-                    } else if (!modelStatus.isReady) {
-                        ModelDiagnosticScreen(
-                            errorMessage = modelStatus.errorMessage,
-                            onRetry = {
-                                modelStatus = ModelAssetValidator.prepareModels(this)
-                            }
-                        )
-                    } else {
-                        val snapViewModel = remember {
-                            SnapVerifyViewModel(app.nativeEngine, app.repository)
-                        }
-                        val liveViewModel = remember {
-                            LiveScanViewModel(app.nativeEngine, app.repository)
-                        }
-                        val videoAuditViewModel = remember {
-                            VideoAuditViewModel(app.nativeEngine, app.repository)
-                        }
-                        val historyViewModel = remember {
-                            HistoryViewModel(app.repository)
-                        }
+                    // Readiness is process-wide; an earlier failed Activity is
+                    // not a second veto after another Activity restores it.
+                    val scanReady = engineReady
 
-                        Scaffold(
-                            bottomBar = {
-                                NavigationBar(
-                                    containerColor = Slate900,
-                                    tonalElevation = 8.dp
-                                ) {
-                                    NavigationTab.values().forEach { tab ->
-                                        NavigationBarItem(
-                                            selected = selectedTab == tab,
-                                            onClick = { selectedTab = tab },
-                                            icon = {
-                                                Icon(
-                                                    imageVector = tab.icon,
-                                                    contentDescription = stringResource(tab.titleRes)
-                                                )
-                                            },
-                                            label = { Text(stringResource(tab.titleRes)) },
-                                            colors = NavigationBarItemDefaults.colors(
-                                                selectedIconColor = Slate900,
-                                                indicatorColor = Emerald500
+                    Scaffold(
+                        bottomBar = {
+                            NavigationBar(
+                                containerColor = Slate900,
+                                tonalElevation = 8.dp
+                            ) {
+                                NavigationTab.values().forEach { tab ->
+                                    NavigationBarItem(
+                                        selected = selectedTab == tab,
+                                        onClick = {
+                                            selectedTab = tab
+                                            // Reconcile immediately even if a rapid round-trip returns
+                                            // to the prior composition's identical effect keys.
+                                            reconcileLiveAdmission(tab)
+                                        },
+                                        icon = {
+                                            Icon(
+                                                imageVector = tab.icon,
+                                                contentDescription = stringResource(tab.titleRes)
                                             )
+                                        },
+                                        label = { Text(stringResource(tab.titleRes)) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = Slate900,
+                                            indicatorColor = Emerald500
                                         )
+                                    )
+                                }
+                            }
+                        }
+                    ) { innerPadding ->
+                        Box(modifier = Modifier.padding(innerPadding)) {
+                            val retainedReview = !scanReady && when (selectedTab) {
+                                NavigationTab.SNAP_VERIFY -> snapCanSave
+                                NavigationTab.VIDEO_AUDIT -> videoCanSave
+                                NavigationTab.LIVE_SCAN -> liveDetachedReview
+                                else -> false
+                            }
+                            when {
+                                selectedTab == NavigationTab.HISTORY -> HistoryScreen(historyViewModel, onBackup = { showBackup = true })
+                                retainedReview -> Column(Modifier.fillMaxSize()) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            stringResource(
+                                                when (modelResult) {
+                                                    null -> R.string.model_loading
+                                                    ModelStartupResult.ASSETS_UNAVAILABLE -> R.string.model_missing_title
+                                                    else -> R.string.model_init_failed_title
+                                                }
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (modelResult != null) {
+                                            TextButton(onClick = {
+                                                modelResult = null
+                                                startupAttempt++
+                                            }) { Text(stringResource(R.string.model_retry)) }
+                                        }
+                                    }
+                                    Box(Modifier.weight(1f)) {
+                                        when (selectedTab) {
+                                            NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(snapViewModel, allowNewScan = false)
+                                            NavigationTab.LIVE_SCAN -> RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner, canRecover = false)
+                                            else -> VideoAuditScreen(videoAuditViewModel, allowNewScan = false)
+                                        }
                                     }
                                 }
-                            }
-                        ) { innerPadding ->
-                            Box(modifier = Modifier.padding(innerPadding)) {
-                                when (selectedTab) {
-                                    NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(snapViewModel)
-                                    NavigationTab.LIVE_SCAN -> LiveScanScreen(liveViewModel)
-                                    NavigationTab.VIDEO_AUDIT -> VideoAuditScreen(videoAuditViewModel)
-                                    NavigationTab.HISTORY -> HistoryScreen(historyViewModel)
+                                !hasCameraPermission -> CameraPermissionFallback(onGrant = {
+                                    permissionLauncher.launch(Manifest.permission.CAMERA)
+                                })
+                                !scanReady && modelResult == null -> Box(
+                                    Modifier.fillMaxSize(), contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        CircularProgressIndicator()
+                                        Text(stringResource(R.string.model_loading))
+                                    }
                                 }
+                                !scanReady -> ModelDiagnosticScreen(
+                                    initializationFailed = modelResult != ModelStartupResult.ASSETS_UNAVAILABLE,
+                                    onRetry = {
+                                        modelResult = null
+                                        startupAttempt++
+                                    }
+                                )
+                                selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(snapViewModel)
+                                selectedTab == NavigationTab.LIVE_SCAN && !liveHasClaimedOwner -> Box(
+                                    Modifier.fillMaxSize(), contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        CircularProgressIndicator()
+                                        Text(stringResource(R.string.live_tracker_preparing))
+                                    }
+                                }
+                                selectedTab == NavigationTab.LIVE_SCAN && (!liveOwnsTracker || liveDetachedReview) ->
+                                    RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner)
+                                // Disposing the old screen closes its binding and
+                                // analyzer. A queued frame cannot borrow the replacement epoch.
+                                selectedTab == NavigationTab.LIVE_SCAN -> key(trackedEpoch) {
+                                    LiveScanScreen(liveViewModel)
+                                }
+                                else -> VideoAuditScreen(videoAuditViewModel)
                             }
                         }
                     }

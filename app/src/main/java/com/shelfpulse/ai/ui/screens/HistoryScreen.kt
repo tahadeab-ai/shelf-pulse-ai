@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,23 +22,37 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shelfpulse.ai.R
+import com.shelfpulse.ai.data.db.SessionDeletionOutcome
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.data.sync.ConnectorPreset
 import com.shelfpulse.ai.data.sync.SyncConfig
 import com.shelfpulse.ai.data.sync.SyncPreferences
+import com.shelfpulse.ai.data.sync.SyncBinding
+import com.shelfpulse.ai.data.sync.SyncPreferenceState
+import com.shelfpulse.ai.data.sync.SyncSettingsDraft
+import com.shelfpulse.ai.data.sync.SyncSettingsChangedException
+import com.shelfpulse.ai.data.sync.SyncStorageUnavailableException
+import com.shelfpulse.ai.data.sync.SyncStorageIssue
+import com.shelfpulse.ai.data.sync.checkedSyncUrl
 import com.shelfpulse.ai.domain.model.InventorySession
+import com.shelfpulse.ai.domain.model.UncertainSyncRecipient
 import com.shelfpulse.ai.domain.model.totalAuditedUnits
 import com.shelfpulse.ai.ui.components.LanguageSwitcherSegmented
 import com.shelfpulse.ai.ui.components.LanguageSwitcherTopBarButton
 import com.shelfpulse.ai.ui.theme.*
 import com.shelfpulse.ai.ui.viewmodel.ExportFormat
 import com.shelfpulse.ai.ui.viewmodel.HistoryViewModel
+import com.shelfpulse.ai.ui.viewmodel.SessionSyncAdmissionOutcome
+import com.shelfpulse.ai.ui.viewmodel.SyncSettingsOutcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -48,99 +63,242 @@ import java.util.Locale
 @Composable
 fun HistoryScreen(
     viewModel: HistoryViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onBackup: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val sessions by viewModel.sessions.collectAsState()
+    val syncGeneration by SyncPreferences.settingsGeneration.collectAsState()
+    val queuedRevisions = sessions.filter { it.syncStatus == "QUEUED" }.map { it.id to it.syncRevision }
+    LaunchedEffect(queuedRevisions, syncGeneration) {
+        if (queuedRevisions.isNotEmpty()) viewModel.reconcileLocalQueue(context)
+    }
     var selectedSessionForExport by remember { mutableStateOf<InventorySession?>(null) }
     var selectedPhotoSessionForViewer by remember { mutableStateOf<InventorySession?>(null) }
     var showIntegrationsSheet by remember { mutableStateOf(false) }
+    var pendingSync by remember { mutableStateOf<Pair<InventorySession, SyncBinding>?>(null) }
+    var pendingSettlement by remember { mutableStateOf<Pair<InventorySession, UncertainSyncRecipient>?>(null) }
+    var settlementNotice by remember { mutableStateOf<Int?>(null) }
+    var pendingDelete by remember { mutableStateOf<InventorySession?>(null) }
+    var deleteNotice by remember { mutableStateOf<Int?>(null) }
+    var syncNotice by remember { mutableStateOf<Int?>(null) }
+    val readyNotice = R.string.sync_confirmation_unavailable
 
-    Column(
+    // Keep all history content in one vertical scroll owner. A fixed header
+    // can consume the entire viewport at large font scales or in landscape.
+    LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(Slate900)
-            .padding(16.dp),
+            .background(Slate900),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Header Row: Title, Language Switcher & Settings Gear Button
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.history_title),
-                style = MaterialTheme.typography.headlineMedium,
-                color = Slate100,
-                fontWeight = FontWeight.Bold
-            )
-
+        item(key = "history-header") {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LanguageSwitcherTopBarButton()
+                Text(
+                    text = stringResource(R.string.history_title),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Slate100,
+                    fontWeight = FontWeight.Bold
+                )
 
-                IconButton(
-                    onClick = { showIntegrationsSheet = true },
-                    modifier = Modifier
-                        .size(40.dp)
-                        .background(Slate800, RoundedCornerShape(10.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = stringResource(R.string.sheet_integrations_title),
-                        tint = Emerald400,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    LanguageSwitcherTopBarButton()
+
+                    IconButton(
+                        onClick = { showIntegrationsSheet = true },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(Slate800, RoundedCornerShape(10.dp))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = stringResource(R.string.sheet_integrations_title),
+                            tint = Emerald400,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "inventory-retention") {
+            Text(
+                text = stringResource(R.string.inventory_local_retention),
+                color = Slate400,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+
+        if (onBackup != null) {
+            item(key = "inventory-backup") {
+                OutlinedButton(onClick = onBackup, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.backup_title))
                 }
             }
         }
 
         if (sessions.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            item(key = "inventory-empty") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Inventory2,
-                        contentDescription = null,
-                        tint = Slate600,
-                        modifier = Modifier.size(64.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.txt_no_records),
-                        color = Slate400,
-                        fontSize = 14.sp
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Inventory2,
+                            contentDescription = null,
+                            tint = Slate600,
+                            modifier = Modifier.size(64.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.txt_no_records),
+                            color = Slate400,
+                            fontSize = 14.sp
+                        )
+                    }
                 }
             }
         } else {
-            StoreSummaryBar(
-                sessions = sessions,
-                onExportAllCsv = { viewModel.exportAndShareAllSessionsCsv(context) }
-            )
+            item(key = "inventory-summary") {
+                StoreSummaryBar(
+                    sessions = sessions,
+                    onExportAllCsv = { viewModel.exportAndShareAllSessionsCsv(context) }
+                )
+            }
 
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(sessions, key = { it.id }) { session ->
-                    SessionCard(
-                        session = session,
-                        onExportClick = { selectedSessionForExport = session },
-                        onPhotoClick = { selectedPhotoSessionForViewer = session },
-                        onDelete = { viewModel.deleteSession(session.id) },
-                        onSyncClick = { viewModel.triggerSessionSync(context, session) }
-                    )
-                }
+            items(sessions, key = { it.id }) { session ->
+                SessionCard(
+                    session = session,
+                    onExportClick = { selectedSessionForExport = session },
+                    onPhotoClick = { selectedPhotoSessionForViewer = session },
+                    onDelete = { pendingDelete = session },
+                    onSettleRecipient = { recipient -> pendingSettlement = session to recipient },
+                    onSyncClick = {
+                        val binding = SyncPreferences(context).captureManualBinding()
+                        if (binding == null || session.syncStatus in setOf("SYNCED", "QUEUED", "SENDING")) {
+                            syncNotice = readyNotice
+                        } else pendingSync = session to binding
+                    }
+                )
             }
         }
+    }
+
+    pendingSettlement?.let { (session, recipient) ->
+        val unknown = recipient.connectionId == null
+        var unknownAcknowledged by remember(session.id, session.syncRevision, recipient) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { pendingSettlement = null },
+            title = { Text(stringResource(R.string.sync_settle_title)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(recipient.recipientLabel ?: stringResource(R.string.sync_previous_recipient_unknown))
+                    Text(stringResource(R.string.sync_settle_explanation))
+                    if (unknown) {
+                        Text(stringResource(R.string.sync_settle_unknown_warning))
+                        Row(Modifier.toggleable(value = unknownAcknowledged, role = Role.Checkbox,
+                            onValueChange = { unknownAcknowledged = it }), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = unknownAcknowledged, onCheckedChange = null)
+                            Text(stringResource(R.string.sync_settle_unknown_ack), Modifier.weight(1f))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !unknown || unknownAcknowledged, onClick = {
+                    pendingSettlement = null
+                    viewModel.settleRecipient(session, recipient, true, unknownAcknowledged) { accepted ->
+                        settlementNotice = if (accepted) R.string.sync_settle_recorded else R.string.sync_settle_stale
+                    }
+                }) { Text(stringResource(R.string.sync_settle_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingSettlement = null }) { Text(stringResource(android.R.string.cancel)) }
+            }
+        )
+    }
+    settlementNotice?.let { message ->
+        AlertDialog(
+            onDismissRequest = { settlementNotice = null },
+            title = { Text(stringResource(R.string.sync_settle_title)) },
+            text = { Text(stringResource(message)) },
+            confirmButton = { TextButton(onClick = { settlementNotice = null }) { Text(stringResource(R.string.btn_close)) } }
+        )
+    }
+
+    pendingDelete?.let { session ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(R.string.history_delete_session)) },
+            text = { Text(stringResource(R.string.inventory_delete_confirmation)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    viewModel.deleteSession(session.id) { outcome ->
+                        deleteNotice = when (outcome) {
+                            SessionDeletionOutcome.PROTECTED -> R.string.inventory_delete_protected
+                            SessionDeletionOutcome.MISSING, SessionDeletionOutcome.DELETED -> null
+                            null -> R.string.inventory_delete_unverified
+                        }
+                    }
+                }) { Text(stringResource(R.string.history_delete_session)) }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text(stringResource(android.R.string.cancel)) } }
+        )
+    }
+
+    deleteNotice?.let { message ->
+        AlertDialog(
+            onDismissRequest = { deleteNotice = null },
+            title = { Text(stringResource(R.string.history_delete_session)) },
+            text = { Text(stringResource(message)) },
+            confirmButton = { TextButton(onClick = { deleteNotice = null }) { Text(stringResource(R.string.btn_close)) } }
+        )
+    }
+
+    pendingSync?.let { (session, binding) ->
+        AlertDialog(
+            onDismissRequest = { pendingSync = null },
+            title = { Text(stringResource(R.string.sync_confirm_title)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.sync_confirm_destination, binding.destination, "${binding.preset.name} #${binding.connectionId.takeLast(8)}"))
+                    PreviousDeliveryWarning(session)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingSync = null
+                    viewModel.triggerSessionSync(context, session, binding) { accepted ->
+                        when (accepted) {
+                            SessionSyncAdmissionOutcome.REJECTED -> syncNotice = readyNotice
+                            SessionSyncAdmissionOutcome.QUEUED_DISPATCH_PENDING -> syncNotice = R.string.sync_queued_dispatch_pending
+                            SessionSyncAdmissionOutcome.QUEUED -> Unit
+                        }
+                    }
+                }) { Text(stringResource(R.string.sync_confirm_send)) }
+            },
+            dismissButton = { TextButton(onClick = { pendingSync = null }) { Text(stringResource(android.R.string.cancel)) } }
+        )
+    }
+    syncNotice?.let { message ->
+        AlertDialog(onDismissRequest = { syncNotice = null }, title = { Text(stringResource(R.string.sync_confirm_title)) },
+            text = { Text(stringResource(message)) },
+            confirmButton = { TextButton(onClick = { syncNotice = null }) { Text(stringResource(android.R.string.ok)) } })
     }
 
     // Full-Screen / Dialog Shelf Photo Viewer
@@ -265,17 +423,32 @@ fun HistoryScreen(
 
     // ERP & Webhook Integrations Settings Sheet
     if (showIntegrationsSheet) {
-        val currentConfig = remember { SyncPreferences(context).getSyncConfig() }
-        IntegrationsSettingsSheet(
-            initialConfig = currentConfig,
-            onDismiss = { showIntegrationsSheet = false },
-            onSave = { config ->
-                viewModel.saveSyncConfig(context, config)
-                showIntegrationsSheet = false
-            },
-            onTestConnection = { config, callback ->
-                viewModel.testConnection(config, callback)
+        var loaded by remember { mutableStateOf<SyncSettingsDraft?>(null) }
+        val generation = syncGeneration
+        LaunchedEffect(Unit) { loaded = withContext(Dispatchers.IO) { SyncPreferences(context).openSettingsDraft() } }
+        val draft = loaded
+        // Drop the parent's retained credential copy as soon as a different
+        // settings operation changes generation. Do not silently reload it.
+        LaunchedEffect(generation, draft?.generation) {
+            if (draft != null && draft.generation != generation) {
+                loaded = draft.copy(state = SyncPreferenceState(issue = draft.state.issue))
             }
+        }
+        if (draft == null) {
+            AlertDialog(onDismissRequest = { showIntegrationsSheet = false }, title = { Text(stringResource(R.string.sheet_integrations_title)) },
+                text = { CircularProgressIndicator() }, confirmButton = {})
+        } else IntegrationsSettingsSheet(
+            initialConfig = draft.state.config,
+            storageIssue = draft.state.issue,
+            draftCurrent = draft.generation == generation,
+            onDismiss = { showIntegrationsSheet = false },
+            onSave = { config, callback -> viewModel.saveSyncConfig(context, draft.generation, config, callback) },
+            onDisconnect = { callback -> viewModel.clearSyncCredentials(context, draft.generation, callback) },
+            onFollowUpIssue = { outcome ->
+                syncNotice = if (outcome == SyncSettingsOutcome.RECONNECT_BLOCKED) R.string.sync_reconnect_blocked
+                else R.string.sync_saved_followup_pending
+            },
+            onTestConnection = { config, callback -> viewModel.testConnection(context, draft.generation, config, callback) }
         )
     }
 }
@@ -340,16 +513,57 @@ private fun ExportFormatRow(
 }
 
 @Composable
+private fun PreviousDeliveryWarning(session: InventorySession) {
+    val recipients = session.unresolvedSyncRecipients
+    if (recipients.isNotEmpty()) {
+        Text(stringResource(R.string.sync_uncertain_warning), color = MaterialTheme.colorScheme.error)
+        for (recipient in recipients) {
+            Text(stringResource(R.string.sync_previous_recipient,
+                recipient.recipientLabel ?: stringResource(R.string.sync_previous_recipient_unknown)))
+        }
+    }
+}
+
+@Composable
 private fun SessionCard(
     session: InventorySession,
     onExportClick: () -> Unit,
     onPhotoClick: (InventorySession) -> Unit,
     onDelete: () -> Unit,
     onSyncClick: () -> Unit,
+    onSettleRecipient: (UncertainSyncRecipient) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val dateFormat = SimpleDateFormat("MMM dd, yyyy • HH:mm", Locale.getDefault())
     val formattedDate = dateFormat.format(Date(session.timestamp))
+    var showPreviousDelivery by remember(session.id) { mutableStateOf(false) }
+    if (showPreviousDelivery) {
+        AlertDialog(
+            onDismissRequest = { showPreviousDelivery = false },
+            title = { Text(stringResource(if (session.unresolvedSyncRecipients.isNotEmpty()) R.string.sync_unresolved_history else R.string.sync_settle_history_title)) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PreviousDeliveryWarning(session)
+                if (session.syncSettlementCount > 0) {
+                    Text(stringResource(R.string.sync_settle_history_count, session.syncSettlementCount))
+                    session.lastSyncSettlementAt?.let { timestamp ->
+                        Text(stringResource(R.string.sync_settle_history_last, dateFormat.format(Date(timestamp))))
+                    }
+                }
+                if (session.syncStatus in setOf("LOCAL_ONLY", "HELD", "FAILED", "UNCERTAIN", "SYNCED")) {
+                    for (recipient in session.syncUncertainRecipients) {
+                        TextButton(onClick = {
+                            showPreviousDelivery = false
+                            onSettleRecipient(recipient)
+                        }) {
+                            Text(stringResource(R.string.sync_settle_recipient,
+                                recipient.recipientLabel ?: stringResource(R.string.sync_previous_recipient_unknown)))
+                        }
+                    }
+                }
+            } },
+            confirmButton = { TextButton(onClick = { showPreviousDelivery = false }) { Text(stringResource(android.R.string.ok)) } }
+        )
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = Slate800),
@@ -361,80 +575,103 @@ private fun SessionCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header Row: Shelf Location & Count Badge + Sync Status Pill
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = session.shelfLocation,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Slate100,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = formattedDate,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Slate400,
-                        fontSize = 12.sp
-                    )
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Sync Status Pill
-                    val (syncColor, syncBg, syncText) = when (session.syncStatus) {
-                        "SYNCED" -> Triple(Emerald400, Emerald500.copy(alpha = 0.15f), stringResource(R.string.sync_status_synced))
-                        "QUEUED" -> Triple(Amber400, Amber500.copy(alpha = 0.15f), stringResource(R.string.sync_status_queued))
-                        "FAILED" -> Triple(Rose500, Rose500.copy(alpha = 0.15f), stringResource(R.string.sync_status_failed))
-                        else -> Triple(Slate400, Slate700, stringResource(R.string.sync_status_local))
-                    }
-
-                    Surface(
-                        color = syncBg,
-                        shape = RoundedCornerShape(8.dp),
-                        border = androidx.compose.foundation.BorderStroke(0.5.dp, syncColor.copy(alpha = 0.5f)),
-                        modifier = Modifier.clickable { onSyncClick() }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            val syncIcon = when (session.syncStatus) {
-                                "SYNCED" -> Icons.Default.CloudDone
-                                "QUEUED" -> Icons.Default.CloudSync
-                                "FAILED" -> Icons.Default.SyncProblem
-                                else -> Icons.Default.CloudOff
-                            }
-                            Icon(syncIcon, contentDescription = null, tint = syncColor, modifier = Modifier.size(11.dp))
-                            Text(text = syncText, color = syncColor, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-
-                    // Count Badge
-                    Surface(
-                        color = Emerald500.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500)
-                    ) {
-                        val countText = if (session.depthMultiplier > 1) {
-                            "${session.totalCount} items (${session.frontFacings}×${session.depthMultiplier})"
-                        } else {
-                            stringResource(R.string.txt_items_counted, session.totalCount)
-                        }
+            // At large text sizes let the title and status/count take
+            // separate lines instead of competing for the same fixed width.
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val compact = stackHistoryContent(maxWidth)
+                val heading: @Composable (Modifier) -> Unit = { titleModifier ->
+                    Column(modifier = titleModifier) {
                         Text(
-                            text = countText,
-                            color = Emerald400,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            text = session.shelfLocation,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Slate100,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = formattedDate,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Slate400,
+                            fontSize = 12.sp
                         )
                     }
+                }
+                val badges: @Composable () -> Unit = {
+                    HistoryBadgeGroup(compact, 6.dp) {
+                        // Sync Status Pill
+                        val (syncColor, syncBg, syncText) = when (session.syncStatus) {
+                            "SYNCED" -> Triple(Emerald400, Emerald500.copy(alpha = 0.15f), stringResource(R.string.sync_status_synced))
+                            "QUEUED" -> Triple(Amber400, Amber500.copy(alpha = 0.15f), stringResource(R.string.sync_status_queued))
+                            "FAILED" -> Triple(Rose500, Rose500.copy(alpha = 0.15f), stringResource(R.string.sync_status_failed))
+                            "HELD" -> Triple(Amber400, Amber500.copy(alpha = 0.15f), stringResource(R.string.sync_status_held))
+                            "SENDING" -> Triple(Amber400, Amber500.copy(alpha = 0.15f), stringResource(R.string.sync_status_sending))
+                            "UNCERTAIN" -> Triple(Rose500, Rose500.copy(alpha = 0.15f), stringResource(R.string.sync_status_uncertain))
+                            else -> Triple(Slate400, Slate700, stringResource(R.string.sync_status_local))
+                        }
+
+                        Surface(
+                            color = syncBg,
+                            shape = RoundedCornerShape(8.dp),
+                            border = androidx.compose.foundation.BorderStroke(0.5.dp, syncColor.copy(alpha = 0.5f)),
+                            modifier = Modifier.clickable { onSyncClick() }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                val syncIcon = when (session.syncStatus) {
+                                    "SYNCED" -> Icons.Default.CloudDone
+                                    "QUEUED" -> Icons.Default.CloudSync
+                                    "FAILED", "UNCERTAIN", "HELD" -> Icons.Default.SyncProblem
+                                    "SENDING" -> Icons.Default.CloudSync
+                                    else -> Icons.Default.CloudOff
+                                }
+                                Icon(syncIcon, contentDescription = null, tint = syncColor, modifier = Modifier.size(11.dp))
+                                Text(text = syncText, color = syncColor, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        // Count Badge
+                        Surface(
+                            color = Emerald500.copy(alpha = 0.15f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500)
+                        ) {
+                            val countText = if (session.depthMultiplier > 1) {
+                                "${session.totalCount} items (${session.frontFacings}×${session.depthMultiplier})"
+                            } else {
+                                stringResource(R.string.txt_items_counted, session.totalCount)
+                            }
+                            Text(
+                                text = countText,
+                                color = Emerald400,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                if (compact) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        heading(Modifier.fillMaxWidth())
+                        badges()
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        heading(Modifier.weight(1f))
+                        badges()
+                    }
+                }
+            }
+
+            if (session.unresolvedSyncRecipients.isNotEmpty() || session.syncSettlementCount > 0) {
+                TextButton(onClick = { showPreviousDelivery = true }) {
+                    Text(stringResource(if (session.unresolvedSyncRecipients.isNotEmpty()) R.string.sync_unresolved_history else R.string.sync_settle_history_title), color = if (session.unresolvedSyncRecipients.isNotEmpty()) Rose500 else Slate400)
                 }
             }
 
@@ -631,8 +868,12 @@ private fun SessionCard(
 @Composable
 private fun IntegrationsSettingsSheet(
     initialConfig: SyncConfig,
+    storageIssue: SyncStorageIssue?,
+    draftCurrent: Boolean,
     onDismiss: () -> Unit,
-    onSave: (SyncConfig) -> Unit,
+    onSave: (SyncConfig, (Result<SyncSettingsOutcome>) -> Unit) -> Unit,
+    onDisconnect: ((Result<SyncSettingsOutcome>) -> Unit) -> Unit,
+    onFollowUpIssue: (SyncSettingsOutcome) -> Unit,
     onTestConnection: (SyncConfig, (Result<String>) -> Unit) -> Unit
 ) {
     var enabled by remember { mutableStateOf(initialConfig.enabled) }
@@ -644,9 +885,51 @@ private fun IntegrationsSettingsSheet(
     var isTesting by remember { mutableStateOf(false) }
     var testResultMsg by remember { mutableStateOf<String?>(null) }
     var testResultIsSuccess by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<Int?>(null) }
+    var confirmDisconnect by remember { mutableStateOf(false) }
+    var currentIssue by remember(storageIssue) { mutableStateOf(storageIssue) }
 
+    LaunchedEffect(draftCurrent) {
+        if (!draftCurrent) {
+            bearerToken = ""
+            endpointUrl = ""
+            enabled = false
+            confirmDisconnect = false
+            testResultMsg = null
+        }
+    }
+
+    fun completeMutation(result: Result<SyncSettingsOutcome>, failureMessage: Int) {
+        isSaving = false
+        result.fold(
+            onSuccess = { outcome ->
+                onDismiss()
+                if (outcome != SyncSettingsOutcome.COMPLETE) onFollowUpIssue(outcome)
+            },
+            onFailure = { error ->
+                if (error is SyncStorageUnavailableException) currentIssue = SyncStorageIssue.UNAVAILABLE
+                saveError = if (error is SyncSettingsChangedException) R.string.sync_settings_changed else failureMessage
+            }
+        )
+    }
+
+    if (confirmDisconnect && draftCurrent) {
+        AlertDialog(onDismissRequest = { confirmDisconnect = false },
+            title = { Text(stringResource(R.string.sync_disconnect)) },
+            text = { Text(stringResource(R.string.sync_disconnect_confirm)) },
+            confirmButton = { TextButton(onClick = {
+                confirmDisconnect = false; isSaving = true; saveError = null
+                onDisconnect { result -> completeMutation(result, R.string.sync_disconnect_failed) }
+            }) { Text(stringResource(R.string.sync_disconnect)) } },
+            dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text(stringResource(android.R.string.cancel)) } })
+    }
+    val sheetState = rememberModalBottomSheetState(
+        confirmValueChange = { value -> value != SheetValue.Hidden || !isSaving }
+    )
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         containerColor = Slate900,
         dragHandle = { BottomSheetDefaults.DragHandle(color = Slate600) }
     ) {
@@ -670,6 +953,18 @@ private fun IntegrationsSettingsSheet(
                 fontSize = 12.sp
             )
 
+            if (!draftCurrent) {
+                Text(stringResource(R.string.sync_settings_changed), color = Amber400)
+                TextButton(onClick = onDismiss, enabled = !isSaving && !isTesting) {
+                    Text(stringResource(R.string.btn_close))
+                }
+            }
+            when (currentIssue) {
+                SyncStorageIssue.REAUTH_REQUIRED -> Text(stringResource(R.string.sync_reauthenticate), color = Amber400)
+                SyncStorageIssue.UNAVAILABLE -> Text(stringResource(R.string.sync_storage_error), color = Rose500)
+                null -> Unit
+            }
+            saveError?.let { Text(stringResource(it), color = Rose500) }
             // Language Switcher (Arabic / English)
             LanguageSwitcherSegmented()
 
@@ -690,6 +985,7 @@ private fun IntegrationsSettingsSheet(
                 Switch(
                     checked = enabled,
                     onCheckedChange = { enabled = it },
+                    enabled = draftCurrent && currentIssue != SyncStorageIssue.UNAVAILABLE && !isSaving,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Emerald400,
                         checkedTrackColor = Emerald500.copy(alpha = 0.5f)
@@ -697,7 +993,7 @@ private fun IntegrationsSettingsSheet(
                 )
             }
 
-            if (enabled) {
+            if (enabled && draftCurrent) {
                 // Preset Selector
                 Text(
                     text = stringResource(R.string.lbl_preset),
@@ -760,6 +1056,7 @@ private fun IntegrationsSettingsSheet(
                 OutlinedTextField(
                     value = bearerToken,
                     onValueChange = { bearerToken = it },
+                    visualTransformation = PasswordVisualTransformation(),
                     label = { Text(stringResource(R.string.lbl_bearer_token)) },
                     placeholder = { Text(stringResource(R.string.hint_bearer_token)) },
                     colors = OutlinedTextFieldDefaults.colors(
@@ -812,6 +1109,7 @@ private fun IntegrationsSettingsSheet(
                             )
                             onTestConnection(currentConfig) { res ->
                                 isTesting = false
+                                if (res.exceptionOrNull() is SyncStorageUnavailableException) currentIssue = SyncStorageIssue.UNAVAILABLE
                                 testResultIsSuccess = res.isSuccess
                                 testResultMsg = if (res.isSuccess) {
                                     res.getOrNull() ?: "Success"
@@ -820,6 +1118,7 @@ private fun IntegrationsSettingsSheet(
                                 }
                             }
                         },
+                        enabled = draftCurrent && currentIssue != SyncStorageIssue.UNAVAILABLE && !isTesting && !isSaving,
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Emerald400),
                         shape = RoundedCornerShape(8.dp)
                     ) {
@@ -854,9 +1153,14 @@ private fun IntegrationsSettingsSheet(
                         bearerToken = bearerToken,
                         autoSyncOnSave = autoSyncOnSave
                     )
-                    onSave(config)
-                    onDismiss()
+                    if (config.enabled && runCatching { checkedSyncUrl(config.endpointUrl, debugLoopback = false) }.isFailure) {
+                        saveError = R.string.sync_https_required
+                    } else {
+                        isSaving = true; saveError = null
+                        onSave(config) { result -> completeMutation(result, R.string.sync_storage_error) }
+                    }
                 },
+                enabled = draftCurrent && !isSaving && !isTesting && currentIssue != SyncStorageIssue.UNAVAILABLE,
                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -867,6 +1171,9 @@ private fun IntegrationsSettingsSheet(
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp
                 )
+            }
+            OutlinedButton(onClick = { confirmDisconnect = true }, enabled = draftCurrent && !isSaving && !isTesting, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.sync_disconnect))
             }
         }
     }
@@ -892,102 +1199,133 @@ private fun StoreSummaryBar(
         colors = CardDefaults.cardColors(containerColor = Slate800),
         border = CardDefaults.outlinedCardBorder().copy(brush = androidx.compose.ui.graphics.SolidColor(Slate700))
     ) {
-        Row(
-            modifier = Modifier
+        BoxWithConstraints(
+            Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
-            // Metrics (Sessions, Units, optional Financial Value)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Sessions
-                Column {
-                    Text(
-                        text = "${sessions.size}",
-                        color = Slate100,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
-                    )
-                    Text(
-                        text = stringResource(R.string.lbl_sessions_count),
-                        color = Slate400,
-                        fontSize = 10.sp
-                    )
-                }
+            val compact = stackHistoryContent(maxWidth)
+            val metrics: @Composable () -> Unit = {
+                HistoryBadgeGroup(compact, 10.dp) {
+                    // Sessions
+                    Column {
+                        Text(
+                            text = "${sessions.size}",
+                            color = Slate100,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                        Text(
+                            text = stringResource(R.string.lbl_sessions_count),
+                            color = Slate400,
+                            fontSize = 10.sp
+                        )
+                    }
 
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(20.dp)
-                        .background(Slate700)
-                )
-
-                // Total Units
-                Column {
-                    Text(
-                        text = String.format(Locale.US, "%,d", totalUnits),
-                        color = Emerald400,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
-                    )
-                    Text(
-                        text = stringResource(R.string.txt_units),
-                        color = Slate400,
-                        fontSize = 10.sp
-                    )
-                }
-
-                if (hasPricing) {
-                    Box(
+                    if (!compact) Box(
                         modifier = Modifier
                             .width(1.dp)
                             .height(20.dp)
                             .background(Slate700)
                     )
 
-                    // Total Value
+                    // Total Units
                     Column {
                         Text(
-                            text = String.format(Locale.US, "$%,.2f", totalFinancialValue),
-                            color = Amber400,
+                            text = String.format(Locale.US, "%,d", totalUnits),
+                            color = Emerald400,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
                         Text(
-                            text = stringResource(R.string.lbl_total_value),
+                            text = stringResource(R.string.txt_units),
                             color = Slate400,
                             fontSize = 10.sp
                         )
                     }
+
+                    if (hasPricing) {
+                        if (!compact) Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(20.dp)
+                                .background(Slate700)
+                        )
+
+                        // Total Value
+                        Column {
+                            Text(
+                                text = String.format(Locale.US, "$%,.2f", totalFinancialValue),
+                                color = Amber400,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                            Text(
+                                text = stringResource(R.string.lbl_total_value),
+                                color = Slate400,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
                 }
             }
-
-            // Export All CSV button
-            FilledTonalButton(
-                onClick = onExportAllCsv,
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = Emerald500.copy(alpha = 0.2f),
-                    contentColor = Emerald400
-                ),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.FileDownload,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = stringResource(R.string.btn_export_all_csv),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+            val export: @Composable () -> Unit = {
+                FilledTonalButton(
+                    onClick = onExportAllCsv,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = Emerald500.copy(alpha = 0.2f),
+                        contentColor = Emerald400
+                    ),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FileDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.btn_export_all_csv),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+            if (compact) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    metrics()
+                    export()
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    metrics()
+                    export()
+                }
             }
         }
+    }
+}
+
+// Below this width enlarged labels can otherwise consume the title or CSV
+// button's space. The ordinary-size and wide-screen layouts remain horizontal.
+private val HistoryCompactBreakpoint = 480.dp
+private const val HistoryLargeFontScale = 1.5f
+
+@Composable
+private fun stackHistoryContent(width: Dp): Boolean =
+    LocalDensity.current.fontScale >= HistoryLargeFontScale && width < HistoryCompactBreakpoint
+
+/** Preserve horizontal badges/metrics at ordinary sizes; stack without clipping at large text. */
+@Composable
+private fun HistoryBadgeGroup(compact: Boolean, spacing: Dp, content: @Composable () -> Unit) {
+    if (compact) {
+        Column(verticalArrangement = Arrangement.spacedBy(spacing)) { content() }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(spacing), verticalAlignment = Alignment.CenterVertically) { content() }
     }
 }

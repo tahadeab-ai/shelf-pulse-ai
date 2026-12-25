@@ -18,8 +18,22 @@ data class InventorySession(
     val syncStatus: String = "LOCAL_ONLY",
     val lastSyncedAt: Long? = null,
     val photoPath: String? = null,
-    val depthMultiplier: Int = 1
+    val depthMultiplier: Int = 1,
+    val syncConnectionId: String? = null,
+    val syncRevision: Long = 0,
+    val syncRecipientLabel: String? = null,
+    val syncUncertainRecipients: List<UncertainSyncRecipient> = emptyList(),
+    val syncSettlementCount: Long = 0,
+    val lastSyncSettlementAt: Long? = null
 ) {
+    // Fallback is conservative for a legacy/unexpected row without its child
+    // entry. A held/queued/synced next request still retains earlier history.
+    val unresolvedSyncRecipients: List<UncertainSyncRecipient>
+        get() = if (syncUncertainRecipients.isNotEmpty()) syncUncertainRecipients
+        else if (syncStatus == "UNCERTAIN" || syncStatus == "FAILED")
+            listOf(UncertainSyncRecipient(syncConnectionId, syncRecipientLabel))
+        else emptyList()
+
     val frontFacings: Int
         get() = if (depthMultiplier > 0) totalCount / depthMultiplier else totalCount
 
@@ -74,6 +88,8 @@ data class InventorySession(
         }
     }
 }
+
+data class UncertainSyncRecipient(val connectionId: String?, val recipientLabel: String?)
 
 internal fun totalAuditedUnits(sessions: List<InventorySession>): Long =
     sessions.sumOf { it.totalCount.toLong() }

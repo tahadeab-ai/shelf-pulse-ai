@@ -1,7 +1,17 @@
 package com.shelfpulse.ai.data.repository
 
+import androidx.room.withTransaction
+import com.shelfpulse.ai.data.backup.readBoundedRestorePhotoReferences
+import com.shelfpulse.ai.data.db.ShelfPulseDatabase
+import com.shelfpulse.ai.data.storage.OwnedSessionPhotoFiles
+import java.io.File
+
+import com.shelfpulse.ai.data.db.SessionDeletionOutcome
 import com.shelfpulse.ai.data.db.InventoryDao
 import com.shelfpulse.ai.data.db.InventorySessionEntity
+import com.shelfpulse.ai.data.db.InventorySessionWithUncertainty
+import com.shelfpulse.ai.data.db.UNKNOWN_SYNC_CONNECTION
+import com.shelfpulse.ai.domain.model.UncertainSyncRecipient
 import com.shelfpulse.ai.data.db.ProductCatalogDao
 import com.shelfpulse.ai.data.db.ProductCatalogEntity
 import com.shelfpulse.ai.data.db.ShelfScanRecordEntity
@@ -13,32 +23,31 @@ import kotlinx.coroutines.flow.map
 
 class InventoryRepository(
     private val dao: InventoryDao,
-    private val catalogDao: ProductCatalogDao? = null
+    private val catalogDao: ProductCatalogDao? = null,
+    private val photoCleanupDatabase: ShelfPulseDatabase? = null,
+    private val privateFilesDir: File? = null
 ) {
 
-    val allSessions: Flow<List<InventorySession>> = dao.getAllSessions().map { entities ->
-        entities.map { entity ->
-            InventorySession(
-                id = entity.id,
-                timestamp = entity.timestamp,
-                shelfLocation = entity.shelfLocation,
-                totalCount = entity.totalCount,
-                operatorNotes = entity.operatorNotes,
-                mode = entity.mode,
-                rawBoxCount = entity.rawBoxCount,
-                mergedBoxCount = entity.mergedBoxCount,
-                tileCount = entity.tileCount,
-                durationMs = entity.durationMs,
-                barcode = entity.barcode,
-                productName = entity.productName,
-                expectedStock = entity.expectedStock,
-                unitPrice = entity.unitPrice,
-                syncStatus = entity.syncStatus,
-                lastSyncedAt = entity.lastSyncedAt,
-                photoPath = entity.photoPath,
-                depthMultiplier = entity.depthMultiplier
-            )
-        }
+    private fun InventorySessionEntity.toDomain(uncertainty: List<UncertainSyncRecipient> = emptyList(),
+        settlementCount: Long = 0, lastSettlementAt: Long? = null) =
+        InventorySession(
+            id = id, timestamp = timestamp, shelfLocation = shelfLocation, totalCount = totalCount,
+            operatorNotes = operatorNotes, mode = mode, rawBoxCount = rawBoxCount, mergedBoxCount = mergedBoxCount,
+            tileCount = tileCount, durationMs = durationMs, barcode = barcode, productName = productName,
+            expectedStock = expectedStock, unitPrice = unitPrice, syncStatus = syncStatus, lastSyncedAt = lastSyncedAt,
+            photoPath = photoPath, depthMultiplier = depthMultiplier, syncConnectionId = syncConnectionId,
+            syncRevision = syncRevision, syncRecipientLabel = syncRecipientLabel, syncUncertainRecipients = uncertainty,
+            syncSettlementCount = settlementCount, lastSyncSettlementAt = lastSettlementAt
+        )
+
+    private fun InventorySessionWithUncertainty.toDomain() = session.toDomain(
+        uncertainRecipients.sortedBy { it.connectionKey }.map {
+            UncertainSyncRecipient(it.connectionKey.takeUnless { key -> key == UNKNOWN_SYNC_CONNECTION }, it.recipientLabel)
+        }, settlementCount, lastSettlementAt
+    )
+
+    val allSessions: Flow<List<InventorySession>> = dao.getAllSessionsWithUncertainty().map { rows ->
+        rows.map { it.toDomain() }
     }
 
     suspend fun saveSession(session: InventorySession, records: List<ShelfScanRecord>): Long {
@@ -57,10 +66,13 @@ class InventoryRepository(
             productName = session.productName,
             expectedStock = session.expectedStock,
             unitPrice = session.unitPrice,
-            syncStatus = session.syncStatus,
+            syncStatus = if (session.syncStatus == "QUEUED" && session.syncConnectionId.isNullOrBlank()) "HELD" else session.syncStatus,
             lastSyncedAt = session.lastSyncedAt,
             photoPath = session.photoPath,
-            depthMultiplier = session.depthMultiplier
+            depthMultiplier = session.depthMultiplier,
+            syncConnectionId = session.syncConnectionId,
+            syncRevision = session.syncRevision,
+            syncRecipientLabel = session.syncRecipientLabel
         )
 
         val recordEntities = records.map { r ->
@@ -102,70 +114,97 @@ class InventoryRepository(
         }
     }
 
-    suspend fun getSessionById(sessionId: Long): InventorySession? {
-        return dao.getSessionById(sessionId)?.let { entity ->
-            InventorySession(
-                id = entity.id,
-                timestamp = entity.timestamp,
-                shelfLocation = entity.shelfLocation,
-                totalCount = entity.totalCount,
-                operatorNotes = entity.operatorNotes,
-                mode = entity.mode,
-                rawBoxCount = entity.rawBoxCount,
-                mergedBoxCount = entity.mergedBoxCount,
-                tileCount = entity.tileCount,
-                durationMs = entity.durationMs,
-                barcode = entity.barcode,
-                productName = entity.productName,
-                expectedStock = entity.expectedStock,
-                unitPrice = entity.unitPrice,
-                syncStatus = entity.syncStatus,
-                lastSyncedAt = entity.lastSyncedAt,
-                photoPath = entity.photoPath,
-                depthMultiplier = entity.depthMultiplier
-            )
+    suspend fun getSessionById(sessionId: Long): InventorySession? =
+        dao.getSessionWithUncertainty(sessionId)?.toDomain()
+
+    suspend fun deleteSession(sessionId: Long): SessionDeletionOutcome =
+        processInventorySnapshotFence.withStableInventory {
+            // Commit the row (and its cascade) first. If the process stops or
+            // cleanup fails afterward, an orphan is safe; a linked missing
+            // photo would instead make every subsequent backup fail.
+            val result = dao.deleteSessionReturningPhotoPath(sessionId)
+            if (result.outcome != SessionDeletionOutcome.DELETED) return@withStableInventory result.outcome
+            val path = result.photoPath ?: return@withStableInventory result.outcome
+            val database = photoCleanupDatabase ?: return@withStableInventory result.outcome
+            val root = privateFilesDir ?: return@withStableInventory result.outcome
+            try {
+                database.withTransaction {
+                    OwnedSessionPhotoFiles.removeIfUnreferenced(root, path, sessionId) {
+                        database.portableInventoryDao().countPhotoReferences(it) > 0
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // This is post-commit cleanup, not a failed deletion. Retain
+                // uncertain files for startup reconciliation; never retry the
+                // destructive row operation based on a cleanup failure.
+                android.util.Log.w("ShelfPulseBackup", "Deleted session photo cleanup incomplete")
+            }
+            result.outcome
+        }
+
+    /** Reclaim only regular, owned normal-capture photos proven unreferenced. */
+    internal suspend fun reconcileUnreferencedSessionPhotos() {
+        val database = photoCleanupDatabase ?: return
+        val root = privateFilesDir ?: return
+        processInventorySnapshotFence.withStableInventory {
+            database.withTransaction {
+                val referenceDao = database.portableInventoryDao()
+                val references = readBoundedRestorePhotoReferences(
+                    referenceDao::photoReferenceBudget, referenceDao::photoReferencePaths
+                )
+                OwnedSessionPhotoFiles.reconcileNormal(root, { dao.getSessionById(it) != null }) { it in references }
+            }
         }
     }
 
-    suspend fun deleteSession(sessionId: Long) {
-        dao.deleteSession(sessionId)
+    internal suspend fun settleRecipient(reviewed: InventorySession, recipient: UncertainSyncRecipient,
+        confirmed: Boolean, unknownConfirmed: Boolean): Boolean {
+        if (recipient !in reviewed.syncUncertainRecipients) return false
+        return dao.settleReviewedRecipient(reviewed.id, reviewed.syncRevision, reviewed.syncStatus,
+            reviewed.syncConnectionId, recipient.connectionId ?: UNKNOWN_SYNC_CONNECTION,
+            recipient.recipientLabel, confirmed, unknownConfirmed, System.currentTimeMillis())
     }
 
-    suspend fun updateSyncStatus(sessionId: Long, status: String, syncedAt: Long? = null) {
-        dao.updateSyncStatus(sessionId, status, syncedAt)
+    internal suspend fun queueForSync(reviewed: InventorySession, binding: com.shelfpulse.ai.data.sync.SyncBinding): Boolean {
+        return dao.queueForSync(reviewed.id, binding.connectionId, binding.recipientLabel,
+            reviewed.syncStatus, reviewed.syncConnectionId, reviewed.syncRevision) == 1
     }
+
+    internal suspend fun finishBoundSync(sessionId: Long, connectionId: String?, revision: Long, status: String, syncedAt: Long? = null): Boolean {
+        require(status in setOf("SYNCED", "UNCERTAIN", "HELD", "QUEUED"))
+        return dao.finishBoundSync(sessionId, connectionId, revision, status, syncedAt) == 1
+    }
+
+    internal suspend fun claimQueuedSync(sessionId: Long, binding: com.shelfpulse.ai.data.sync.SyncBinding, revision: Long) =
+        dao.claimQueuedSync(sessionId, binding.connectionId, binding.recipientLabel, revision) == 1
+
+    internal suspend fun holdInterruptedSends() = dao.holdInterruptedSends()
+
+    internal suspend fun holdRetiredConnectionRows(retiredConnectionId: String) = dao.holdRetiredConnectionRows(retiredConnectionId)
+
+    internal suspend fun reconcileRetiredQueuedRows(prefs: com.shelfpulse.ai.data.sync.SyncPreferences): Boolean =
+        com.shelfpulse.ai.data.sync.reconcileRetiredQueuedConnections(
+            dao::getQueuedConnectionIds, prefs::readQueueRetirementProof, dao::holdRetiredQueuedConnection
+        )
 
     suspend fun updatePhotoPath(sessionId: Long, photoPath: String) {
         dao.updatePhotoPath(sessionId, photoPath)
     }
 
-    suspend fun getPendingSyncSessions(): List<InventorySession> {
-        return dao.getPendingSyncSessions().map { entity ->
-            InventorySession(
-                id = entity.id,
-                timestamp = entity.timestamp,
-                shelfLocation = entity.shelfLocation,
-                totalCount = entity.totalCount,
-                operatorNotes = entity.operatorNotes,
-                mode = entity.mode,
-                rawBoxCount = entity.rawBoxCount,
-                mergedBoxCount = entity.mergedBoxCount,
-                tileCount = entity.tileCount,
-                durationMs = entity.durationMs,
-                barcode = entity.barcode,
-                productName = entity.productName,
-                expectedStock = entity.expectedStock,
-                unitPrice = entity.unitPrice,
-                syncStatus = entity.syncStatus,
-                lastSyncedAt = entity.lastSyncedAt,
-                photoPath = entity.photoPath,
-                depthMultiplier = entity.depthMultiplier
-            )
-        }
-    }
+    suspend fun getPendingSyncSessions(): List<InventorySession> =
+        dao.getPendingSyncSessions().map { it.toDomain() }
 
     suspend fun upsertProduct(product: ProductCatalogEntity) {
-        catalogDao?.upsertProduct(product)
+        upsertProductFromReview(product, processCatalogWriteFence.confirm(product.updatedAt))
+    }
+
+    internal suspend fun upsertProductFromReview(product: ProductCatalogEntity, confirmation: CatalogConfirmation): Boolean {
+        val catalog = catalogDao ?: return false
+        return processCatalogWriteFence.commit(product.barcode, confirmation) {
+            catalog.upsertProduct(product.copy(updatedAt = confirmation.wallTimeMs))
+        }
     }
 
     suspend fun getProductByBarcode(barcode: String): ProductCatalogEntity? {
@@ -181,6 +220,7 @@ class InventoryRepository(
     }
 
     suspend fun deleteProduct(barcode: String) {
-        catalogDao?.delete(barcode)
+        val catalog = catalogDao ?: return
+        processCatalogWriteFence.commit(barcode, processCatalogWriteFence.confirm()) { catalog.delete(barcode) }
     }
 }
