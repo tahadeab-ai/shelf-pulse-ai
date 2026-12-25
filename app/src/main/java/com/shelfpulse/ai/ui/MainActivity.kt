@@ -8,6 +8,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -102,6 +104,8 @@ class MainActivity : AppCompatActivity() {
                 val liveScreenToken = remember { Any() }
                 val engineReady by app.nativeEngine.modelReady.collectAsState()
                 val trackedEpoch by app.nativeEngine.trackedEpochChanges.collectAsState()
+                val activeVideoEpoch by app.nativeEngine.activeVideoTrackerEpoch.collectAsState()
+                val liveWaitingForVideo by liveViewModel.waitingForVideo.collectAsState()
                 val liveOwnsTracker by liveViewModel.ownsTracker.collectAsState()
                 val liveHasClaimedOwner by liveViewModel.hasClaimedOwner.collectAsState()
                 val recoveringLiveOwner by liveViewModel.recoveringOwner.collectAsState()
@@ -306,6 +310,19 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 )
                                 selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(snapViewModel)
+                                selectedTab == NavigationTab.LIVE_SCAN && !liveHasClaimedOwner &&
+                                    (activeVideoEpoch != null || liveWaitingForVideo) -> Column(
+                                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(stringResource(if (activeVideoEpoch != null)
+                                        R.string.live_video_tracker_busy else R.string.live_video_tracker_released))
+                                    Button(
+                                        enabled = activeVideoEpoch == null && liveWaitingForVideo && !recoveringLiveOwner,
+                                        onClick = { liveViewModel.retryInitialLiveOwner() }
+                                    ) { Text(stringResource(R.string.live_video_tracker_retry)) }
+                                }
                                 selectedTab == NavigationTab.LIVE_SCAN && !liveHasClaimedOwner -> Box(
                                     Modifier.fillMaxSize(), contentAlignment = Alignment.Center
                                 ) {
@@ -315,7 +332,9 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 }
                                 selectedTab == NavigationTab.LIVE_SCAN && (!liveOwnsTracker || liveDetachedReview) ->
-                                    RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner)
+                                    RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner,
+                                        canRecover = activeVideoEpoch == null,
+                                        videoTrackerBusy = activeVideoEpoch != null)
                                 // Disposing the old screen closes its binding and
                                 // analyzer. A queued frame cannot borrow the replacement epoch.
                                 selectedTab == NavigationTab.LIVE_SCAN -> key(trackedEpoch) {

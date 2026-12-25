@@ -185,6 +185,9 @@
     <string name="review_already_saved">حُفظت نسخة سابقة؛ ابدأ مسحًا جديدًا</string>
     <string name="live_model_retired">توقف محرك الكشف. هذا آخر عدد تم التحقق منه، وليس مسحًا جديدًا. احفظه محليًا أو أعد الضبط بعد الاستعادة.</string>
     <string name="live_tracker_preparing">جارٍ تهيئة متتبّع البث المباشر…</string>
+    <string name="live_video_tracker_busy">يستخدم تدقيق فيديو المتتبّع حاليًا. أنهِ التدقيق أو ألغِه من نافذته الأصلية قبل بدء المسح المباشر.</string>
+    <string name="live_video_tracker_retry">بدء المسح المباشر عند الجاهزية</string>
+    <string name="live_video_tracker_released">المتتبّع متاح الآن. ابدأ المسح المباشر عندما تكون جاهزًا.</string>
     <string name="review_previous_snapshot_saved">حُفظت النسخة السابقة</string>
     <string name="review_previous_snapshot_warning">حُفظت النسخة السابقة. قد تتضمن المراجعة المعروضة تغييرات لم تُحفظ في تلك الجلسة. التقط أو ابدأ مراجعة جديدة قبل الحفظ مجددًا.</string>
     <string name="review_save_failed">تعذّر حفظ الجرد. احتُفظ بمراجعتك؛ حاول مرة أخرى.</string>

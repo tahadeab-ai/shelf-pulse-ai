@@ -184,6 +184,9 @@
     <string name="review_already_saved">Earlier review saved; start a new scan</string>
     <string name="live_model_retired">The detector stopped. This is the last verified tally, not a new scan. Save it locally or reset after recovery.</string>
     <string name="live_tracker_preparing">Preparing Live tracker…</string>
+    <string name="live_video_tracker_busy">A Video Audit owns the tracker. Finish or cancel that audit in its original window before starting Live Scan.</string>
+    <string name="live_video_tracker_retry">Start Live Scan when ready</string>
+    <string name="live_video_tracker_released">The tracker is available. Start Live Scan when you are ready.</string>
     <string name="review_previous_snapshot_saved">Earlier snapshot saved</string>
     <string name="review_previous_snapshot_warning">The earlier snapshot was saved. This displayed review may include changes not stored in that session. Retake or start a new review before saving again.</string>
     <string name="review_save_failed">Inventory could not be saved. Your review is retained; try again.</string>
