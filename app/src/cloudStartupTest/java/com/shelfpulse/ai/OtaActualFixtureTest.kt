@@ -239,9 +239,9 @@ class OtaActualFixtureTest {
             val partial = File(dir, "update-104.part.apk").apply { writeBytes(payload) }
             val ordinary = File(dir, "update-105.apk").apply { writeBytes(payload) }
             val hash = ReleaseContract.sha(payload)
-            val installedCode = app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode.toInt()
-            check(installedCode == 14)
-            check(ledger.edit().putString(handoff.name, ReleaseContract.Handoff(installedCode + 1, hash).encoded())
+            val installedCode = app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode
+            check(installedCode == 14L)
+            check(ledger.edit().putString(handoff.name, ReleaseContract.Handoff(installedCode + 1L, hash).encoded())
                 .putString(obsolete.name, ReleaseContract.Handoff(installedCode, hash).encoded()).commit())
             // Actual explicit Discard: unknown/pending targets protected,
             // obsolete verified target and ordinary/staged files removed.

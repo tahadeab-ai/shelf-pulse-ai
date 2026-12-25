@@ -2,7 +2,7 @@ name: ShelfPulse Final Integrated Candidate Smoke
 
 on:
   push:
-    branches: [test/cloud-final-integrated]
+    branches: [test/cloud-final-integrated-actual-fix]
 
 permissions:
   contents: read
@@ -13,7 +13,9 @@ concurrency:
 
 jobs:
   source-build:
-    if: github.repository == 'tahadeab-ai/shelf-pulse-ai'
+    # Exact pinned production source passed run 51794692252, job 160123862029.
+    # This isolated fixture-only compile correction reruns only actual CPU smoke.
+    if: github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref_name != 'test/cloud-final-integrated-actual-fix'
     name: Build & Test (arm64-v8a)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -126,13 +128,17 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Prove exact production parent and allowed fixture-only paths
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = aefce814d68f3f43904829f13ae2c1e7204cbcf4
+          test "$(git rev-parse HEAD^)" = 98baa8fe24278585343c2448a662af3db6d63b00
+          test "$(git rev-parse HEAD^^)" = aefce814d68f3f43904829f13ae2c1e7204cbcf4
           test "$(git diff-tree --no-commit-id --name-only -r HEAD^ HEAD | sort)" = "$(printf '%s\n' \
+            .github/workflows/shelfpulse-final-integrated.yml \
+            app/src/cloudStartupTest/java/com/shelfpulse/ai/OtaActualFixtureTest.kt | sort)"
+          test "$(git diff-tree --no-commit-id --name-only -r aefce814d68f3f43904829f13ae2c1e7204cbcf4 HEAD | sort)" = "$(printf '%s\n' \
             .github/workflows/shelfpulse-final-integrated.yml \
             app/build.gradle.kts \
             app/src/cloudStartupTest/AndroidManifest.xml \
@@ -140,7 +146,7 @@ jobs:
             app/src/cloudStartupTest/java/com/shelfpulse/ai/IntegratedInventoryFlowFixtureTest.kt \
             app/src/cloudStartupTest/java/com/shelfpulse/ai/OtaActualFixtureTest.kt \
             cloud-test-fixtures/synthetic-short.mp4 | sort)"
-          git diff --exit-code HEAD^ HEAD -- app/src/main app/src/test scripts gradle .github/workflows/android-ci.yml
+          git diff --exit-code aefce814d68f3f43904829f13ae2c1e7204cbcf4 HEAD -- app/src/main app/src/test scripts gradle .github/workflows/android-ci.yml
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
