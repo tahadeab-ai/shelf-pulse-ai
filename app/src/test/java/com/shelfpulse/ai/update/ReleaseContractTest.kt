@@ -25,6 +25,13 @@ class ReleaseContractTest {
         val r = parse()
         assertEquals(14L, r.versionCode)
         assertEquals("إصلاحات\nFixes", r.changelog)
+        assertEquals("x".repeat(2000), parse(json().put("changelog", "x".repeat(2000))).changelog)
+        val escaped = "Quote: \" slash: \\ emoji: 🧪 Arabic: عربي"
+        assertEquals(escaped, parse(json().put("changelog", escaped)).changelog)
+        rejected { parse(json().put("changelog", "x".repeat(15000))) }
+        rejected { ReleaseContract.parse(("{\"schema\\u0056ersion\":1," + json().toString().substring(1)).toByteArray()) }
+        rejected { ReleaseContract.parse(json().put("changelog", "SENTINEL").toString().replace("SENTINEL", "\\uD800").toByteArray()) }
+        rejected { ReleaseContract.parse(json().put("changelog", "SENTINEL").toString().replace("SENTINEL", "\\q").toByteArray()) }
         rejected { parse(json().put("schemaVersion", 2)) }
         rejected { parse(json().put("applicationId", "other.app")) }
         rejected { parse(json().put("versionCode", "14")) }

@@ -1,6 +1,5 @@
 package com.shelfpulse.ai.update
 
-import org.json.JSONTokener
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.URI
@@ -17,8 +16,6 @@ internal object ReleaseContract {
     const val LATEST = "https://github.com/$REPO/releases/latest/download/$METADATA"
     private val version = Regex("(0|[1-9][0-9]{0,8})(\\.(0|[1-9][0-9]{0,8})){2}")
     private val hash = Regex("[0-9a-f]{64}")
-    private val stringToken = Regex(""""(?:[^"\\\x00-\x1F]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"""")
-    private val numberToken = Regex("[1-9][0-9]{0,17}")
     private val fields = setOf("schemaVersion", "applicationId", "tag", "apkFilename", "versionCode",
         "versionName", "apkUrl", "sha256", "sizeBytes", "signerSha256", "changelog")
 
@@ -33,29 +30,71 @@ internal object ReleaseContract {
     }
 
     // Strict flat JSON object: no duplicate/unknown fields, coercion, nesting,
-    // comments, trailing tokens or non-JSON whitespace. Decode only validated
-    // JSON string tokens with the platform's JSON implementation.
+    // comments, trailing tokens or non-JSON whitespace, malformed UTF-8 or escapes.
     fun parse(bytes: ByteArray): Release {
         require(bytes.size in 1..MAX_METADATA)
         val raw = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
         var pos = 0
         fun ws() { while (pos < raw.length && raw[pos] in " \t\r\n") pos++ }
         fun take(c: Char): Boolean { ws(); if (pos < raw.length && raw[pos] == c) { pos++; return true }; return false }
-        fun token(regex: Regex): String {
-            ws()
-            val m = requireNotNull(regex.find(raw, pos))
-            require(m.range.first == pos)
-            pos = m.range.last + 1
-            return m.value
+        // Scan and decode strings iteratively. A regex with repeated
+        // alternatives on even a bounded untrusted string can recurse on the
+        // JVM stack (e.g. a 2 KiB changelog); never raise the stack or relax
+        // escaping/control/Unicode checks.
+        fun string(): String {
+            require(take('"'))
+            val result = StringBuilder()
+            while (pos < raw.length) {
+                val c = raw[pos++]
+                when {
+                    c == '"' -> return result.toString().also {
+                        require(Charsets.UTF_8.newEncoder().canEncode(it))
+                    }
+                    c == '\\' -> {
+                        require(pos < raw.length)
+                        when (val escaped = raw[pos++]) {
+                            '"', '\\', '/' -> result.append(escaped)
+                            'b' -> result.append('\b')
+                            'f' -> result.append('\u000c')
+                            'n' -> result.append('\n')
+                            'r' -> result.append('\r')
+                            't' -> result.append('\t')
+                            'u' -> {
+                                var code = 0
+                                repeat(4) {
+                                    require(pos < raw.length)
+                                    val h = raw[pos++]
+                                    require(h in '0'..'9' || h in 'a'..'f' || h in 'A'..'F')
+                                    code = code * 16 + requireNotNull(h.digitToIntOrNull(16))
+                                }
+                                result.append(code.toChar())
+                            }
+                            else -> throw IllegalArgumentException("Invalid JSON escape")
+                        }
+                    }
+                    c < ' ' -> throw IllegalArgumentException("Invalid JSON control")
+                    else -> result.append(c)
+                }
+            }
+            throw IllegalArgumentException("Unterminated JSON string")
         }
-        fun string(): String = JSONTokener(token(stringToken)).nextValue() as String
+        fun number(): Long {
+            ws()
+            require(pos < raw.length && raw[pos] in '1'..'9')
+            val start = pos++
+            while (pos < raw.length && raw[pos] in '0'..'9') {
+                require(pos - start < 18)
+                pos++
+            }
+            return raw.substring(start, pos).toLong()
+        }
         val values = mutableMapOf<String, Any>()
         require(take('{'))
         do {
             val k = string()
             require(k in fields && k !in values && take(':'))
             values[k] = if (k in setOf("schemaVersion", "versionCode", "sizeBytes"))
-                token(numberToken).toLong() else string()
+                number() else string()
         } while (take(','))
         require(take('}')); ws(); require(pos == raw.length && values.keys == fields)
         fun s(k: String) = values.getValue(k) as String

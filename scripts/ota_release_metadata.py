@@ -14,8 +14,9 @@ if not __debug__:
 APP = "com.shelfpulse.ai"
 REPO = "tahadeab-ai/shelf-pulse-ai"
 APK = "ShelfPulse-AI-arm64-v8a.apk"
-BASELINE_SHA = "082d7f740c645f6e1b8e04b88f1a724273cf5153f10b42c702a784eac7d93d20"
-BASELINE_SIGNER = "4c5e86453cc34fc7c921d7041c254546ca8bdfe825dc57b60e06b7608cf9e938"
+LEGACY_SHA = "082d7f740c645f6e1b8e04b88f1a724273cf5153f10b42c702a784eac7d93d20"
+LEGACY_SIGNER = "4c5e86453cc34fc7c921d7041c254546ca8bdfe825dc57b60e06b7608cf9e938"
+PERSISTENT_SIGNER = "70f97c9b4bfbde30c0b77cc584f4f05d7607db07c1541013002a142ef73d3039"
 MAX_APK = 134217728
 SEMVER = re.compile(r"(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}\Z")
 SHA = re.compile(r"[0-9a-f]{64}\Z")
@@ -48,26 +49,30 @@ def identity(aapt, path, reject_debuggable=False):
     return code, m[3]
 
 def baseline(args):
-    assert digest(args.previous) == BASELINE_SHA, "Published baseline bytes mismatch"
+    assert SHA.fullmatch(args.previous_sha) and digest(args.previous) == args.previous_sha, "Published baseline bytes mismatch"
     actual, debug = signer(args.apksigner, args.previous)
-    assert SHA.fullmatch(args.expected_signer) and actual == args.expected_signer == BASELINE_SIGNER, "Existing signing identity mismatch"
-    assert not debug or args.allow_legacy_debug, "Legacy debug signing requires explicit owner approval and recovered original key"
     code, name = identity(args.aapt, args.previous)
-    assert (code, name) == (13, "2.4.0"), "Unexpected published baseline version"
-    return actual, code
+    assert args.previous_tag == "v" + name, "Published baseline tag/version mismatch"
+    if args.identity_migration:
+        assert (args.previous_tag, code, name) == ("v2.4.0", 13, "2.4.0"), "One-time migration is only from v2.4.0"
+        assert args.previous_sha == LEGACY_SHA and actual == LEGACY_SIGNER and debug, "Immutable legacy identity evidence mismatch"
+    else:
+        assert actual == PERSISTENT_SIGNER and not debug, "Expected existing persistent signer; no fallback migration"
+    return code
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--previous", type=Path, required=True)
-    p.add_argument("--expected-signer", required=True)
-    p.add_argument("--allow-legacy-debug", action="store_true")
+    p.add_argument("--previous-tag", required=True)
+    p.add_argument("--previous-sha", required=True)
+    p.add_argument("--identity-migration", action="store_true")
     p.add_argument("--apksigner", required=True)
     p.add_argument("--aapt", required=True)
     p.add_argument("--candidate", type=Path)
     p.add_argument("--unsigned", type=Path)
     p.add_argument("--output", type=Path)
     args = p.parse_args()
-    expected, old_version = baseline(args)
+    old_version = baseline(args)
     if args.unsigned:
         code, _ = identity(args.aapt, args.unsigned, reject_debuggable=True)
         assert code > old_version, "OTA version must increase"
@@ -75,10 +80,17 @@ def main():
     if args.candidate:
         assert args.output and args.candidate.name == APK
         current, debug = signer(args.apksigner, args.candidate)
-        assert current == expected and (not debug or args.allow_legacy_debug)
+        assert current == PERSISTENT_SIGNER and not debug, "Candidate must use the approved persistent certificate"
         code, name = identity(args.aapt, args.candidate, reject_debuggable=True)
         assert code > old_version, "OTA version must increase"
         notes = os.environ["OTA_CHANGELOG"]
+        if args.identity_migration:
+            notes += ("\nOne-time signing migration: not an in-place update from v2.4.0. "
+                      "Uninstalling deletes private app data. Save and verify external reports first; "
+                      "full old inventory restore is unavailable.\n"
+                      "ترحيل توقيع لمرة واحدة: ليس تحديثاً مباشراً من الإصدار 2.4.0. "
+                      "حذف التطبيق يمحو بياناته الخاصة. احفظ التقارير خارج التطبيق وتحقق منها أولاً؛ "
+                      "استعادة المخزون القديم بالكامل غير متاحة.")
         assert 0 < len(notes.encode("utf-16-le")) // 2 <= 2000 and notes.strip()
         assert not any((ord(c) < 32 and c not in "\r\n\t") or 0x7f <= ord(c) <= 0x9f
                        or 0x202a <= ord(c) <= 0x202e or 0x2066 <= ord(c) <= 0x2069 for c in notes)
@@ -94,7 +106,7 @@ def main():
             out.write(body)
         print(f"Verified OTA candidate identity, versionCode={code}, sha256={payload['sha256']}")
     else:
-        print(f"Verified published baseline signer SHA-256: {expected}; no signing performed")
+        print(f"Verified published baseline; first identity migration={args.identity_migration}; no signing performed")
 
 if __name__ == "__main__":
     main()

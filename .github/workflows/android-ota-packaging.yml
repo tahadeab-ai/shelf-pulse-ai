@@ -7,12 +7,16 @@ on:
         description: Exact separately approved main commit SHA
         required: true
         type: string
-      expected_signer:
-        description: Independently verified SHA-256 of the existing published APK signer
+      previous_tag:
+        description: Independently reviewed current stable release tag
         required: true
         type: string
-      allow_legacy_debug:
-        description: Explicit owner approval of recovered original legacy debug identity (not a generated key)
+      previous_sha:
+        description: Independently reviewed published previous APK SHA-256
+        required: true
+        type: string
+      identity_migration:
+        description: Explicit one-time migration from lost v2.4.0 debug key to approved persistent certificate; incompatible reinstall
         required: true
         default: false
         type: boolean
@@ -87,10 +91,11 @@ jobs:
         with:
           artifact-ids: ${{ needs.unsigned.outputs.artifact_id }}
           path: ota-input
-      - name: Verify immutable last release and proposed version before signing
+      - name: Verify exact latest stable release and proposed version before signing
         env:
-          EXPECTED_SIGNER: ${{ inputs.expected_signer }}
-          ALLOW_LEGACY_DEBUG: ${{ inputs.allow_legacy_debug }}
+          PREVIOUS_TAG: ${{ inputs.previous_tag }}
+          PREVIOUS_SHA: ${{ inputs.previous_sha }}
+          IDENTITY_MIGRATION: ${{ inputs.identity_migration }}
         run: |
           set -euo pipefail
           sdk="$ANDROID_HOME/build-tools/35.0.0"
@@ -99,54 +104,73 @@ jobs:
           curl --fail --silent --show-error --max-time 30 --max-filesize 1048576 \
             https://api.github.com/repos/tahadeab-ai/shelf-pulse-ai/releases/latest -o latest.json
           python - <<'PY'
-          import json
+          import json, os, re
+          tag = os.environ["PREVIOUS_TAG"]
+          digest = os.environ["PREVIOUS_SHA"]
+          migration = os.environ["IDENTITY_MIGRATION"] == "true"
+          assert re.fullmatch(r"v(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}", tag)
+          assert re.fullmatch(r"[a-f0-9]{64}", digest)
+          assert (tag == "v2.4.0") == migration, "First migration must explicitly acknowledge v2.4.0 incompatibility"
+          if migration:
+              assert digest == "082d7f740c645f6e1b8e04b88f1a724273cf5153f10b42c702a784eac7d93d20"
           r = json.load(open("latest.json"))
-          assert r["tag_name"] == "v2.4.0" and not r["draft"] and not r["prerelease"], "Baseline changed; review and re-pin"
+          assert r["tag_name"] == tag and not r["draft"] and not r["prerelease"], "Latest baseline changed"
           assets = [a for a in r["assets"] if a["name"] == "ShelfPulse-AI-arm64-v8a.apk"]
-          assert len(assets) == 1 and assets[0]["digest"] == "sha256:082d7f740c645f6e1b8e04b88f1a724273cf5153f10b42c702a784eac7d93d20"
+          assert len(assets) == 1 and assets[0]["digest"] == "sha256:" + digest
+          size = assets[0]["size"]
+          assert type(size) is int and 0 < size <= 134217728
+          if migration:
+              assert size == 20756547
+          with open("previous-size.txt", "w") as f:
+              f.write(str(size))
           PY
+          size="$(cat previous-size.txt)"
           curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location \
-            --max-redirs 3 --max-time 120 --max-filesize 20756547 \
-            https://github.com/tahadeab-ai/shelf-pulse-ai/releases/download/v2.4.0/ShelfPulse-AI-arm64-v8a.apk -o previous.apk
-          test "$(stat -c '%s' previous.apk)" = 20756547
-          legacy=()
-          if [ "$ALLOW_LEGACY_DEBUG" = true ]; then legacy=(--allow-legacy-debug); fi
+            --max-redirs 3 --max-time 120 --max-filesize "$size" \
+            "https://github.com/tahadeab-ai/shelf-pulse-ai/releases/download/$PREVIOUS_TAG/ShelfPulse-AI-arm64-v8a.apk" -o previous.apk
+          test "$(stat -c '%s' previous.apk)" = "$size"
+          mode=()
+          if [ "$IDENTITY_MIGRATION" = true ]; then mode=(--identity-migration); fi
           python ota-input/ota_release_metadata.py --previous previous.apk --unsigned ota-input/unsigned.apk \
-            --expected-signer "$EXPECTED_SIGNER" --apksigner "$sdk/apksigner" --aapt "$sdk/aapt" "${legacy[@]}"
-      - name: Sign with recovered existing persistent identity only
+            --previous-tag "$PREVIOUS_TAG" --previous-sha "$PREVIOUS_SHA" --apksigner "$sdk/apksigner" --aapt "$sdk/aapt" "${mode[@]}"
+      - name: Sign with the owner-approved persistent PKCS12 identity
         env:
-          KEYSTORE_BASE64: ${{ secrets.SHELFPULSE_RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.SHELFPULSE_RELEASE_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.SHELFPULSE_RELEASE_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.SHELFPULSE_RELEASE_KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.SHELFPULSE_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.SHELFPULSE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SHELFPULSE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SHELFPULSE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          # These secrets must already represent the authorized original key.
+          # These owner-managed secrets must represent the approved persistent key.
           # Never generate a key or fall back to the runner's debug keystore.
           test -n "$KEYSTORE_BASE64" && test -n "$STORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD"
           umask 077
           key="$(mktemp)"
           trap 'rm -f "$key"' EXIT
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
+          # Verify the certificate of the selected existing key before using it.
+          key_sha="$(keytool -exportcert -storetype PKCS12 -keystore "$key" -storepass:env STORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum)"
+          test "${key_sha%% *}" = 70f97c9b4bfbde30c0b77cc584f4f05d7607db07c1541013002a142ef73d3039
           sdk="$ANDROID_HOME/build-tools/35.0.0"
           mkdir -p ota-output
-          "$sdk/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" \
+          "$sdk/apksigner" sign --ks-type PKCS12 --ks "$key" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
             --out ota-output/ShelfPulse-AI-arm64-v8a.apk ota-input/unsigned.apk
       - name: Verify signer continuity, version, alignment and generate release metadata
         env:
-          EXPECTED_SIGNER: ${{ inputs.expected_signer }}
-          ALLOW_LEGACY_DEBUG: ${{ inputs.allow_legacy_debug }}
+          PREVIOUS_TAG: ${{ inputs.previous_tag }}
+          PREVIOUS_SHA: ${{ inputs.previous_sha }}
+          IDENTITY_MIGRATION: ${{ inputs.identity_migration }}
           OTA_CHANGELOG: ${{ inputs.changelog }}
         run: |
           set -euo pipefail
           sdk="$ANDROID_HOME/build-tools/35.0.0"
-          legacy=()
-          if [ "$ALLOW_LEGACY_DEBUG" = true ]; then legacy=(--allow-legacy-debug); fi
+          mode=()
+          if [ "$IDENTITY_MIGRATION" = true ]; then mode=(--identity-migration); fi
           "$sdk/zipalign" -c -P 16 4 ota-output/ShelfPulse-AI-arm64-v8a.apk
           python ota-input/ota_release_metadata.py --previous previous.apk \
-            --expected-signer "$EXPECTED_SIGNER" --apksigner "$sdk/apksigner" --aapt "$sdk/aapt" \
-            --candidate ota-output/ShelfPulse-AI-arm64-v8a.apk --output ota-output/release.json "${legacy[@]}"
+            --previous-tag "$PREVIOUS_TAG" --previous-sha "$PREVIOUS_SHA" --apksigner "$sdk/apksigner" --aapt "$sdk/aapt" \
+            --candidate ota-output/ShelfPulse-AI-arm64-v8a.apk --output ota-output/release.json "${mode[@]}"
           (cd ota-output && sha256sum ShelfPulse-AI-arm64-v8a.apk release.json > SHA256SUMS.txt)
       - name: Retain gated candidate only (not a release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
