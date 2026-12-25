@@ -30,6 +30,7 @@ import androidx.core.content.ContextCompat
 import com.shelfpulse.ai.R
 import com.shelfpulse.ai.data.barcode.BarcodeScannerHelper
 import com.shelfpulse.ai.data.remote.OpenFoodFactsClient
+import com.shelfpulse.ai.data.remote.ProductLookupResult
 import com.shelfpulse.ai.domain.model.InventoryNumberInput
 import com.shelfpulse.ai.ui.theme.*
 import kotlinx.coroutines.Job
@@ -37,7 +38,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BarcodeScanSheet(
     initialBarcode: String? = null,
@@ -47,6 +47,27 @@ fun BarcodeScanSheet(
     onDismiss: () -> Unit,
     onConfirm: (barcode: String, productName: String, brand: String, expectedStock: Int, unitPrice: Double) -> Unit,
     modifier: Modifier = Modifier
+) {
+    BarcodeScanSheetContent(
+        initialBarcode = initialBarcode, initialProductName = initialProductName,
+        initialExpectedStock = initialExpectedStock, initialUnitPrice = initialUnitPrice,
+        onDismiss = onDismiss, onConfirm = onConfirm, modifier = modifier,
+        lookupProduct = OpenFoodFactsClient::lookupProduct
+    )
+}
+
+/** Single explicit lookup dependency; production wrapper always uses Open Food Facts. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun BarcodeScanSheetContent(
+    initialBarcode: String? = null,
+    initialProductName: String? = null,
+    initialExpectedStock: Int? = null,
+    initialUnitPrice: Double? = null,
+    onDismiss: () -> Unit,
+    onConfirm: (barcode: String, productName: String, brand: String, expectedStock: Int, unitPrice: Double) -> Unit,
+    modifier: Modifier = Modifier,
+    lookupProduct: suspend (String) -> Result<ProductLookupResult>
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -226,7 +247,7 @@ fun BarcodeScanSheet(
                                 statusMessage = context.getString(R.string.msg_lookup_in_progress)
                                 isError = false
                                 lookupJob = coroutineScope.launch {
-                                    val result = OpenFoodFactsClient.lookupProduct(ticket.barcode)
+                                    val result = lookupProduct(ticket.barcode)
                                     ensureActive()
                                     val product = result.getOrNull()?.takeIf { it.barcode.trim() == ticket.barcode }
                                     val settled = lookupDraft.finishLookup(ticket, product) ?: return@launch
