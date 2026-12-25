@@ -5,7 +5,13 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Test-only opt-in: package and ABI are isolated from production.
+val shelfPulseStartupSmoke = providers.gradleProperty("shelfpulseStartupSmoke").map { it == "true" }.orElse(false)
+
 android {
+    if (shelfPulseStartupSmoke.get()) {
+        sourceSets.getByName("androidTest").java.srcDir("src/cloudStartupTest/java")
+    }
     namespace = "com.shelfpulse.ai"
     compileSdk = 35
     ndkVersion = "30.0.16248370"
@@ -18,10 +24,6 @@ android {
         versionName = "2.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        ndk {
-            abiFilters.add("arm64-v8a")
-        }
 
         externalNativeBuild {
             cmake {
@@ -37,6 +39,7 @@ android {
 
     buildTypes {
         release {
+            ndk.abiFilters.add("arm64-v8a")
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("debug")
@@ -46,6 +49,9 @@ android {
             )
         }
         debug {
+            val smoke = shelfPulseStartupSmoke.get()
+            ndk.abiFilters.add(if (smoke) "x86_64" else "arm64-v8a")
+            if (smoke) applicationIdSuffix = ".emulator"
             isDebuggable = true
         }
     }
@@ -85,6 +91,12 @@ android {
 }
 
 dependencies {
+    if (shelfPulseStartupSmoke.get()) {
+        androidTestImplementation("androidx.test.ext:junit:1.2.1")
+        androidTestImplementation("androidx.test:runner:1.6.2")
+        androidTestImplementation(platform(libs.compose.bom))
+        androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    }
     // Core & Lifecycle
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
