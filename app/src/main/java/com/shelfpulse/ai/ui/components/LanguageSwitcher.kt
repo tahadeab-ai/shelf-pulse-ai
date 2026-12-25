@@ -22,10 +22,11 @@ import com.shelfpulse.ai.ui.util.LocaleHelper
 @Composable
 fun LanguageSwitcherTopBarButton(
     modifier: Modifier = Modifier,
-    useHistoryPalette: Boolean = false
+    useHistoryPalette: Boolean = false,
+    useAdaptivePalette: Boolean = false
 ) {
     val isAr = LocaleHelper.isArabic()
-    val palette = if (useHistoryPalette) currentHistoryPalette() else null
+    val palette = if (useHistoryPalette || useAdaptivePalette) currentAdaptivePalette() else null
 
     Surface(
         color = palette?.let { Color(it.surface.background) } ?: Slate800,

@@ -1,5 +1,6 @@
 package com.shelfpulse.ai.ui.theme
 
+import androidx.compose.runtime.Composable
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -154,3 +155,8 @@ internal object ShelfPulseImageOverlayPalette {
     val selected = Amber400
     val excluded = Rose500
 }
+
+/** Explicit roles for migrated controls, even when legacy Material3 Dark is retained elsewhere. */
+@Composable
+internal fun currentAdaptivePalette(): ShelfPulseSemanticPalette =
+    if (LocalShelfPulseShellDark.current) ShelfPulseThemeFoundation.dark else ShelfPulseThemeFoundation.light

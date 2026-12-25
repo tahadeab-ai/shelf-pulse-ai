@@ -300,7 +300,7 @@
     <string name="ota_handoff_protected">تُحتفظ النسخة المسلّمة إلى Android حتى تأكيد إصدارها المثبّت. عُد وأعد التحقق من الملف نفسه للمحاولة مجدداً.</string>
     <string name="ota_cleanup_failed">لم يكتمل تنظيف ملفات التحديث. احذف الملفات المؤقتة غير المحمية قبل بدء عملية أخرى.</string>
     <string name="appearance_title">المظهر</string>
-    <string name="appearance_partial_scope">يغيّر هذا الخيار التنقل وإعدادات المظهر وشاشات بدء التشغيل وقائمة السجل. تبقى شاشات المسح والحوارات السابقة داكنة حتى يكتمل تطوير تباينها الآمن.</string>
+    <string name="appearance_partial_scope">يغيّر هذا الخيار التنقل وإعدادات المظهر وشاشات بدء التشغيل وقائمة السجل وأدوات نتائج الالتقاط والتحقق. تبقى عروض الكاميرا والصور وشاشات البث والفيديو والحوارات السابقة داكنة حتى يكتمل تطوير تباينها الآمن.</string>
     <string name="appearance_dark">داكن</string>
     <string name="appearance_light">فاتح</string>
     <string name="appearance_system">حسب النظام</string>

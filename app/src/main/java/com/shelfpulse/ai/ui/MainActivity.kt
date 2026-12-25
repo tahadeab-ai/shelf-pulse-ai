@@ -354,9 +354,10 @@ class MainActivity : AppCompatActivity() {
                                         }
                                     }
                                     Box(Modifier.weight(1f)) {
-                                        LegacyScanSurface {
+                                        if (selectedTab == NavigationTab.SNAP_VERIFY) {
+                                            SnapVerifyScreen(snapViewModel, allowNewScan = false)
+                                        } else LegacyScanSurface {
                                             when (selectedTab) {
-                                                NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(snapViewModel, allowNewScan = false)
                                                 NavigationTab.LIVE_SCAN -> RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner, canRecover = false)
                                                 else -> VideoAuditScreen(videoAuditViewModel, allowNewScan = false)
                                             }
@@ -384,7 +385,7 @@ class MainActivity : AppCompatActivity() {
                                         startupAttempt++
                                     }
                                 )
-                                selectedTab == NavigationTab.SNAP_VERIFY -> LegacyScanSurface { SnapVerifyScreen(snapViewModel) }
+                                selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(snapViewModel)
                                 selectedTab == NavigationTab.LIVE_SCAN && !liveHasClaimedOwner &&
                                     (activeVideoEpoch != null || liveWaitingForVideo) -> Column(
                                     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
