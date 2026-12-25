@@ -49,4 +49,22 @@ class PortableInventoryCaptureTest {
         assertFalse(held.hasPhoto)
         assertEquals("HELD", held.freshRestoreInsert().syncStatus)
     }
+
+    @Test fun capacityDiagnosticsContainOnlyBoundedScalarFacts() {
+        val sessions = assertThrows(BackupCapacityException::class.java) {
+            PortableCaptureLimits.validateCounts(10_001, 0, 0)
+        }.limit
+        assertEquals(BackupCapacityLimit(BackupCapacityKind.SESSIONS, 10_001, 10_000), sessions)
+        val metadata = assertThrows(BackupCapacityException::class.java) {
+            PortableCaptureLimits.validateBytes(0, Long.MAX_VALUE, 0, 0)
+        }.limit
+        assertEquals(BackupCapacityLimit(BackupCapacityKind.METADATA_BYTES, Long.MAX_VALUE,
+            PortableInventoryMetadataCodec.MAX_METADATA_BYTES.toLong()), metadata)
+        val storage = assertThrows(BackupCapacityException::class.java) {
+            PrivateEncryptedInventoryExport.requirePrivateStorage(100L, 0L)
+        }.limit
+        assertEquals(BackupCapacityLimit(BackupCapacityKind.PRIVATE_STORAGE_BYTES,
+            100L + 32 * 1024 * 1024, 0L), storage)
+        PrivateEncryptedInventoryExport.requirePrivateStorage(100L, storage.measured)
+    }
 }

@@ -80,6 +80,7 @@ class ShelfPulseNativeEngine {
     internal fun detectorEpoch(): Long? = epochFence.detectorCurrent
     internal val detectorEpochChanges get() = epochFence.detectorEpochChanges
     internal val trackedEpochChanges get() = epochFence.trackedEpochChanges
+    internal val activeVideoTrackerEpoch get() = epochFence.activeVideoEpoch
 
     internal fun <T> runForDetectorEpoch(epoch: Long?, operation: () -> T): T? =
         epochFence.runIfDetectorCurrent(epoch, operation)
@@ -197,10 +198,19 @@ class ShelfPulseNativeEngine {
         epochFence.claimFreshOwner(resetTracker = ::resetTrackerForOwner, publish = { _modelReady.value = it })
 
     internal fun claimFreshLiveOwner(expectedDetector: Long?, admit: () -> Boolean): Long? =
-        epochFence.claimLiveTracker(expectedDetector, ::resetTrackerForOwner, publish = { _modelReady.value = it }, admit = admit)
+        claimFreshLiveOwner(expectedDetector, admit, {})
+
+    internal fun claimFreshLiveOwner(
+        expectedDetector: Long?, admit: () -> Boolean, onVideoBusy: () -> Unit
+    ): Long? = epochFence.claimLiveTracker(
+        expectedDetector, ::resetTrackerForOwner, publish = { _modelReady.value = it },
+        admit = admit, onVideoBusy = onVideoBusy
+    )
 
     internal fun claimVideoTracker(expectedDetector: Long?, admit: () -> Boolean): Long? =
         epochFence.claimVideoTracker(expectedDetector, ::resetTrackerForOwner, publish = { _modelReady.value = it }, admit = admit)
+
+    internal fun releaseVideoTracker(epoch: Long) = epochFence.releaseVideoTracker(epoch)
 
     fun resetTracker() {
         try {

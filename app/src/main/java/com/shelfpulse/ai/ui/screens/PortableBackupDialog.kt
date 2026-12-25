@@ -14,6 +14,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.shelfpulse.ai.R
+import com.shelfpulse.ai.data.backup.BackupCapacityKind
 import com.shelfpulse.ai.ui.viewmodel.*
 
 @Composable
@@ -42,6 +43,7 @@ internal fun PortableBackupDialog(owner: PortableBackupViewModel, visible: Boole
                 if (state.notice != BackupNotice.NONE) {
                     Text(stringResource(when (state.notice) {
                         BackupNotice.PREPARE_FAILED -> R.string.backup_prepare_failed
+                        BackupNotice.CAPACITY_LIMIT -> R.string.backup_capacity_failed
                         BackupNotice.WRITE_UNVERIFIED -> R.string.backup_write_unverified
                         BackupNotice.WRITE_CANCELLED -> R.string.backup_write_cancelled
                         BackupNotice.IMPORT_FAILED -> R.string.backup_import_failed
@@ -52,6 +54,24 @@ internal fun PortableBackupDialog(owner: PortableBackupViewModel, visible: Boole
                         BackupNotice.RESTORE_COMPLETE -> R.string.backup_restore_complete
                         BackupNotice.NONE -> R.string.backup_description
                     }))
+                }
+                state.capacityLimit?.let { limit ->
+                    val detail = when (limit.kind) {
+                        BackupCapacityKind.SESSIONS -> R.string.backup_limit_sessions
+                        BackupCapacityKind.RECORDS -> R.string.backup_limit_records
+                        BackupCapacityKind.CATALOG -> R.string.backup_limit_catalog
+                        BackupCapacityKind.METADATA_BYTES -> R.string.backup_limit_metadata
+                        BackupCapacityKind.PATH_BYTES -> R.string.backup_limit_paths
+                        BackupCapacityKind.OVERSIZED_ROWS -> R.string.backup_limit_fields
+                        BackupCapacityKind.PHOTO_BYTES -> R.string.backup_limit_photo
+                        BackupCapacityKind.TOTAL_PHOTO_BYTES -> R.string.backup_limit_total_photos
+                        BackupCapacityKind.PRIVATE_STORAGE_BYTES -> R.string.backup_limit_storage
+                    }
+                    Text(stringResource(detail, limit.measured, limit.maximum),
+                        color = MaterialTheme.colorScheme.error)
+                    if (limit.kind == BackupCapacityKind.PRIVATE_STORAGE_BYTES)
+                        Text(stringResource(R.string.backup_capacity_free_space))
+                    else Text(stringResource(R.string.backup_capacity_keep_inventory))
                 }
                 if (state.cleanupWarning && state.notice != BackupNotice.CLEANUP_WARNING) {
                     Text(stringResource(R.string.backup_cleanup_warning))

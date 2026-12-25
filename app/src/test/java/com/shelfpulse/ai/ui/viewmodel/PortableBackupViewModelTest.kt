@@ -1,6 +1,9 @@
 package com.shelfpulse.ai.ui.viewmodel
 
 import android.net.Uri
+import com.shelfpulse.ai.data.backup.BackupCapacityException
+import com.shelfpulse.ai.data.backup.BackupCapacityKind
+import com.shelfpulse.ai.data.backup.BackupCapacityLimit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
@@ -22,6 +25,7 @@ class PortableBackupViewModelTest {
         var prepares = 0
         var cleanupFailed = false
         var failPreparation = false
+        var capacityFailure: BackupCapacityLimit? = null
         override fun hasCleanupFailure() = cleanupFailed
         var wait: CompletableDeferred<Unit>? = null
         override suspend fun prepareExport(passphrase: CharArray): BackupExportHandle {
@@ -34,6 +38,7 @@ class PortableBackupViewModelTest {
                 cleanupFailed = true
                 error("Synthetic preparation cleanup failure")
             }
+            capacityFailure?.let { throw BackupCapacityException(it) }
             return handle
         }
         override suspend fun writeExport(uri: Uri, handle: BackupExportHandle) { error("unexpected write") }
@@ -190,4 +195,31 @@ class PortableBackupViewModelTest {
         runCurrent()
     }
 
+
+    @Test fun limitDenialShowsSafeDetailsWithoutArchiveAndCanRetryAfterResolution() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val limit = BackupCapacityLimit(BackupCapacityKind.SESSIONS, 10_001, 10_000)
+        val fake = Fake().apply { capacityFailure = limit }
+        val owner = PortableBackupViewModel(fake, CoroutineScope(SupervisorJob() + dispatcher), dispatcher)
+        val secret = "synthetic-passphrase".toCharArray()
+        owner.prepareExport(secret)
+        runCurrent()
+        assertEquals(BackupPhase.IDLE, owner.state.value.phase)
+        assertEquals(BackupNotice.CAPACITY_LIMIT, owner.state.value.notice)
+        assertEquals(limit, owner.state.value.capacityLimit)
+        assertNull(owner.state.value.counts)
+        assertTrue(secret.all { it == '\u0000' })
+        assertFalse(owner.requestExportPicker())
+        assertEquals(0, fake.handle.closes)
+        fake.capacityFailure = null
+        owner.prepareExport("synthetic-passphrase".toCharArray())
+        runCurrent()
+        assertEquals(BackupPhase.EXPORT_READY, owner.state.value.phase)
+        assertNull(owner.state.value.capacityLimit)
+        assertTrue(owner.discard())
+        runCurrent()
+        assertEquals(1, fake.handle.closes)
+        owner.retire()
+        runCurrent()
+    }
 }

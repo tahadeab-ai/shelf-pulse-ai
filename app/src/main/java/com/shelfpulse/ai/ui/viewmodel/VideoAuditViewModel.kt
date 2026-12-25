@@ -187,6 +187,7 @@ class VideoAuditViewModel(
         }
         auditJob = viewModelScope.launch(Dispatchers.Default) {
             var processed = 0
+            var leasedEpoch: Long? = null
             val records = linkedMapOf<Int, ShelfScanRecord>()
             try {
                 auditMutex.withLock {
@@ -201,6 +202,7 @@ class VideoAuditViewModel(
                         updateRun(generation) { it.copy(auditStatus = VideoAuditStatus.FAILED) }
                         return@withLock
                     }
+                    leasedEpoch = epoch
                     ensureActive()
                     withVideo(context, uri) { retriever ->
                         for (index in 0 until previous.totalFrames) {
@@ -262,6 +264,10 @@ class VideoAuditViewModel(
             } catch (_: LinkageError) {
                 Log.w(TAG, "Native video inference unavailable")
                 updateRun(generation) { it.copy(auditStatus = videoAuditFailureStatus(processed)) }
+            } finally {
+                // Only after the actual worker has returned from its native
+                // work. Cancellation must not prematurely unblock Live.
+                leasedEpoch?.let(nativeEngine::releaseVideoTracker)
             }
         }
     }
