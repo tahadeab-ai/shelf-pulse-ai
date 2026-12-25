@@ -36,6 +36,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Actual shared production Compose sheet, hosted in a disposable Activity.
  * Only its explicit lookup callback is synthetic; no external request or
@@ -63,6 +64,9 @@ class BarcodeLookupUiFixtureTest {
         val staleName = "Synthetic stale A"
         val freshName = "Synthetic current B"
         val freshBrand = "Synthetic current brand"
+        val requestsA = AtomicInteger()
+        val requestsB = AtomicInteger()
+        val unexpectedRequests = AtomicInteger()
         val enteredA = CompletableDeferred<Unit>()
         val enteredB = CompletableDeferred<Unit>()
         val returnedA = CompletableDeferred<Unit>()
@@ -99,8 +103,8 @@ class BarcodeLookupUiFixtureTest {
         }
         fun edit(value: String): UiObject2 =
             visible(By.clazz("android.widget.EditText").text(value).pkg(app.packageName))
-        fun action(id: Int, expectedEnabled: Boolean, icon: Boolean = false): UiObject2 {
-            val selector = if (icon) desc(id) else text(id)
+        fun action(id: Int, expectedEnabled: Boolean): UiObject2 {
+            val selector = text(id)
             var observed = "missing label"
             repeat(12) { attempt ->
                 var node = device.findObject(selector)
@@ -116,6 +120,49 @@ class BarcodeLookupUiFixtureTest {
                 swipe(attempt < 5)
             }
             error("Sheet action $id expected enabled=$expectedEnabled ($language): $observed")
+        }
+        fun lookupAction(): UiObject2 {
+            val wanted = localized.getString(R.string.btn_lookup_online)
+            var observed = "missing icon"
+            repeat(12) { attempt ->
+                val node = device.findObject(desc(R.string.btn_lookup_online))
+                if (node != null && !node.visibleBounds.isEmpty && node.isEnabled) {
+                    var candidate: UiObject2? = node
+                    val chain = mutableListOf<String>()
+                    while (candidate != null) {
+                        chain += "${candidate.className} enabled=${candidate.isEnabled} clickable=${candidate.isClickable}"
+                        if (candidate.className == "android.widget.Button" && candidate.isEnabled &&
+                            candidate.isClickable && !candidate.visibleBounds.isEmpty) return candidate
+                        // Never tap the surrounding editable field just because
+                        // it happens to be a clickable ancestor.
+                        if (candidate.className == "android.widget.EditText") break
+                        candidate = candidate.parent
+                    }
+                    observed = chain.joinToString(" > ")
+                    // Exact visible trailing icon semantics are a legitimate
+                    // targeted UI action even when Compose merges the Button's role.
+                    if (node.className != "android.widget.EditText" && node.contentDescription == wanted)
+                        return node
+                }
+                swipe(attempt < 5)
+            }
+            error("Lookup icon unavailable ($language): $observed")
+        }
+        fun fieldMatches(value: String) = device.hasObject(
+            By.clazz("android.widget.EditText").text(value).pkg(app.packageName))
+        suspend fun <T> awaitDeferred(phase: String, deferred: CompletableDeferred<T>): T {
+            try { return withTimeout(10_000) { deferred.await() } }
+            catch (failure: kotlinx.coroutines.TimeoutCancellationException) {
+                val evidence = runCatching {
+                    "callsA=${requestsA.get()} callsB=${requestsB.get()} unexpected=${unexpectedRequests.get()} " +
+                        "fieldA=${fieldMatches(barcodeA)} fieldB=${fieldMatches(barcodeB)} " +
+                        "manualName=${fieldMatches(manualName)} currentName=${fieldMatches(freshName)} " +
+                        "pendingLabel=${device.hasObject(text(R.string.msg_lookup_in_progress))} " +
+                        "lookupIcon=${device.hasObject(desc(R.string.btn_lookup_online))}"
+                }.getOrDefault("known field probes unavailable")
+                Log.e("ShelfPulseBarcodeQA", "barcode=$language phase=$phase $evidence")
+                throw AssertionError("Timeout: $phase ($language); $evidence", failure)
+            }
         }
         suspend fun await(label: String, predicate: () -> Boolean) {
             try { withTimeout(35_000) { while (!predicate()) delay(50) } }
@@ -157,20 +204,29 @@ class BarcodeLookupUiFixtureTest {
                                 lookupProduct = { barcode ->
                                     when (barcode) {
                                         barcodeA -> {
-                                            check(enteredA.complete(Unit))
-                                            // Deliberately non-cooperative fake transport: a
-                                            // cancelled A response can still reach its caller.
-                                            withContext(NonCancellable) {
-                                                val result = replyA.await()
-                                                returnedA.complete(Unit)
-                                                result
+                                            requestsA.incrementAndGet()
+                                            if (!enteredA.complete(Unit)) {
+                                                Result.failure(IllegalStateException("Duplicate synthetic A request"))
+                                            } else {
+                                                // Deliberately non-cooperative fake transport: a
+                                                // cancelled A response can still reach its caller.
+                                                withContext(NonCancellable) {
+                                                    val result = replyA.await()
+                                                    returnedA.complete(Unit)
+                                                    result
+                                                }
                                             }
                                         }
                                         barcodeB -> {
-                                            check(enteredB.complete(Unit))
-                                            replyB.await()
+                                            requestsB.incrementAndGet()
+                                            if (!enteredB.complete(Unit)) {
+                                                Result.failure(IllegalStateException("Duplicate synthetic B request"))
+                                            } else replyB.await()
                                         }
-                                        else -> error("Unexpected synthetic lookup request")
+                                        else -> {
+                                            unexpectedRequests.incrementAndGet()
+                                            Result.failure(IllegalStateException("Unexpected synthetic lookup request"))
+                                        }
                                     }
                                 }
                             )
@@ -180,8 +236,8 @@ class BarcodeLookupUiFixtureTest {
             }
             visible(text(R.string.sheet_barcode_title))
             edit(barcodeA)
-            action(R.string.btn_lookup_online, true, icon = true).click()
-            withTimeout(10_000) { enteredA.await() }
+            lookupAction().click()
+            awaitDeferred("A lookup admission", enteredA)
             visible(text(R.string.msg_lookup_in_progress))
             assertFalse(action(R.string.btn_link_sku_confirm, false).isEnabled)
             assertFalse(confirmed.isCompleted)
@@ -190,13 +246,18 @@ class BarcodeLookupUiFixtureTest {
             // A typed name edit invalidates A; editing the barcode next must
             // keep the manual text (not erase it as lookup-owned metadata).
             edit(initialName).text = manualName
+            edit(manualName)
             edit(barcodeA).text = barcodeB
+            edit(barcodeB)
             edit(manualName)
             check(action(R.string.btn_link_sku_confirm, true).isEnabled)
             assertFalse(confirmed.isCompleted)
-
-            action(R.string.btn_lookup_online, true, icon = true).click()
-            withTimeout(10_000) { enteredB.await() }
+            // Bring the exact edited barcode and its own trailing lookup
+            // icon into view after scrolling to check Confirm.
+            edit(barcodeB)
+            Log.i("ShelfPulseBarcodeQA", "barcode=$language edited_fields_verified_before_B_lookup")
+            lookupAction().click()
+            awaitDeferred("B lookup admission", enteredB)
             visible(text(R.string.msg_lookup_in_progress))
             assertFalse(action(R.string.btn_link_sku_confirm, false).isEnabled)
             edit(manualName)
@@ -208,7 +269,7 @@ class BarcodeLookupUiFixtureTest {
             edit(freshBrand)
             check(action(R.string.btn_link_sku_confirm, true).isEnabled)
             replyA.complete(Result.success(ProductLookupResult(barcodeA, staleName, "Synthetic stale brand")))
-            withTimeout(10_000) { returnedA.await() }
+            awaitDeferred("late A transport return", returnedA)
             instrumentation.waitForIdleSync()
             edit(barcodeB)
             edit(freshName)
@@ -216,10 +277,13 @@ class BarcodeLookupUiFixtureTest {
             assertFalse(confirmed.isCompleted)
             Log.i("ShelfPulseBarcodeQA", "barcode=$language delayed_old_response_rejected_visible_B")
             action(R.string.btn_link_sku_confirm, true).click()
-            val result = withTimeout(10_000) { confirmed.await() }
+            val result = awaitDeferred("explicit confirmation callback", confirmed)
             assertEquals(barcodeB, result.barcode)
             assertEquals(freshName, result.name)
             assertEquals(freshBrand, result.brand)
+            assertEquals(1, requestsA.get())
+            assertEquals(1, requestsB.get())
+            assertEquals(0, unexpectedRequests.get())
             assertEquals(7, result.stock)
             assertEquals(1.75, result.price, 0.0)
             assertEquals(0L, portable.countRestoreSessions())
