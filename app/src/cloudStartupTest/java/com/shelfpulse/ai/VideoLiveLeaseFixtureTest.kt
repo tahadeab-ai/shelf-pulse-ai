@@ -1,0 +1,127 @@
+package com.shelfpulse.ai
+
+import android.app.LocaleManager
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.os.LocaleList
+import android.os.SystemClock
+import android.util.Log
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import com.shelfpulse.ai.ui.MainActivity
+import com.shelfpulse.ai.ui.viewmodel.LiveScanViewModel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Actual independent Activity tasks and JNI tracker, with an explicitly held
+ * synthetic Video ownership token (not playback or physical split-screen).
+ * Holding the lease rather than racing a short MP4 makes denial reproducible.
+ */
+@RunWith(AndroidJUnit4::class)
+class VideoLiveLeaseFixtureTest {
+    @Test fun activeVideoLeaseBlocksOtherWindowUntilExplicitLiveRetry() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        check(context.packageName == "com.shelfpulse.ai.emulator")
+        val app = context.applicationContext as ShelfPulseApplication
+        val language = requireNotNull(InstrumentationRegistry.getArguments().getString("startupLocale"))
+        check(language in setOf("en", "ar"))
+        val locales = LocaleList.forLanguageTags(language)
+        checkNotNull(context.getSystemService(LocaleManager::class.java)).applicationLocales = locales
+        val localized = context.createConfigurationContext(
+            Configuration(context.resources.configuration).apply { setLocales(locales) }
+        )
+        val device = UiDevice.getInstance(instrumentation)
+        fun text(id: Int) = By.text(localized.getString(id)).pkg(context.packageName)
+        fun desc(id: Int) = By.desc(localized.getString(id)).pkg(context.packageName)
+        fun await(label: String, timeoutMs: Long = 30_000, predicate: () -> Boolean) {
+            val deadline = SystemClock.uptimeMillis() + timeoutMs
+            while (SystemClock.uptimeMillis() < deadline) {
+                if (predicate()) return
+                SystemClock.sleep(100)
+            }
+            error("Timed out: $label")
+        }
+        fun launchTask() = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        ) as MainActivity
+        val engine = app.nativeEngine
+        val bitmap = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
+        var first: MainActivity? = null
+        var second: MainActivity? = null
+        var lease: Long? = null
+        try {
+            val source = launchTask()
+            first = source
+            check(device.wait(Until.hasObject(desc(R.string.btn_import_photo)), 45_000))
+            check(engine.modelReady.value)
+            val detector = requireNotNull(engine.detectorEpoch())
+            val sessionsBefore = runBlocking { withTimeout(5_000) { app.repository.allSessions.first() } }
+            val active = requireNotNull(engine.claimVideoTracker(detector) { true })
+            lease = active
+            check(engine.activeVideoTrackerEpoch.value == active)
+            check(engine.runForModelEpoch(active) {
+                engine.detectBitmapOrNull(bitmap, 0.30f, 0.45f, enableTracking = true, targetSize = 320) != null
+            } == true)
+            val target = launchTask()
+            second = target
+            check(source !== target && source.taskId != target.taskId)
+            lateinit var live: LiveScanViewModel
+            instrumentation.runOnMainSync {
+                check(!source.isDestroyed)
+                live = ViewModelProvider(target)[LiveScanViewModel::class.java]
+            }
+            check(device.wait(Until.hasObject(desc(R.string.btn_import_photo)), 30_000))
+            checkNotNull(device.wait(Until.findObject(text(R.string.tab_live_scan)), 15_000)).click()
+            await("native Live claim rejected") { live.waitingForVideo.value && !live.recoveringOwner.value }
+            check(device.wait(Until.hasObject(text(R.string.live_video_tracker_busy)), 15_000))
+            check(device.wait(Until.hasObject(text(R.string.live_video_tracker_retry).enabled(false)), 10_000))
+            check(live.captureModelEpoch() == null && !live.uiState.value.canSaveLiveResult)
+            check(engine.activeVideoTrackerEpoch.value == active && engine.modelEpoch() == active)
+            check(engine.detectorEpoch() == detector)
+            check(engine.runForModelEpoch(active) {
+                engine.detectBitmapOrNull(bitmap, 0.30f, 0.45f, enableTracking = true, targetSize = 320) != null
+            } == true)
+            engine.releaseVideoTracker(active - 1)
+            check(engine.activeVideoTrackerEpoch.value == active)
+            engine.releaseVideoTracker(active)
+            lease = null
+            check(device.wait(Until.hasObject(text(R.string.live_video_tracker_released)), 15_000))
+            check(device.wait(Until.hasObject(text(R.string.live_video_tracker_retry).enabled(true)), 10_000))
+            // Force lifecycle/navigation reconciliation without clicking Retry.
+            checkNotNull(device.wait(Until.findObject(text(R.string.tab_snap_verify)), 10_000)).click()
+            check(device.wait(Until.hasObject(desc(R.string.btn_import_photo)), 10_000))
+            checkNotNull(device.wait(Until.findObject(text(R.string.tab_live_scan)), 10_000)).click()
+            check(device.wait(Until.hasObject(text(R.string.live_video_tracker_released)), 10_000))
+            check(live.waitingForVideo.value && live.captureModelEpoch() == null)
+            check(engine.modelEpoch() == active)
+            checkNotNull(device.wait(Until.findObject(text(R.string.live_video_tracker_retry).enabled(true)), 10_000)).click()
+            await("explicit recovery acquires new Live owner") { live.captureModelEpoch() != null }
+            val newEpoch = requireNotNull(live.captureModelEpoch())
+            check(newEpoch != active && engine.modelEpoch() == newEpoch)
+            check(engine.detectorEpoch() == detector && engine.activeVideoTrackerEpoch.value == null)
+            check(!live.waitingForVideo.value)
+            check(engine.runForModelEpoch(active) { false } == null)
+            check(runBlocking { withTimeout(5_000) { app.repository.allSessions.first() } } == sessionsBefore)
+            Log.i("ShelfPulseLeaseQA", "lease=$language distinct_tasks_native_tracker_guard_explicit_retry_verified")
+        } finally {
+            lease?.let(engine::releaseVideoTracker)
+            instrumentation.runOnMainSync {
+                second?.finishAndRemoveTask()
+                first?.finishAndRemoveTask()
+            }
+            bitmap.recycle()
+        }
+    }
+}
