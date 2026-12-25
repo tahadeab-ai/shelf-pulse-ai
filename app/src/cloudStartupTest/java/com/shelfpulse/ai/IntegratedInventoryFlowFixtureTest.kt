@@ -124,8 +124,77 @@ class IntegratedInventoryFlowFixtureTest {
                 live = owners[LiveScanViewModel::class.java]
                 backup = owners[PortableBackupViewModel::class.java]
             }
-            check(device.wait(Until.hasObject(By.desc(label(R.string.btn_import_photo)).pkg(app.packageName)), 45_000))
-            check(engine.modelReady.value)
+            // Do not infer model readiness, active tab or language from one
+            // accessibility selector. Explicitly verify each indispensable
+            // production condition before selecting the Snap controls.
+            val english = app.createConfigurationContext(
+                Configuration(app.resources.configuration).apply { setLocales(LocaleList.forLanguageTags("en")) }
+            )
+            fun present(id: Int, useEnglish: Boolean = false): Boolean {
+                val value = (if (useEnglish) english else localized).getString(id)
+                return device.hasObject(By.text(value).pkg(app.packageName)) ||
+                    device.hasObject(By.desc(value).pkg(app.packageName))
+            }
+            fun actionVisible(id: Int): Boolean {
+                val value = label(id)
+                val nodes = device.findObjects(By.desc(value).pkg(app.packageName)) +
+                    device.findObjects(By.text(value).pkg(app.packageName))
+                return nodes.any { node ->
+                    if (node.visibleBounds.isEmpty) false else {
+                        var action: UiObject2? = node
+                        while (action != null && !action.isClickable &&
+                            action.className != "android.widget.Button") action = action.parent
+                        action?.let { it.isEnabled && it.isClickable && !it.visibleBounds.isEmpty } == true
+                    }
+                }
+            }
+            fun cameraGranted() = app.checkSelfPermission(android.Manifest.permission.CAMERA) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            fun activityArabic(): Boolean {
+                var arabic = false
+                instrumentation.runOnMainSync {
+                    arabic = running.resources.configuration.locales.get(0).language == "ar"
+                }
+                return arabic
+            }
+            fun readinessEvidence(): String =
+                "foreground=${device.currentPackageName == app.packageName} " +
+                    "arabic=${activityArabic()} permission=${cameraGranted()} " +
+                    "modelReady=${engine.modelReady.value} detector=${engine.detectorEpoch() != null} " +
+                    "navAR=${present(R.string.tab_snap_verify)} navEN=${present(R.string.tab_snap_verify, true)} " +
+                    "importAR=${present(R.string.btn_import_photo)} importEN=${present(R.string.btn_import_photo, true)} " +
+                    "captureAR=${present(R.string.btn_capture)} importAction=${actionVisible(R.string.btn_import_photo)} " +
+                    "loading=${present(R.string.model_loading) || present(R.string.model_loading, true)} " +
+                    "modelFailed=${present(R.string.model_init_failed_title) || present(R.string.model_init_failed_title, true)} " +
+                    "modelMissing=${present(R.string.model_missing_title) || present(R.string.model_missing_title, true)} " +
+                    "permissionScreen=${present(R.string.camera_permission_required) || present(R.string.camera_permission_required, true)}"
+            try {
+                await("app foreground") { device.currentPackageName == app.packageName }
+                check(cameraGranted()) { "Camera permission was not granted to the disposable app" }
+                await("active Arabic Activity and navigation") {
+                    activityArabic() && present(R.string.tab_snap_verify) && present(R.string.tab_video_audit)
+                }
+                click(R.string.tab_snap_verify)
+                await("native detector startup", 60_000) {
+                    check(!present(R.string.model_init_failed_title) && !present(R.string.model_missing_title)) {
+                        "Production model startup displayed a failure"
+                    }
+                    engine.modelReady.value && engine.detectorEpoch() != null
+                }
+                // Empty Snap uses localized icon semantics; a visible Text
+                // action is also legitimate per the existing screen source.
+                await("visible enabled Arabic Snap import and capture actions") {
+                    actionVisible(R.string.btn_import_photo) && actionVisible(R.string.btn_capture)
+                }
+                check(device.currentPackageName == app.packageName && activityArabic() && engine.modelReady.value)
+                Log.i("ShelfPulseIntegratedQA", "integrated_startup_real_arabic_snap_verified")
+            } catch (failure: Throwable) {
+                // Only known boolean control probes, never raw hierarchy text,
+                // paths, screenshots, credentials or inventory contents.
+                Log.e("ShelfPulseIntegratedQA", "integrated_startup_evidence " +
+                    runCatching { readinessEvidence() }.getOrDefault("known-control probes unavailable"))
+                throw failure
+            }
             val detector = requireNotNull(engine.detectorEpoch())
             click(R.string.tab_video_audit)
             check(device.wait(Until.hasObject(text(R.string.btn_import_video)), 15_000))
