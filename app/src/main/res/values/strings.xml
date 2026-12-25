@@ -300,4 +300,11 @@
     <string name="ota_installer_unavailable">No unique trusted Android package installer was found. No file access was granted.</string>
     <string name="ota_handoff_protected">A copy handed to Android is retained until its installed version is confirmed. Return and verify the same file to retry.</string>
     <string name="ota_cleanup_failed">Update cleanup is incomplete. Discard unprotected cached files before starting another operation.</string>
+    <string name="appearance_title">Appearance</string>
+    <string name="appearance_partial_scope">This preference changes navigation, settings, startup screens, History, Snap &amp; Verify result controls, dedicated Video Audit controls, and Live Scan waiting and retired review screens. Live camera HUD, image views, over-video controls, and legacy dialogs intentionally remain dark.</string>
+    <string name="appearance_dark">Dark</string>
+    <string name="appearance_light">Light</string>
+    <string name="appearance_system">Follow system</string>
+    <string name="appearance_save_failed">Appearance could not be saved. Try again.</string>
+    <string name="history_items_with_depth">%1$d items (%2$d×%3$d)</string>
 </resources>
