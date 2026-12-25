@@ -127,4 +127,102 @@ class SyncBindingTest {
         assertFalse(binding.recipientLabel.contains("secret"))
         assertFalse(binding.recipientLabel.contains(state.config.bearerToken))
     }
+
+    @Test fun actualPayloadPreparationIsLocalAndSanitizedBeforeDurableClaim() = runBlocking {
+        val state = SyncPreferenceState(config("https://example.invalid/private?token=hidden"), "current")
+        val connector = HttpSyncConnector()
+        val valid = row(1, "current").copy(operatorNotes = "private notes")
+        val prepared = connector.prepareSession(valid, state.config).getOrThrow()
+        assertTrue(prepared.bytes.isNotEmpty())
+        assertFalse(prepared.toString().contains("private"))
+        assertFalse(prepared.toString().contains("hidden"))
+        assertFalse(prepared.toString().contains(state.config.bearerToken))
+        // JSONObject refuses nonfinite stock values. This local serialization
+        // failure cannot have reached the recipient and must not add UNCERTAIN.
+        val invalid = valid.copy(unitPrice = Double.NaN, syncRevision = 4)
+        val failed = connector.prepareSession(invalid, state.config)
+        assertTrue(failed.isFailure)
+        assertEquals("Unable to prepare the sync payload", failed.exceptionOrNull()?.message)
+        val statuses = mutableListOf<Pair<Long, String>>()
+        val retry = processPreparedBoundSync({ state }, { listOf(invalid) },
+            claim = { _, _ -> error("Invalid payload reached SENDING") },
+            finish = { r, status, _ -> statuses += r.syncRevision to status; true },
+            prepare = connector::prepareSession,
+            send = { _, _ -> error("Invalid payload reached transport") })
+        assertFalse(retry)
+        assertEquals(listOf(4L to "HELD"), statuses)
+    }
+
+    @Test fun changedBindingDuringPreparationNeverClaimsOrDispatches() = runBlocking {
+        val old = SyncPreferenceState(config(), "old")
+        var state = old
+        var final: Pair<Long, String>? = null
+        val retry = processPreparedBoundSync({ state }, { listOf(row(1, "old").copy(syncRevision = 3)) },
+            claim = { _, _ -> error("Retired preparation reached SENDING") },
+            finish = { r, status, _ -> final = r.syncRevision to status; true },
+            prepare = { _, _ ->
+                state = SyncPreferenceState(config("https://example.invalid/new"), "new")
+                Result.success("prepared")
+            },
+            send = { _: String, _ -> error("Retired preparation reached transport") })
+        assertFalse(retry)
+        assertEquals(3L to "HELD", final)
+    }
+
+    @Test fun unavailableDuringPreparationLeavesQueueUnchangedAndRetries() = runBlocking {
+        var state = SyncPreferenceState(config(), "old")
+        val retry = processPreparedBoundSync({ state }, { listOf(row(1, "old")) },
+            claim = { _, _ -> error("Unavailable binding reached SENDING") },
+            finish = { _, _, _ -> error("Temporary unavailable storage changed queue") },
+            prepare = { _, _ ->
+                state = SyncPreferenceState(issue = SyncStorageIssue.UNAVAILABLE)
+                Result.success("prepared")
+            },
+            send = { _: String, _ -> error("Unavailable binding reached transport") })
+        assertTrue(retry)
+    }
+
+    @Test fun preparedRequestCannotSendIfExactClaimLoses() = runBlocking {
+        val state = SyncPreferenceState(config(), "current")
+        val events = mutableListOf<String>()
+        val retry = processPreparedBoundSync({ state }, { listOf(row(1, "current").copy(syncRevision = 9)) },
+            claim = { r, binding ->
+                assertEquals(9L, r.syncRevision)
+                assertEquals("current", binding.connectionId)
+                events += "claim"; false
+            },
+            finish = { _, _, _ -> error("Lost claim must not settle another revision") },
+            prepare = { _, _ -> events += "prepare"; Result.success("prepared") },
+            send = { _: String, _ -> error("Lost claim reached transport") })
+        assertFalse(retry)
+        assertEquals(listOf("prepare", "claim"), events)
+    }
+
+    @Test fun onlyAdmittedPreparedRequestCanBecomeUncertain() = runBlocking {
+        val original = SyncPreferenceState(config(), "current")
+        var state = original
+        val events = mutableListOf<String>()
+        val retry = processPreparedBoundSync({ state }, { listOf(row(1, "current").copy(syncRevision = 9)) },
+            claim = { _, _ -> events += "claim"; true },
+            finish = { r, status, _ ->
+                assertEquals(10L, r.syncRevision)
+                assertEquals("current", r.syncConnectionId)
+                events += status; true
+            },
+            prepare = { _, cfg ->
+                assertEquals(original.config, cfg)
+                events += "prepare"; Result.success("prepared")
+            },
+            send = { prepared, cfg ->
+                assertEquals("prepared", prepared)
+                assertEquals(original.config, cfg)
+                events += "send"
+                // Settings changes only after admission: never adopt the new
+                // token, settle the original exact revision as UNCERTAIN.
+                state = SyncPreferenceState(config(token = "replacement"), "replacement")
+                Result.failure(IllegalStateException("Synthetic possible delivery"))
+            })
+        assertFalse(retry)
+        assertEquals(listOf("prepare", "claim", "send", "UNCERTAIN"), events)
+    }
 }
