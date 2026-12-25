@@ -162,6 +162,17 @@ internal class ModelEpochFence {
         if (_activeVideoEpoch.value == epoch) _activeVideoEpoch.value = null
     }
 
+    /** Retire exactly the cancelled Video epoch after any in-flight native call.
+     * The next owner resets the tracker as on every normal claim. */
+    @Synchronized
+    fun retireVideoTracker(epoch: Long) = synchronized(admissionLock) {
+        if (_activeVideoEpoch.value != epoch || current != epoch) return@synchronized
+        current = ++nextEpoch
+        _liveOwner.value = _liveOwner.value + 1
+        _trackedEpochChanges.value = current
+        _activeVideoEpoch.value = null
+    }
+
     fun epochForOwner(owner: Long): Long? = synchronized(admissionLock) {
         current.takeIf { owner == _liveOwner.value && !transitioning }
     }
