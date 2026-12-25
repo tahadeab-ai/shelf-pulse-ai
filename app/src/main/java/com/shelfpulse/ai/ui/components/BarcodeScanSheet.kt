@@ -32,6 +32,8 @@ import com.shelfpulse.ai.data.barcode.BarcodeScannerHelper
 import com.shelfpulse.ai.data.remote.OpenFoodFactsClient
 import com.shelfpulse.ai.domain.model.InventoryNumberInput
 import com.shelfpulse.ai.ui.theme.*
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 
@@ -50,23 +52,41 @@ fun BarcodeScanSheet(
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
 
-    var barcode by remember { mutableStateOf(initialBarcode ?: "") }
-    var productName by remember { mutableStateOf(initialProductName ?: "") }
-    var brand by remember { mutableStateOf("") }
+    var lookupDraft by remember { mutableStateOf(BarcodeLookupDraft(initialBarcode ?: "", initialProductName ?: "")) }
+    val barcode = lookupDraft.barcode
+    val productName = lookupDraft.productName
+    val brand = lookupDraft.brand
     var expectedStockStr by remember { mutableStateOf(initialExpectedStock?.toString() ?: "") }
     var unitPriceStr by remember { mutableStateOf(initialUnitPrice?.let(InventoryNumberInput::editablePrice) ?: "") }
     val expectedStock = remember(expectedStockStr) { InventoryNumberInput.parseStock(expectedStockStr) }
     val unitPrice = remember(unitPriceStr) { InventoryNumberInput.parsePrice(unitPriceStr) }
 
     var isLiveCameraActive by remember { mutableStateOf(false) }
-    var isLookingUp by remember { mutableStateOf(false) }
+    val isLookingUp = lookupDraft.pending != null
+    var lookupJob by remember { mutableStateOf<Job?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
+
+    // All form transitions happen on Main. An edit invalidates the old
+    // ticket before cancellation; an already-returning HTTP request cannot
+    // overwrite the new SKU or clear a newer request's progress indicator.
+    fun editLookupDraft(next: BarcodeLookupDraft) {
+        val previous = lookupDraft
+        if (next == previous) return
+        lookupDraft = next
+        if (previous.pending != null && next.pending == null) {
+            lookupJob?.cancel()
+            lookupJob = null
+        }
+        statusMessage = null
+        isError = false
+    }
 
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
 
     DisposableEffect(Unit) {
         onDispose {
+            lookupJob?.cancel()
             cameraExecutor.shutdown()
         }
     }
@@ -150,7 +170,7 @@ fun BarcodeScanSheet(
                                         val detected = BarcodeScannerHelper.scanImage(imageProxy)
                                         if (detected != null && detected.isNotBlank()) {
                                             coroutineScope.launch {
-                                                barcode = detected
+                                                editLookupDraft(lookupDraft.editBarcode(detected))
                                                 isLiveCameraActive = false
                                                 statusMessage = context.getString(R.string.msg_barcode_detected, detected)
                                                 isError = false
@@ -193,25 +213,30 @@ fun BarcodeScanSheet(
             // Barcode Input + Open Food Facts Lookup Button
             OutlinedTextField(
                 value = barcode,
-                onValueChange = { barcode = it },
+                onValueChange = { editLookupDraft(lookupDraft.editBarcode(it)) },
                 label = { Text(stringResource(R.string.lbl_barcode_sku)) },
                 placeholder = { Text("e.g., 5449000000996") },
                 trailingIcon = {
                     IconButton(
                         onClick = {
-                            if (barcode.isNotBlank()) {
-                                isLookingUp = true
-                                statusMessage = null
-                                coroutineScope.launch {
-                                    val result = OpenFoodFactsClient.lookupProduct(barcode)
-                                    isLookingUp = false
-                                    result.onSuccess { lookup ->
-                                        productName = lookup.productName
-                                        brand = lookup.brand
-                                        statusMessage = context.getString(R.string.msg_product_found, lookup.productName)
+                            val started = lookupDraft.beginLookup()
+                            if (started != null) {
+                                val ticket = checkNotNull(started.pending)
+                                lookupDraft = started
+                                statusMessage = context.getString(R.string.msg_lookup_in_progress)
+                                isError = false
+                                lookupJob = coroutineScope.launch {
+                                    val result = OpenFoodFactsClient.lookupProduct(ticket.barcode)
+                                    ensureActive()
+                                    val product = result.getOrNull()?.takeIf { it.barcode.trim() == ticket.barcode }
+                                    val settled = lookupDraft.finishLookup(ticket, product) ?: return@launch
+                                    lookupDraft = settled
+                                    lookupJob = null
+                                    if (product != null) {
+                                        statusMessage = context.getString(R.string.msg_product_found, product.productName)
                                         isError = false
-                                    }.onFailure { err ->
-                                        statusMessage = err.message ?: context.getString(R.string.msg_product_not_found)
+                                    } else {
+                                        statusMessage = context.getString(R.string.msg_product_not_found)
                                         isError = true
                                     }
                                 }
@@ -253,7 +278,7 @@ fun BarcodeScanSheet(
             // Product Name & Brand
             OutlinedTextField(
                 value = productName,
-                onValueChange = { productName = it },
+                onValueChange = { editLookupDraft(lookupDraft.editName(it)) },
                 label = { Text(stringResource(R.string.lbl_product_name)) },
                 placeholder = { Text("e.g., Coca-Cola 330ml Can") },
                 colors = OutlinedTextFieldDefaults.colors(
@@ -268,7 +293,7 @@ fun BarcodeScanSheet(
 
             OutlinedTextField(
                 value = brand,
-                onValueChange = { brand = it },
+                onValueChange = { editLookupDraft(lookupDraft.editBrand(it)) },
                 label = { Text(stringResource(R.string.lbl_product_brand)) },
                 placeholder = { Text("e.g., The Coca-Cola Company") },
                 colors = OutlinedTextFieldDefaults.colors(
@@ -345,11 +370,15 @@ fun BarcodeScanSheet(
 
                 Button(
                     onClick = {
-                        if (expectedStock != null && unitPrice != null) {
-                            onConfirm(barcode.trim(), productName.trim(), brand.trim(), expectedStock, unitPrice)
+                        // Recheck the current form rather than a captured
+                        // composition; never save while a lookup is unresolved.
+                        val current = lookupDraft
+                        if (current.pending == null && (current.barcode.isNotBlank() || current.productName.isNotBlank()) &&
+                            expectedStock != null && unitPrice != null) {
+                            onConfirm(current.barcode.trim(), current.productName.trim(), current.brand.trim(), expectedStock, unitPrice)
                         }
                     },
-                    enabled = (barcode.isNotBlank() || productName.isNotBlank()) &&
+                    enabled = !isLookingUp && (barcode.isNotBlank() || productName.isNotBlank()) &&
                         expectedStock != null && unitPrice != null,
                     colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                     shape = RoundedCornerShape(12.dp),

@@ -83,6 +83,7 @@
     <string name="lbl_barcode_sku">رمز الباركود / EAN / UPC</string>
     <string name="btn_lookup_online">بحث عبر الإنترنت</string>
     <string name="msg_barcode_detected">تم اكتشاف الباركود: %1$s</string>
+    <string name="msg_lookup_in_progress">جارٍ البحث عن المنتج. انتظر النتيجة أو عدّل الرمز أو الاسم لإدخال البيانات يدويًا.</string>
     <string name="msg_product_found">تم العثور على المنتج: %1$s</string>
     <string name="msg_product_not_found">لم يتم العثور على المنتج في Open Food Facts</string>
     <string name="lbl_product_name">اسم المنتج</string>

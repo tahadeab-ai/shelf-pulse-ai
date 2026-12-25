@@ -82,6 +82,7 @@
     <string name="lbl_barcode_sku">Barcode / EAN / UPC</string>
     <string name="btn_lookup_online">Lookup Online</string>
     <string name="msg_barcode_detected">Barcode detected: %1$s</string>
+    <string name="msg_lookup_in_progress">Looking up product details. Wait for the result or edit the barcode or name to enter details manually.</string>
     <string name="msg_product_found">Found: %1$s</string>
     <string name="msg_product_not_found">Product not found on Open Food Facts</string>
     <string name="lbl_product_name">Product Name</string>
