@@ -356,12 +356,9 @@ class MainActivity : AppCompatActivity() {
                                     Box(Modifier.weight(1f)) {
                                         if (selectedTab == NavigationTab.SNAP_VERIFY) {
                                             SnapVerifyScreen(snapViewModel, allowNewScan = false)
-                                        } else LegacyScanSurface {
-                                            when (selectedTab) {
-                                                NavigationTab.LIVE_SCAN -> RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner, canRecover = false)
-                                                else -> VideoAuditScreen(videoAuditViewModel, allowNewScan = false)
-                                            }
-                                        }
+                                        } else if (selectedTab == NavigationTab.LIVE_SCAN) {
+                                            LegacyScanSurface { RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner, canRecover = false) }
+                                        } else VideoAuditScreen(videoAuditViewModel, allowNewScan = false)
                                     }
                                 }
                                 !hasCameraPermission -> CameraPermissionFallback(onGrant = {
@@ -418,7 +415,7 @@ class MainActivity : AppCompatActivity() {
                                 selectedTab == NavigationTab.LIVE_SCAN -> key(trackedEpoch) {
                                     LegacyScanSurface { LiveScanScreen(liveViewModel) }
                                 }
-                                else -> LegacyScanSurface { VideoAuditScreen(videoAuditViewModel) }
+                                else -> VideoAuditScreen(videoAuditViewModel)
                             }
                         }
                     }
