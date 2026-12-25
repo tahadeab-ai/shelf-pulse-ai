@@ -1,0 +1,217 @@
+package com.shelfpulse.ai
+
+import android.os.Build
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.util.Log
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.AnnotatedString
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.shelfpulse.ai.data.remote.ProductLookupResult
+import com.shelfpulse.ai.ui.MainActivity
+import com.shelfpulse.ai.ui.components.BarcodeScanSheetContent
+import com.shelfpulse.ai.ui.theme.ShelfPulseTheme
+import com.shelfpulse.ai.ui.util.LocaleHelper
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Diagnostic of real production Compose sheet semantics and delayed synthetic
+ * lookup callbacks. Does not exercise the physical keyboard, touch hit testing,
+ * scanner, external network or a real inventory confirmation recipient.
+ */
+@RunWith(AndroidJUnit4::class)
+class BarcodeLookupComposeFixtureTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    private data class Confirmed(val barcode: String, val name: String, val brand: String, val stock: Int, val price: Double)
+
+    @Test fun editedLookupRetainsCurrentResultThroughLatePreviousResponse() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext.applicationContext as ShelfPulseApplication
+        check(app.packageName == "com.shelfpulse.ai.emulator" && Build.VERSION.SDK_INT >= 30)
+        check(app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode == 14L)
+        val language = requireNotNull(InstrumentationRegistry.getArguments().getString("startupLocale"))
+        check(language in setOf("en", "ar"))
+        val connectivity = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
+        fun isOffline(): Boolean {
+            val active = connectivity.activeNetwork ?: return true
+            return connectivity.getNetworkCapabilities(active)
+                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true
+        }
+        compose.waitUntil(20_000L) { isOffline() }
+        val portable = app.database.portableInventoryDao()
+        fun inventoryEmpty() = runBlocking(Dispatchers.IO) {
+            portable.countRestoreSessions() == 0L && portable.countRestoreRecords() == 0L &&
+                portable.countRestoreCatalog() == 0L && portable.countRestoreUncertainties() == 0L
+        }
+        check(inventoryEmpty())
+        check(app.checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+
+        val barcodeA = "1111111111111"
+        val barcodeB = "2222222222222"
+        val initialName = "Synthetic manual A"
+        val manualName = "Synthetic edited name"
+        val staleName = "Synthetic stale A"
+        val freshName = "Synthetic current B"
+        val freshBrand = "Synthetic current brand"
+        val requestsA = AtomicInteger()
+        val requestsB = AtomicInteger()
+        val unexpectedRequests = AtomicInteger()
+        val enteredA = CompletableDeferred<Unit>()
+        val enteredB = CompletableDeferred<Unit>()
+        val returnedA = CompletableDeferred<Unit>()
+        val replyA = CompletableDeferred<Result<ProductLookupResult>>()
+        val replyB = CompletableDeferred<Result<ProductLookupResult>>()
+        val confirmed = CompletableDeferred<Confirmed>()
+
+        compose.activityRule.scenario.onActivity { LocaleHelper.setLanguage(language) }
+        compose.waitUntil(20_000L) {
+            compose.activity.resources.configuration.locales.get(0).language == language
+        }
+        fun label(id: Int) = compose.activity.getString(id)
+        fun edit(value: String) = compose.onNode(hasSetTextAction() and hasText(value))
+        fun replaceText(old: String, new: String) {
+            // Exact real text-field SetText semantics; not a simulated draft mutation.
+            edit(old).assertIsEnabled().performSemanticsAction(SemanticsActions.SetText) { setText ->
+                check(setText(AnnotatedString(new)))
+            }
+            compose.waitForIdle()
+            edit(new).assertExists()
+        }
+        fun lookup() = compose.onNode(hasContentDescription(label(R.string.btn_lookup_online)) and hasClickAction())
+        fun clickLookup() {
+            check(isOffline())
+            lookup().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick) { click -> check(click()) }
+        }
+        fun confirm() = compose.onNodeWithText(label(R.string.btn_link_sku_confirm))
+        fun pending() = compose.onNodeWithText(label(R.string.msg_lookup_in_progress))
+
+        try {
+            compose.activityRule.scenario.onActivity { host ->
+                // Use real shared production sheet in the actual app-owned Activity.
+                // Only the explicit transport callback and confirmation recorder are synthetic.
+                host.setContent {
+                    ShelfPulseTheme {
+                        var shown by remember { mutableStateOf(true) }
+                        if (shown) {
+                            BarcodeScanSheetContent(initialBarcode = barcodeA, initialProductName = initialName,
+                                initialExpectedStock = 7, initialUnitPrice = 1.75,
+                                onDismiss = { shown = false },
+                                onConfirm = { barcode, name, brand, stock, price ->
+                                    check(confirmed.complete(Confirmed(barcode, name, brand, stock, price)))
+                                    shown = false
+                                },
+                                lookupProduct = { barcode ->
+                                    when (barcode) {
+                                        barcodeA -> {
+                                            requestsA.incrementAndGet()
+                                            if (!enteredA.complete(Unit)) {
+                                                Result.failure(IllegalStateException("Duplicate synthetic A request"))
+                                            } else {
+                                                withContext(NonCancellable) {
+                                                    val result = replyA.await()
+                                                    returnedA.complete(Unit)
+                                                    result
+                                                }
+                                            }
+                                        }
+                                        barcodeB -> {
+                                            requestsB.incrementAndGet()
+                                            if (!enteredB.complete(Unit)) {
+                                                Result.failure(IllegalStateException("Duplicate synthetic B request"))
+                                            } else replyB.await()
+                                        }
+                                        else -> {
+                                            unexpectedRequests.incrementAndGet()
+                                            Result.failure(IllegalStateException("Unexpected synthetic lookup request"))
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            compose.waitForIdle()
+            compose.onNodeWithText(label(R.string.sheet_barcode_title)).assertExists()
+            edit(barcodeA).assertExists()
+            clickLookup()
+            compose.waitUntil(10_000L) { enteredA.isCompleted }
+            pending().assertExists()
+            confirm().assertIsNotEnabled()
+            assertFalse(confirmed.isCompleted)
+            Log.i("ShelfPulseBarcodeComposeQA", "barcode_compose=$language first_pending_confirm_disabled")
+
+            // Two actual semantic edits invalidate the old result without losing the manual draft.
+            replaceText(initialName, manualName)
+            replaceText(barcodeA, barcodeB)
+            edit(manualName).assertExists()
+            confirm().assertIsEnabled()
+            assertFalse(confirmed.isCompleted)
+            clickLookup()
+            compose.waitUntil(10_000L) { enteredB.isCompleted }
+            pending().assertExists()
+            confirm().assertIsNotEnabled()
+            edit(manualName).assertExists()
+            Log.i("ShelfPulseBarcodeComposeQA", "barcode_compose=$language manual_edit_new_pending_verified")
+
+            check(replyB.complete(Result.success(ProductLookupResult(barcodeB, freshName, freshBrand))))
+            compose.waitUntil(10_000L) {
+                compose.onAllNodes(hasSetTextAction() and hasText(freshName)).fetchSemanticsNodes().size == 1 &&
+                    compose.onAllNodes(hasSetTextAction() and hasText(freshBrand)).fetchSemanticsNodes().size == 1
+            }
+            confirm().assertIsEnabled()
+            check(replyA.complete(Result.success(ProductLookupResult(barcodeA, staleName, "Synthetic stale brand"))))
+            compose.waitUntil(10_000L) { returnedA.isCompleted }
+            compose.waitForIdle()
+            edit(barcodeB).assertExists()
+            edit(freshName).assertExists()
+            edit(freshBrand).assertExists()
+            edit(staleName).assertDoesNotExist()
+            assertFalse(confirmed.isCompleted)
+            Log.i("ShelfPulseBarcodeComposeQA", "barcode_compose=$language late_A_rejected_current_B_verified")
+            confirm().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick) { click -> check(click()) }
+            compose.waitUntil(10_000L) { confirmed.isCompleted }
+            val result = runBlocking { confirmed.await() }
+            assertEquals(barcodeB, result.barcode)
+            assertEquals(freshName, result.name)
+            assertEquals(freshBrand, result.brand)
+            assertEquals(1, requestsA.get())
+            assertEquals(1, requestsB.get())
+            assertEquals(0, unexpectedRequests.get())
+            assertEquals(7, result.stock)
+            assertEquals(1.75, result.price, 0.0)
+            assertTrue(inventoryEmpty())
+            check(isOffline())
+            Log.i("ShelfPulseBarcodeComposeQA", "barcode_compose=$language exact_confirm_zero_inventory_writes_verified")
+        } finally {
+            replyA.complete(Result.failure(IllegalStateException("Synthetic fixture ended")))
+            replyB.complete(Result.failure(IllegalStateException("Synthetic fixture ended")))
+        }
+    }
+}

@@ -101,6 +101,9 @@ dependencies {
         androidTestImplementation("androidx.test.ext:junit:1.2.1")
         androidTestImplementation("androidx.test:runner:1.6.2")
         androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+        // Real Compose semantics diagnostic, pinned to the production Compose BOM.
+        androidTestImplementation(platform(libs.compose.bom))
+        androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     }
 
     // Core & Lifecycle
