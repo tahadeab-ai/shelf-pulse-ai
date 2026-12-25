@@ -1,33 +1,42 @@
 package com.shelfpulse.ai
 
 import android.os.Build
+import android.os.LocaleList
+import android.os.SystemClock
+import android.app.LocaleManager
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Log
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.core.app.ActivityScenario
+import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import com.shelfpulse.ai.data.remote.ProductLookupResult
 import com.shelfpulse.ai.ui.MainActivity
 import com.shelfpulse.ai.ui.components.BarcodeScanSheetContent
 import com.shelfpulse.ai.ui.theme.ShelfPulseTheme
-import com.shelfpulse.ai.ui.util.LocaleHelper
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -38,6 +47,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Diagnostic of real production Compose sheet semantics and delayed synthetic
@@ -46,14 +56,14 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 @RunWith(AndroidJUnit4::class)
 class BarcodeLookupComposeFixtureTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule val compose = createEmptyComposeRule()
 
     private data class Confirmed(val barcode: String, val name: String, val brand: String, val stock: Int, val price: Double)
 
     @Test fun editedLookupRetainsCurrentResultThroughLatePreviousResponse() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val app = instrumentation.targetContext.applicationContext as ShelfPulseApplication
-        check(app.packageName == "com.shelfpulse.ai.emulator" && Build.VERSION.SDK_INT >= 30)
+        check(app.packageName == "com.shelfpulse.ai.emulator" && Build.VERSION.SDK_INT >= 33)
         check(app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode == 14L)
         val language = requireNotNull(InstrumentationRegistry.getArguments().getString("startupLocale"))
         check(language in setOf("en", "ar"))
@@ -63,7 +73,9 @@ class BarcodeLookupComposeFixtureTest {
             return connectivity.getNetworkCapabilities(active)
                 ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true
         }
-        compose.waitUntil(20_000L) { isOffline() }
+        val offlineDeadline = SystemClock.elapsedRealtime() + 20_000L
+        while (!isOffline() && SystemClock.elapsedRealtime() < offlineDeadline) SystemClock.sleep(50)
+        check(isOffline())
         val portable = app.database.portableInventoryDao()
         fun inventoryEmpty() = runBlocking(Dispatchers.IO) {
             portable.countRestoreSessions() == 0L && portable.countRestoreRecords() == 0L &&
@@ -89,11 +101,22 @@ class BarcodeLookupComposeFixtureTest {
         val replyB = CompletableDeferred<Result<ProductLookupResult>>()
         val confirmed = CompletableDeferred<Confirmed>()
 
-        compose.activityRule.scenario.onActivity { LocaleHelper.setLanguage(language) }
-        compose.waitUntil(20_000L) {
-            compose.activity.resources.configuration.locales.get(0).language == language
-        }
-        fun label(id: Int) = compose.activity.getString(id)
+        // Set the requested app locale before an Activity exists. Waiting for an
+        // already-English effective locale after an AppCompat update cannot
+        // prove that a pending recreation will not replace fixture content.
+        val localeManager = requireNotNull(app.getSystemService(LocaleManager::class.java))
+        instrumentation.runOnMainSync { localeManager.applicationLocales = LocaleList.forLanguageTags(language) }
+        Log.i("ShelfPulseBarcodeComposeQA", "barcode_compose=$language prelaunch_requested_locale=" +
+            localeManager.applicationLocales.get(0)?.language)
+        check(localeManager.applicationLocales.get(0)?.language == language)
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        val mountedHost = AtomicReference<MainActivity?>()
+        val mountedLocale = AtomicReference<String?>()
+        val labels = mutableMapOf<Int, String>()
+        fun label(id: Int) = requireNotNull(labels[id])
+        fun count(matcher: SemanticsMatcher, unmerged: Boolean = false): Int =
+            compose.onAllNodes(matcher, useUnmergedTree = unmerged)
+                .fetchSemanticsNodes(atLeastOneRootRequired = false).size
         fun edit(value: String) = compose.onNode(hasSetTextAction() and hasText(value))
         fun replaceText(old: String, new: String) {
             // Exact real text-field SetText semantics; not a simulated draft mutation.
@@ -112,10 +135,19 @@ class BarcodeLookupComposeFixtureTest {
         fun pending() = compose.onNodeWithText(label(R.string.msg_lookup_in_progress))
 
         try {
-            compose.activityRule.scenario.onActivity { host ->
+            scenario.onActivity { host ->
+                Log.i("ShelfPulseBarcodeComposeQA", "barcode_compose=$language host_admission effective=" +
+                    host.resources.configuration.locales.get(0).language + " state=${host.lifecycle.currentState}")
+                check(!host.isDestroyed && host.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+                check(host.resources.configuration.locales.get(0).language == language)
+                mountedHost.set(host)
+                for (id in listOf(R.string.sheet_barcode_title, R.string.btn_lookup_online,
+                    R.string.btn_link_sku_confirm, R.string.msg_lookup_in_progress)) labels[id] = host.getString(id)
                 // Use real shared production sheet in the actual app-owned Activity.
                 // Only the explicit transport callback and confirmation recorder are synthetic.
                 host.setContent {
+                    val contentLocale = LocalContext.current.resources.configuration.locales.get(0).language
+                    SideEffect { mountedLocale.set(contentLocale) }
                     ShelfPulseTheme {
                         var shown by remember { mutableStateOf(true) }
                         if (shown) {
@@ -157,9 +189,50 @@ class BarcodeLookupComposeFixtureTest {
                     }
                 }
             }
-            compose.waitForIdle()
-            compose.onNodeWithText(label(R.string.sheet_barcode_title)).assertExists()
-            edit(barcodeA).assertExists()
+            try {
+                compose.waitUntil(20_000L) {
+                    mountedLocale.get() == language &&
+                        count(hasText(label(R.string.sheet_barcode_title))) == 1 &&
+                        count(hasSetTextAction() and hasText(barcodeA)) == 1
+                }
+                scenario.onActivity { host ->
+                    check(host === mountedHost.get() && !host.isDestroyed &&
+                        host.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                        host.resources.configuration.locales.get(0).language == language)
+                }
+                compose.waitForIdle()
+                compose.onNodeWithText(label(R.string.sheet_barcode_title)).assertExists()
+                edit(barcodeA).assertExists()
+            } catch (failure: Throwable) {
+                // Counts only; never print full semantics trees, text content,
+                // account values or snapshots. Report alternate locale as a probe,
+                // never as a substitute for the exact requested localized label.
+                val alternateLanguage = if (language == "en") "ar" else "en"
+                val alternateTitle = app.createConfigurationContext(Configuration(app.resources.configuration).apply {
+                    setLocales(LocaleList.forLanguageTags(alternateLanguage))
+                }).getString(R.string.sheet_barcode_title)
+                val hostProbe = runCatching {
+                    var same = false
+                    var actual = "unknown"
+                    scenario.onActivity { host ->
+                        same = host === mountedHost.get()
+                        actual = host.resources.configuration.locales.get(0).language
+                    }
+                    "sameHost=$same hostLocale=$actual state=${scenario.state}"
+                }.getOrDefault("hostProbeUnavailable")
+                val structure = runCatching {
+                    "roots=${count(isRoot(), true)} titleMerged=${count(hasText(label(R.string.sheet_barcode_title)))} " +
+                        "titleUnmerged=${count(hasText(label(R.string.sheet_barcode_title)), true)} " +
+                        "alternateTitle=${count(hasText(alternateTitle), true)} " +
+                        "editableNodes=${count(hasSetTextAction(), true)} " +
+                        "initialField=${count(hasSetTextAction() and hasText(barcodeA))}"
+                }.getOrDefault("structureProbeUnavailable")
+                Log.e("ShelfPulseBarcodeComposeQA", "barcode_compose=$language mount_failed " +
+                    "requested=${localeManager.applicationLocales.get(0)?.language} " +
+                    "mountedLocale=${mountedLocale.get()} $hostProbe $structure")
+                throw failure
+            }
+            Log.i("ShelfPulseBarcodeComposeQA", "barcode_compose=$language exact_resumed_mount_verified")
             clickLookup()
             compose.waitUntil(10_000L) { enteredA.isCompleted }
             pending().assertExists()
@@ -212,6 +285,7 @@ class BarcodeLookupComposeFixtureTest {
         } finally {
             replyA.complete(Result.failure(IllegalStateException("Synthetic fixture ended")))
             replyB.complete(Result.failure(IllegalStateException("Synthetic fixture ended")))
+            scenario.close()
         }
     }
 }
