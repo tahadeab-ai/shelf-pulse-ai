@@ -1,0 +1,196 @@
+name: ShelfPulse Barcode Status Fixture
+
+on:
+  push:
+    branches: [test/cloud-barcode-lookup-status]
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-smoke:
+    if: github.repository == 'tahadeab-ai/shelf-pulse-ai'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Prove exact production parent and allowed fixture-only paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git show -s --format=%P HEAD)" = "5f6c6096e6e2010e564e4ba8be20fd8be9a2dbca"
+          test "$(git show -s --format=%P "5f6c6096e6e2010e564e4ba8be20fd8be9a2dbca")" = "3884bc7d41e44827b33af569da2f393c72a44746"
+          test "$(git diff --name-only "5f6c6096e6e2010e564e4ba8be20fd8be9a2dbca" HEAD | sort)" = "$(printf '%s\n' \
+            .github/workflows/shelfpulse-barcode-status-fixture.yml \
+            app/build.gradle.kts \
+            app/src/cloudStartupTest/java/com/shelfpulse/ai/BarcodeLookupComposeFixtureTest.kt | sort)"
+          git diff --exit-code 5f6c6096e6e2010e564e4ba8be20fd8be9a2dbca HEAD -- app/src/main app/src/test scripts gradle .github/workflows/android-ci.yml
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          cache-read-only: true
+      - name: Prepare pinned native SDKs and verify model digests without fallback
+        shell: bash
+        run: |
+          bash scripts/fetch_native_deps.sh
+          test -f app/src/main/cpp/third_party/ncnn-android-vulkan/x86_64/lib/cmake/ncnn/ncnnConfig.cmake
+          test -d app/src/main/cpp/third_party/opencv-mobile-android/sdk/native/staticlibs/x86_64
+          model_dir=app/src/main/assets/models
+          mkdir -p "$model_dir"
+          release='https://github.com/${{ github.repository }}/releases/download/models-v1.1.0'
+          for asset in model.ncnn.param model.ncnn.bin; do
+            curl --proto '=https' --fail --silent --show-error --location --retry 2 \
+              "$release/$asset" --output "$model_dir/$asset"
+          done
+          (
+            cd "$model_dir"
+            sha256sum --check <<'SUMS'
+          de23d8459a0e0b280b33a2ff4e68758f8daa3563960f355cdf6a362908ab53d1  model.ncnn.param
+          18e0f8d1fc7e4835796ad6c0c38da990adf109c6bd5f7b9f75a41012da9ad394  model.ncnn.bin
+          SUMS
+          )
+      - name: Prepare headless Android emulator
+        shell: bash
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          if ! ldconfig -p | grep 'libpulse.so.0' >/dev/null; then
+            sources=/etc/apt/sources.list.d/ubuntu.sources
+            apt_ubuntu=(-o "Dir::Etc::sourcelist=$sources" -o 'Dir::Etc::sourceparts=-')
+            sudo apt-get "${apt_ubuntu[@]}" -q update
+            sudo apt-get "${apt_ubuntu[@]}" -qy --no-install-recommends install libpulse0
+          fi
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          : "${sdk:?Android SDK unavailable}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print | sort -V | tail -n 1)"
+          fi
+          test -x "$manager"
+          system_image='system-images;android-35;google_apis;x86_64'
+          if [[ ! -x "$sdk/emulator/emulator" ]] || ! "$sdk/emulator/emulator" -version; then
+            "$manager" --sdk_root="$sdk" --install emulator
+          fi
+          "$manager" --sdk_root="$sdk" --install "$system_image"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "${manager%/*}/avdmanager" create avd --force --name shelfpulse_cpu_smoke \
+            --package "$system_image" --path "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.avd" <<< no
+          test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
+          "$sdk/emulator/emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
+      - name: Assemble isolated debug APK and instrumentation APK
+        shell: bash
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -PshelfpulseStartupSmoke=true
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          tests=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          test -s "$apk"
+          test -s "$tests"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          "$sdk/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.shelfpulse.ai.emulator' versionCode='13' versionName='2.4.0'"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/shelfpulse-apk-paths.txt"
+          grep -Fxq 'lib/x86_64/lib_shelfpulse_native.so' "$RUNNER_TEMP/shelfpulse-apk-paths.txt"
+          if grep -q '^lib/arm64-v8a/' "$RUNNER_TEMP/shelfpulse-apk-paths.txt"; then
+            echo 'Unexpected release ABI in isolated emulator fixture.'
+            exit 1
+          fi
+          # Check the exact model bytes packaged into the APK, not just the download.
+          for asset in model.ncnn.param model.ncnn.bin; do
+            built_hash="$(unzip -p "$apk" "assets/models/$asset" | sha256sum)"
+            source_hash="$(sha256sum "app/src/main/assets/models/$asset")"
+            test "${built_hash%% *}" = "${source_hash%% *}"
+          done
+          sha256sum "$apk" "$tests"
+      - name: Verify real bilingual Compose barcode semantics with delayed synthetic transport
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          emulator="$sdk/emulator/emulator"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
+          "$emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
+          adb_bin="$sdk/platform-tools/adb"
+          emulator_log="$RUNNER_TEMP/shelfpulse-emulator.log"
+          serial=emulator-5554
+          adb() { "$adb_bin" -s "$serial" "$@"; }
+          "$adb_bin" start-server
+          "$emulator" -accel-check
+          camera_args=(-camera-back emulated -camera-front none)
+          "$emulator" -avd shelfpulse_cpu_smoke -port 5554 -no-window -no-audio \
+            -no-boot-anim -no-snapshot -gpu swiftshader -accel on "${camera_args[@]}" > "$emulator_log" 2>&1 &
+          pid=$!
+          trap 'status=$?; if (( status != 0 )); then tail -n 45 "$emulator_log"; fi; kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 75); do
+            kill -0 "$pid"
+            if [[ "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          ensure_offline() {
+            for attempt in $(seq 1 12); do
+              if timeout 5 "$adb_bin" -s "$serial" shell cmd connectivity airplane-mode enable &&
+                 timeout 5 "$adb_bin" -s "$serial" shell cmd wifi set-wifi-enabled disabled &&
+                 timeout 5 "$adb_bin" -s "$serial" shell settings put global mobile_data 0 &&
+                 timeout 5 "$adb_bin" -s "$serial" shell svc data disable; then
+                airplane="$(timeout 5 "$adb_bin" -s "$serial" shell settings get global airplane_mode_on | tr -d '\r')"
+                wifi_status="$(timeout 5 "$adb_bin" -s "$serial" shell cmd wifi status | tr -d '\r')"
+                mobile_data="$(timeout 5 "$adb_bin" -s "$serial" shell settings get global mobile_data | tr -d '\r')"
+                if [[ "$airplane" == 1 && "$mobile_data" == 0 ]] && grep -Fxq 'Wifi is disabled' <<< "$wifi_status"; then
+                  echo 'Fixture airplane mode enabled; Wi-Fi service and mobile data disabled'
+                  return 0
+                fi
+              fi
+              sleep 2
+            done
+            echo 'Fixture could not verify airplane mode, disabled Wi-Fi and disabled mobile data' >&2
+            return 1
+          }
+          ensure_offline
+          adb shell wm size 480x800
+          adb shell wm density 160
+          app=com.shelfpulse.ai.emulator
+          adb install --no-streaming app/build/outputs/apk/debug/app-debug.apk
+          adb shell input keyevent 82
+          adb install --no-streaming app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          # Real Compose semantics diagnostic only; no UiAutomator barcode retry.
+          for language in en ar; do
+            adb shell am force-stop "$app"
+            adb shell pm clear "$app" | tr -d '\r' | grep -Fx 'Success'
+            ensure_offline
+            # Grant only in disposable emulator, as needed by actual MainActivity.
+            adb shell pm grant "$app" android.permission.CAMERA
+            adb logcat -c
+            report="$RUNNER_TEMP/shelfpulse-compose-barcode-$language.txt"
+            status=0
+            timeout 240 "$adb_bin" -s "$serial" shell am instrument -w -r \
+              -e startupLocale "$language" \
+              -e class com.shelfpulse.ai.BarcodeLookupComposeFixtureTest#editedLookupRetainsCurrentResultThroughLatePreviousResponse \
+              "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report" || status=$?
+            proof="$RUNNER_TEMP/shelfpulse-compose-barcode-$language-proof.txt"
+            adb logcat -d -v brief -s ShelfPulseBarcodeComposeQA:I > "$proof" || true
+            cat "$proof"
+            test "$status" = 0
+            grep -Fxq 'OK (1 test)' "$report"
+            grep -Fxq 'INSTRUMENTATION_CODE: -1' "$report"
+            if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Short Msg:' "$report"; then exit 1; fi
+            test "$(grep -c "barcode_compose=$language exact_resumed_mount_verified$" "$proof")" = 1
+            test "$(grep -c "barcode_compose=$language first_pending_confirm_disabled$" "$proof")" = 1
+            test "$(grep -c "barcode_compose=$language manual_edit_new_pending_verified$" "$proof")" = 1
+            test "$(grep -c "barcode_compose=$language late_A_rejected_current_B_verified$" "$proof")" = 1
+            test "$(grep -c "barcode_compose=$language accepted_503_unavailable_verified$" "$proof")" = 1
+            test "$(grep -c "barcode_compose=$language accepted_true_absence_verified$" "$proof")" = 1
+            test "$(grep -c "barcode_compose=$language accepted_mismatch_invalid_verified$" "$proof")" = 1
+            test "$(grep -c "barcode_compose=$language exact_confirm_zero_inventory_writes_verified$" "$proof")" = 1
+          done
