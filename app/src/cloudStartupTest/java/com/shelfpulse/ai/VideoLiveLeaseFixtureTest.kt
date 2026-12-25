@@ -52,6 +52,28 @@ class VideoLiveLeaseFixtureTest {
             }
             error("Timed out: $label")
         }
+        fun retryButton(expectedEnabled: Boolean): androidx.test.uiautomator.UiObject2 {
+            val deadline = SystemClock.uptimeMillis() + 15_000
+            var observed = "no matching label"
+            while (SystemClock.uptimeMillis() < deadline) {
+                var node = device.findObject(text(R.string.live_video_tracker_retry))
+                val chain = mutableListOf<String>()
+                while (node != null) {
+                    chain += "${node.className}(enabled=${node.isEnabled}, clickable=${node.isClickable}, visible=${!node.visibleBounds.isEmpty})"
+                    // Compose may expose an enabled Text child inside a disabled
+                    // Material Button. Assert on the actual action semantics.
+                    if (node.className == "android.widget.Button" || node.isClickable) {
+                        if (!node.visibleBounds.isEmpty && node.isEnabled == expectedEnabled &&
+                            (!expectedEnabled || node.isClickable)) return node
+                        break
+                    }
+                    node = node.parent
+                }
+                if (chain.isNotEmpty()) observed = chain.joinToString(" > ")
+                SystemClock.sleep(100)
+            }
+            error("Retry action expected enabled=$expectedEnabled; accessibility chain=$observed")
+        }
         fun launchTask() = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
@@ -86,7 +108,7 @@ class VideoLiveLeaseFixtureTest {
             checkNotNull(device.wait(Until.findObject(text(R.string.tab_live_scan)), 15_000)).click()
             await("native Live claim rejected") { live.waitingForVideo.value && !live.recoveringOwner.value }
             check(device.wait(Until.hasObject(text(R.string.live_video_tracker_busy)), 15_000))
-            check(device.wait(Until.hasObject(text(R.string.live_video_tracker_retry).enabled(false)), 10_000))
+            check(!retryButton(false).isEnabled) { "Live Retry action remained enabled while Video owns tracker" }
             check(live.captureModelEpoch() == null && !live.uiState.value.canSaveLiveResult)
             check(engine.activeVideoTrackerEpoch.value == active && engine.modelEpoch() == active)
             check(engine.detectorEpoch() == detector)
@@ -98,7 +120,7 @@ class VideoLiveLeaseFixtureTest {
             engine.releaseVideoTracker(active)
             lease = null
             check(device.wait(Until.hasObject(text(R.string.live_video_tracker_released)), 15_000))
-            check(device.wait(Until.hasObject(text(R.string.live_video_tracker_retry).enabled(true)), 10_000))
+            check(retryButton(true).isEnabled) { "Live Retry action did not enable after exact lease release" }
             // Force lifecycle/navigation reconciliation without clicking Retry.
             checkNotNull(device.wait(Until.findObject(text(R.string.tab_snap_verify)), 10_000)).click()
             check(device.wait(Until.hasObject(desc(R.string.btn_import_photo)), 10_000))
@@ -106,7 +128,7 @@ class VideoLiveLeaseFixtureTest {
             check(device.wait(Until.hasObject(text(R.string.live_video_tracker_released)), 10_000))
             check(live.waitingForVideo.value && live.captureModelEpoch() == null)
             check(engine.modelEpoch() == active)
-            checkNotNull(device.wait(Until.findObject(text(R.string.live_video_tracker_retry).enabled(true)), 10_000)).click()
+            retryButton(true).click()
             await("explicit recovery acquires new Live owner") { live.captureModelEpoch() != null }
             val newEpoch = requireNotNull(live.captureModelEpoch())
             check(newEpoch != active && engine.modelEpoch() == newEpoch)
