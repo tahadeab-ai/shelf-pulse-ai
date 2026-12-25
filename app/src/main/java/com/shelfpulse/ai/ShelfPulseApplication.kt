@@ -33,7 +33,12 @@ class ShelfPulseApplication : Application() {
         repository = InventoryRepository(database.inventoryDao(), database.productCatalogDao(), database, filesDir)
         nativeEngine = ShelfPulseNativeEngine()
         val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        applicationScope.launch { SyncPreferences(this@ShelfPulseApplication).readState() }
+        applicationScope.launch {
+            val prefs = SyncPreferences(this@ShelfPulseApplication)
+            prefs.readState()
+            runCatching { repository.reconcileRetiredQueuedRows(prefs) }
+                .onFailure { Log.w("ShelfPulseSync", "Local queue reconciliation incomplete") }
+        }
         applicationScope.launch {
             runCatching { PortableBackupStagingRegistry.reapOrphans(noBackupFilesDir) }
                 .onFailure { Log.w("ShelfPulseBackup", "Private backup staging cleanup incomplete") }

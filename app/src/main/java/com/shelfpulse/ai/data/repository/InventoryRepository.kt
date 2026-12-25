@@ -184,6 +184,11 @@ class InventoryRepository(
 
     internal suspend fun holdRetiredConnectionRows(retiredConnectionId: String) = dao.holdRetiredConnectionRows(retiredConnectionId)
 
+    internal suspend fun reconcileRetiredQueuedRows(prefs: com.shelfpulse.ai.data.sync.SyncPreferences): Boolean =
+        com.shelfpulse.ai.data.sync.reconcileRetiredQueuedConnections(
+            dao::getQueuedConnectionIds, prefs::readQueueRetirementProof, dao::holdRetiredQueuedConnection
+        )
+
     suspend fun updatePhotoPath(sessionId: Long, photoPath: String) {
         dao.updatePhotoPath(sessionId, photoPath)
     }

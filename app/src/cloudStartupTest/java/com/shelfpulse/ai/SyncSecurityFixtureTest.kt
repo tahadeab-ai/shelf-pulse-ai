@@ -136,6 +136,7 @@ class SyncSecurityFixtureTest {
         assertTrue(prefs.clearSyncCredentials().isSuccess)
         assertNull(prefs.readState().binding()); assertTrue(prefs.readState().config.bearerToken.isEmpty())
         assertFalse(legacy.contains("sync_token"))
+        verifyLocalDisconnectRetirement(app, prefs, config)
         // A third party could never receive an old row because no old queue has a matching ID.
         val name = "sync-migration-fixture.db"
         check(app.deleteDatabase(name) || !app.getDatabasePath(name).exists())
@@ -306,5 +307,89 @@ class SyncSecurityFixtureTest {
         PortableBackupUiFixture.verify(app.applicationContext as ShelfPulseApplication)
         android.util.Log.i("ShelfPulseSyncQA", "secure_sync_fixture_passed")
         Unit
+    }
+
+    private suspend fun verifyLocalDisconnectRetirement(app: Context, prefs: SyncPreferences, config: SyncConfig) {
+        val db = Room.inMemoryDatabaseBuilder(app, ShelfPulseDatabase::class.java).build()
+        val dao = db.inventoryDao()
+        val repo = InventoryRepository(dao, db.productCatalogDao())
+        val denial = app.getSharedPreferences(SyncPreferences.BLOCK_NAME, Context.MODE_PRIVATE)
+        try {
+            assertTrue(prefs.saveSyncConfig(config).isSuccess)
+            val old = requireNotNull(prefs.readState().binding())
+            fun session(status: String, id: String?, revision: Long) = InventorySessionEntity(
+                timestamp = 42L, shelfLocation = "Synthetic local retirement", totalCount = 2,
+                operatorNotes = "", mode = "STILL", syncStatus = status,
+                syncConnectionId = id, syncRevision = revision, syncRecipientLabel = old.recipientLabel
+            )
+            val queued = dao.insertSession(session("QUEUED", old.connectionId, 7))
+            val prior = com.shelfpulse.ai.data.db.SyncUncertainRecipientEntity(queued, "fixture-prior", "Previous synthetic recipient")
+            dao.insertUncertainRecipient(prior)
+            val inFlight = dao.insertSession(session("SENDING", old.connectionId, 8))
+            val uncertain = dao.insertSession(session("UNCERTAIN", old.connectionId, 9))
+            val failed = dao.insertSession(session("FAILED", old.connectionId, 10))
+
+            // A transient denial alone must not change the queue, including a
+            // previous-recipient ledger on a newly queued request.
+            assertFalse(denial.getBoolean(SyncPreferences.KEY_DISCONNECT_CONFIRMED, false))
+            assertTrue(denial.edit().putBoolean(SyncPreferences.KEY_BLOCKED, true).commit())
+            assertEquals(SyncStorageIssue.UNAVAILABLE, prefs.readState().issue)
+            assertFalse(repo.reconcileRetiredQueuedRows(prefs))
+            assertEquals("QUEUED", dao.getSessionById(queued)?.syncStatus)
+            assertEquals(7L, dao.getSessionById(queued)?.syncRevision)
+            assertEquals(listOf(prior), dao.getSessionWithUncertainty(queued)?.uncertainRecipients)
+
+            // The old binding is unreadable, but physically deleting both
+            // credential stores authorizes offline retirement, not delivery.
+            val draft = prefs.openSettingsDraft()
+            val mutation = prefs.updateSettingsDraft(draft.generation, SyncConfig(), explicitDisconnect = true).getOrThrow()
+            assertNull(mutation.previousConnection)
+            assertNull(mutation.binding)
+            assertTrue(denial.getBoolean(SyncPreferences.KEY_DISCONNECT_CONFIRMED, false))
+            assertTrue(repo.reconcileRetiredQueuedRows(SyncPreferences(app)))
+            val held = requireNotNull(dao.getSessionWithUncertainty(queued))
+            assertEquals("HELD", held.session.syncStatus)
+            assertEquals(8L, held.session.syncRevision)
+            assertEquals(listOf(prior), held.uncertainRecipients)
+            assertEquals("SENDING", dao.getSessionById(inFlight)?.syncStatus)
+            assertEquals("UNCERTAIN", dao.getSessionById(uncertain)?.syncStatus)
+            assertEquals("FAILED", dao.getSessionById(failed)?.syncStatus)
+
+            // Reconnect clears the proof and creates a new binding. A delayed
+            // insertion for the retired receiver is held; the new one remains queued.
+            assertTrue(prefs.saveSyncConfig(config).isSuccess)
+            val replacement = requireNotNull(prefs.readState().binding())
+            assertNotEquals(old.connectionId, replacement.connectionId)
+            assertFalse(denial.getBoolean(SyncPreferences.KEY_DISCONNECT_CONFIRMED, false))
+            val delayed = dao.insertSession(session("QUEUED", old.connectionId, 0))
+            val fresh = dao.insertSession(session("QUEUED", replacement.connectionId, 0))
+            assertTrue(repo.reconcileRetiredQueuedRows(prefs))
+            assertEquals("HELD", dao.getSessionById(delayed)?.syncStatus)
+            assertEquals("QUEUED", dao.getSessionById(fresh)?.syncStatus)
+            assertTrue(denial.edit().putBoolean(SyncPreferences.KEY_BLOCKED, true).commit())
+            assertFalse(repo.reconcileRetiredQueuedRows(prefs))
+            assertEquals("QUEUED", dao.getSessionById(fresh)?.syncStatus)
+
+            // Real credential deletion succeeds even if safety marker cleanup
+            // fails. The separate durable revocation proof permits the local
+            // correction while secure reads and reconnect remain blocked.
+            assertTrue(prefs.clearSyncCredentialsWithMarkerCleanup { false }.isSuccess)
+            assertEquals(SyncStorageIssue.UNAVAILABLE, prefs.readState().issue)
+            assertTrue(denial.getBoolean(SyncPreferences.KEY_BLOCKED, false))
+            assertTrue(denial.getBoolean(SyncPreferences.KEY_DISCONNECT_CONFIRMED, false))
+            assertTrue(repo.reconcileRetiredQueuedRows(SyncPreferences(app)))
+            assertEquals("HELD", dao.getSessionById(fresh)?.syncStatus)
+            assertEquals(1L, dao.getSessionById(fresh)?.syncRevision)
+            assertEquals(listOf(prior), dao.getSessionWithUncertainty(queued)?.uncertainRecipients)
+            assertEquals("SENDING", dao.getSessionById(inFlight)?.syncStatus)
+            assertEquals("UNCERTAIN", dao.getSessionById(uncertain)?.syncStatus)
+            assertEquals("FAILED", dao.getSessionById(failed)?.syncStatus)
+            assertTrue(prefs.clearSyncCredentials().isSuccess)
+            assertNull(prefs.readState().binding())
+            android.util.Log.i("ShelfPulseSyncQA", "offline_confirmed_disconnect_queue_retirement_verified")
+        } finally {
+            prefs.clearSyncCredentials()
+            db.close()
+        }
     }
 }

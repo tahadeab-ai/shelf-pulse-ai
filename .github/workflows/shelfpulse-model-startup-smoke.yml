@@ -267,7 +267,7 @@ jobs:
           test "$security_failed" = 0
           grep -Fx 'OK (1 test)' "$security_report"
           grep -Fx 'INSTRUMENTATION_CODE: -1' "$security_report"
-          for marker in portable_pending_photo_capture_fence_verified portable_startup_orphan_helper_verified recipient_settlement_cas_and_archive_verified recipient_settlement_migration_7_8_verified secure_sync_fixture_passed; do
+          for marker in portable_pending_photo_capture_fence_verified portable_startup_orphan_helper_verified recipient_settlement_cas_and_archive_verified recipient_settlement_migration_7_8_verified offline_confirmed_disconnect_queue_retirement_verified secure_sync_fixture_passed; do
             test "$(grep -c "${marker}$" "$security_proof")" = 1
             grep "${marker}$" "$security_proof"
           done
