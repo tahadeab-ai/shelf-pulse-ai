@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Deliberate untrusted synthetic MIME handler, never launched. -->
+        <activity android:name="com.shelfpulse.ai.OtaTestViewer" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.android.package-archive" android:scheme="content" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
