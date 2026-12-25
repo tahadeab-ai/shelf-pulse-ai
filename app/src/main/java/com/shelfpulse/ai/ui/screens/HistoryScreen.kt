@@ -192,7 +192,7 @@ fun HistoryScreen(
                         )
                         Text(
                             text = stringResource(R.string.txt_no_records),
-                            color = Slate400,
+                            color = Color(palette.mutedText),
                             fontSize = 14.sp
                         )
                     }
