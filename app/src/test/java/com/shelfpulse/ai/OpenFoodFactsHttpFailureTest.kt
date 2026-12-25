@@ -12,7 +12,7 @@ import org.junit.Test
 class OpenFoodFactsHttpFailureTest {
     private val code = "034000470693"
     private val actual = "0034000470693"
-    private val request = URL("https://world.openfoodfacts.org/api/v2/product/$code.json?fields=product_name,brands,quantity")
+    private val request = URL("https://world.openfoodfacts.org/api/v2/product/$code.json?fields=code,product_name,product_name_en,brands,quantity")
     private val absent = """{"code":"$actual","status":0,"status_verbose":"product not found"}"""
     private class Fake(url: URL, val content: ByteArray?, val length: Long = -1) : HttpURLConnection(url) {
         var opened = false
@@ -38,7 +38,7 @@ class OpenFoodFactsHttpFailureTest {
             absent.dropLast(1), absent.dropLast(1) + ""","product":{}}""", "private server HTML")) {
             val failure = OpenFoodFactsClient.classifyHttpFailure(Fake(request, body.toByteArray()), request, code, 404)
             assertThat(failure).isNotInstanceOf(ProductNotFoundException::class.java)
-            assertThat(failure.message).isEqualTo("HTTP 404 from Open Food Facts")
+            assertThat(failure.message).isEqualTo("Open Food Facts lookup: UNAVAILABLE")
         }
     }
 

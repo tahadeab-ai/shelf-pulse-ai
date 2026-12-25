@@ -261,6 +261,8 @@ internal fun BarcodeScanSheetContent(
                                             BarcodeLookupFailure.NOT_FOUND -> R.string.msg_product_not_found
                                             BarcodeLookupFailure.INVALID_RESPONSE -> R.string.msg_lookup_invalid_response
                                             BarcodeLookupFailure.UNAVAILABLE -> R.string.msg_lookup_unavailable
+                                            BarcodeLookupFailure.INVALID_BARCODE -> R.string.msg_lookup_invalid_barcode
+                                            BarcodeLookupFailure.BUSY -> R.string.msg_lookup_busy
                                         }
                                         statusMessage = context.getString(message)
                                         isError = true
