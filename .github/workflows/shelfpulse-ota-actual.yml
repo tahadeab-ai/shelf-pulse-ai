@@ -128,15 +128,26 @@ jobs:
             sleep 2
           done
           test "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
-          for attempt in $(seq 1 12); do
-            if timeout 5 "$adb_bin" -s "$serial" shell svc wifi disable &&
-               timeout 5 "$adb_bin" -s "$serial" shell svc data disable; then
-              offline=1
-              break
-            fi
-            sleep 2
-          done
-          test "${offline:-0}" = 1
+          ensure_offline() {
+            for attempt in $(seq 1 12); do
+              if timeout 5 "$adb_bin" -s "$serial" shell cmd connectivity airplane-mode enable &&
+                 timeout 5 "$adb_bin" -s "$serial" shell cmd wifi set-wifi-enabled disabled &&
+                 timeout 5 "$adb_bin" -s "$serial" shell settings put global mobile_data 0 &&
+                 timeout 5 "$adb_bin" -s "$serial" shell svc data disable; then
+                airplane="$(timeout 5 "$adb_bin" -s "$serial" shell settings get global airplane_mode_on | tr -d '\r')"
+                wifi_status="$(timeout 5 "$adb_bin" -s "$serial" shell cmd wifi status | tr -d '\r')"
+                mobile_data="$(timeout 5 "$adb_bin" -s "$serial" shell settings get global mobile_data | tr -d '\r')"
+                if [[ "$airplane" == 1 && "$mobile_data" == 0 ]] && grep -Fxq 'Wifi is disabled' <<< "$wifi_status"; then
+                  echo 'Fixture airplane mode enabled; Wi-Fi service and mobile data disabled'
+                  return 0
+                fi
+              fi
+              sleep 2
+            done
+            echo 'Fixture could not verify airplane mode, disabled Wi-Fi and disabled mobile data' >&2
+            return 1
+          }
+          ensure_offline
           adb shell wm size 480x800
           adb shell wm density 160
           app=com.shelfpulse.ai.emulator
@@ -146,6 +157,7 @@ jobs:
           for language in en ar; do
             adb shell am force-stop "$app"
             adb shell pm clear "$app" | tr -d '\r' | grep -Fx 'Success'
+            ensure_offline
             adb logcat -c
             report="$RUNNER_TEMP/shelfpulse-ota-$language.txt"
             status=0
@@ -160,6 +172,7 @@ jobs:
             grep -Fxq 'OK (1 test)' "$report"
             grep -Fxq 'INSTRUMENTATION_CODE: -1' "$report"
             if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Short Msg:' "$report"; then exit 1; fi
+            test "$(grep -c "ota=$language target_offline_precondition_verified$" "$proof")" = 1
             test "$(grep -c "ota=$language actual_pm_untrusted_excluded_synthetic_ambiguity_no_grant$" "$proof")" = 1
             test "$(grep -c "ota=$language actual_opt_in_offline_persisted$" "$proof")" = 1
             test "$(grep -c "ota=$language actual_protected_handoff_retained_obsolete_and_partial_removed$" "$proof")" = 1

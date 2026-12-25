@@ -70,11 +70,41 @@ class OtaActualFixtureTest {
             override fun onActivityDestroyed(a: Activity) { if (a is MainActivity) latest.compareAndSet(a, null) }
         }
         val beforePermission = app.packageManager.canRequestPackageInstalls()
-        fun offline() = app.getSystemService(ConnectivityManager::class.java).let { cm ->
-            val cap = cm?.let { manager -> manager.activeNetwork?.let(manager::getNetworkCapabilities) }
-            cap == null || !cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                !cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
-                !cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        data class NetworkState(val active: Boolean, val wifi: Boolean, val validated: Boolean, val unmetered: Boolean) {
+            val offlineForUpdater get() = !active || !wifi || !validated || !unmetered
+        }
+        fun networkState(): NetworkState {
+            val cm = app.getSystemService(ConnectivityManager::class.java)
+            val active = cm?.activeNetwork
+            val cap = active?.let { cm?.getNetworkCapabilities(it) }
+            return NetworkState(active != null, cap?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true,
+                cap?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true,
+                cap?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true)
+        }
+        fun offline() = networkState().offlineForUpdater
+        fun requireOffline(label: String) {
+            val evidence = networkState()
+            check(evidence.offlineForUpdater) {
+                "$label: " + evidence
+            }
+        }
+        suspend fun awaitOfflinePrecondition() {
+            try {
+                withTimeout(20_000) {
+                    var stable = 0
+                    while (stable < 3) {
+                        stable = if (offline()) stable + 1 else 0
+                        delay(250)
+                    }
+                }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                val state = networkState()
+                Log.e("ShelfPulseOtaQA", "ota=$language precondition active=" + state.active +
+                    " wifi=" + state.wifi + " validated=" + state.validated + " unmetered=" + state.unmetered)
+                throw AssertionError("Offline Wi-Fi admission did not become stable; test stopped before opt-in", e)
+            }
+            requireOffline("precondition")
+            Log.i("ShelfPulseOtaQA", "ota=$language target_offline_precondition_verified")
         }
         fun text(id: Int) = By.text(localized.getString(id)).pkg(app.packageName)
         fun desc(id: Int) = By.desc(localized.getString(id)).pkg(app.packageName)
@@ -142,7 +172,7 @@ class OtaActualFixtureTest {
                         "com.android.packageinstaller")) device.pressBack()
             }
         }
-        check(offline())
+        awaitOfflinePrecondition()
         check(!prefs.contains("auto_check") && !prefs.contains("last_auto_check"))
         assertFalse(app.appUpdater.autoCheckEnabled.value)
         val storage = app.database.portableInventoryDao()
@@ -194,6 +224,7 @@ class OtaActualFixtureTest {
             action(R.string.ota_title).click()
             visible(text(R.string.ota_idle))
             check(!switch().isChecked)
+            requireOffline("before opt-in")
             switch().click()
             await("actual opt-in persisted") { prefs.getBoolean("auto_check", false) && app.appUpdater.autoCheckEnabled.value }
             check(switch().isChecked)
@@ -222,13 +253,15 @@ class OtaActualFixtureTest {
 
             // Recreate the actual app Activity, not a manual state reset.
             val before = requireNotNull(latest.get())
+            requireOffline("before opted-in recreation")
             inst.runOnMainSync { before.recreate() }
             dismissCameraPrompt()
             await("recreated localized Activity") { latest.get() != null && latest.get() !== before &&
                 device.currentPackageName == app.packageName && actualLocale() }
             // The production dialog must restore its remembered visibility.
             check(switch().isChecked)
-            check(offline() && !prefs.contains("last_auto_check"))
+            requireOffline("after opted-in recreation")
+            check(!prefs.contains("last_auto_check"))
             check(handoff.readBytes().contentEquals(payload) && unknown.readBytes().contentEquals(payload))
             switch().click()
             await("actual opt-out persisted") { !prefs.getBoolean("auto_check", true) && !app.appUpdater.autoCheckEnabled.value }
