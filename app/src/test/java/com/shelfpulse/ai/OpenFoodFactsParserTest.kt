@@ -107,11 +107,14 @@ class OpenFoodFactsParserTest {
     fun onlyExplicitZeroStatusMeansNotFound() {
         val code = "3017620422003"
         for (response in listOf("{}", """{"status":-1}""", """{"status":2}""",
-            """{"status":0.5}""", """{"status":"0"}""", """{"status":1}""", "{broken")) {
+            """{"status":0.5}""", """{"status":"0"}""", """{"status":1}""", """{"status":0}""",
+            """{"status":0,"code":"$code","status_verbose":"no code or invalid code"}""",
+            """{"status":0,"code":"$code","status_verbose":"product found with a different product type: beauty"}""",
+            """{"status":0,"code":"1234567890123","status_verbose":"product not found"}""", "{broken")) {
             assertThat(OpenFoodFactsClient.parseProductJson(code, response).exceptionOrNull())
                 .isInstanceOf(InvalidProductLookupResponse::class.java)
         }
-        assertThat(OpenFoodFactsClient.parseProductJson(code, """{"status":0}""").exceptionOrNull())
+        assertThat(OpenFoodFactsClient.parseProductJson(code, """{"status":0,"code":"$code","status_verbose":"product not found"}""").exceptionOrNull())
             .isInstanceOf(ProductNotFoundException::class.java)
     }
 }
