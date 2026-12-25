@@ -212,6 +212,8 @@ class ShelfPulseNativeEngine {
 
     internal fun releaseVideoTracker(epoch: Long) = epochFence.releaseVideoTracker(epoch)
 
+    internal fun retireVideoTracker(epoch: Long) = epochFence.retireVideoTracker(epoch)
+
     fun resetTracker() {
         try {
             nativeResetTracker()
