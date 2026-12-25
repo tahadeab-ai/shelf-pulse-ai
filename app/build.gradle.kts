@@ -5,7 +5,14 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Opt-in test build only. Normal APKs remain ARM64 with the unchanged package ID.
+val shelfPulseStartupSmoke = providers.gradleProperty("shelfpulseStartupSmoke").map { it == "true" }.orElse(false)
+
 android {
+    if (shelfPulseStartupSmoke.get()) {
+        sourceSets.getByName("androidTest").java.srcDir("src/cloudStartupTest/java")
+    }
+
     namespace = "com.shelfpulse.ai"
     compileSdk = 35
     ndkVersion = "30.0.16248370"
@@ -18,10 +25,6 @@ android {
         versionName = "2.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        ndk {
-            abiFilters.add("arm64-v8a")
-        }
 
         externalNativeBuild {
             cmake {
@@ -37,6 +40,7 @@ android {
 
     buildTypes {
         release {
+            ndk.abiFilters.add("arm64-v8a")
             isMinifyEnabled = true
             isShrinkResources = true
             // Normal CI remains debug-signed; gated packaging creates an unsigned input.
@@ -48,6 +52,11 @@ android {
             )
         }
         debug {
+            val smoke = shelfPulseStartupSmoke.get()
+            ndk.abiFilters.add(if (smoke) "x86_64" else "arm64-v8a")
+            if (smoke) {
+                applicationIdSuffix = ".emulator"
+            }
             isDebuggable = true
         }
     }
@@ -87,6 +96,12 @@ android {
 }
 
 dependencies {
+    if (shelfPulseStartupSmoke.get()) {
+        androidTestImplementation("androidx.test.ext:junit:1.2.1")
+        androidTestImplementation("androidx.test:runner:1.6.2")
+        androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+    }
+
     // Core & Lifecycle
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
