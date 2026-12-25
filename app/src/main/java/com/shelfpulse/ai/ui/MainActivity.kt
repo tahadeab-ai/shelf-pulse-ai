@@ -328,10 +328,9 @@ class MainActivity : AppCompatActivity() {
                                 else -> false
                             }
                             when {
-                                selectedTab == NavigationTab.HISTORY -> LegacyScanSurface {
-                                    HistoryScreen(historyViewModel, onBackup = { showBackup = true }, onUpdates = { showUpdates = true },
-                                        onAppearance = { showAppearance = true })
-                                }
+                                selectedTab == NavigationTab.HISTORY -> HistoryScreen(historyViewModel,
+                                    onBackup = { showBackup = true }, onUpdates = { showUpdates = true },
+                                    onAppearance = { showAppearance = true })
                                 retainedReview -> Column(Modifier.fillMaxSize()) {
                                     Row(
                                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),

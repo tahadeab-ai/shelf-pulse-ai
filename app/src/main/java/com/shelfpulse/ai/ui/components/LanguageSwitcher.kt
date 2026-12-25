@@ -21,14 +21,16 @@ import com.shelfpulse.ai.ui.util.LocaleHelper
 
 @Composable
 fun LanguageSwitcherTopBarButton(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    useHistoryPalette: Boolean = false
 ) {
     val isAr = LocaleHelper.isArabic()
+    val palette = if (useHistoryPalette) currentHistoryPalette() else null
 
     Surface(
-        color = Slate800,
+        color = palette?.let { Color(it.surface.background) } ?: Slate800,
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, Slate700),
+        border = BorderStroke(1.dp, palette?.let { Color(it.controlOutline) } ?: Slate700),
         modifier = modifier.clickable {
             LocaleHelper.toggleLanguage()
         }
@@ -41,12 +43,12 @@ fun LanguageSwitcherTopBarButton(
             Icon(
                 imageVector = Icons.Default.Language,
                 contentDescription = stringResource(R.string.lang_switcher_title),
-                tint = Emerald400,
+                tint = palette?.let { Color(it.success.foreground) } ?: Emerald400,
                 modifier = Modifier.size(16.dp)
             )
             Text(
                 text = if (isAr) "العربية" else "English",
-                color = Slate100,
+                color = palette?.let { Color(it.surface.foreground) } ?: Slate100,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold
             )
