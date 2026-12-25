@@ -8,6 +8,8 @@ import android.os.Bundle
 import android.os.LocaleList
 import android.os.SystemClock
 import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -148,6 +150,58 @@ class BarcodeLookupUiFixtureTest {
             }
             error("Lookup icon unavailable ($language): $observed")
         }
+        fun clickEditedLookupSemantics() {
+            // The previous B center tap did not admit a request. Preserve the
+            // real visible sheet and use its unique actionable accessibility
+            // node instead of guessing a pointer target after edit/scroll.
+            lookupAction()
+            instrumentation.waitForIdleSync()
+            val automation = instrumentation.uiAutomation
+            val wanted = localized.getString(R.string.btn_lookup_online)
+            val roots = (listOfNotNull(automation.rootInActiveWindow) +
+                automation.windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                    .mapNotNull { it.root })
+                .filter { it.packageName?.toString() == app.packageName }.distinct()
+            check(roots.isNotEmpty()) { "No app-owned accessibility root ($language)" }
+            val candidates = mutableListOf<AccessibilityNodeInfo>()
+            val seen = mutableSetOf<AccessibilityNodeInfo>()
+            val observed = mutableListOf<String>()
+            val pending = java.util.ArrayDeque<AccessibilityNodeInfo>()
+            roots.forEach { pending.addLast(it) }
+            while (pending.isNotEmpty()) {
+                val node = pending.removeFirst()
+                if (!seen.add(node)) continue
+                check(seen.size <= 400) { "Lookup accessibility search exceeded bound ($language)" }
+                if (node.packageName?.toString() != app.packageName) continue
+                if (node.isVisibleToUser && node.contentDescription?.toString() == wanted) {
+                    var current: AccessibilityNodeInfo? = node
+                    for (depth in 0..5) {
+                        val candidate = current ?: break
+                        val role = candidate.className?.toString().orEmpty()
+                        if (candidate.packageName?.toString() != app.packageName ||
+                            candidate.isEditable || role == "android.widget.EditText") break
+                        val hasClick = candidate.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
+                        observed += "$role enabled=${candidate.isEnabled} clickable=${candidate.isClickable} action=$hasClick"
+                        if (candidate.isVisibleToUser && candidate.isEnabled && candidate.isClickable &&
+                            hasClick && (depth == 0 || role == "android.widget.Button")) {
+                            candidates += candidate
+                            break
+                        }
+                        current = candidate.parent
+                    }
+                }
+                for (index in 0 until node.childCount) node.getChild(index)?.let { pending.addLast(it) }
+            }
+            val unique = candidates.distinct()
+            check(unique.size == 1) {
+                "Expected exactly one actionable lookup node ($language); count=${unique.size}; roles=$observed"
+            }
+            val target = unique.single()
+            check(target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                "Lookup accessibility action rejected ($language)"
+            }
+            Log.i("ShelfPulseBarcodeQA", "barcode=$language edited_lookup_accessibility_click_accepted")
+        }
         fun fieldMatches(value: String) = device.hasObject(
             By.clazz("android.widget.EditText").text(value).pkg(app.packageName))
         suspend fun <T> awaitDeferred(phase: String, deferred: CompletableDeferred<T>): T {
@@ -256,7 +310,7 @@ class BarcodeLookupUiFixtureTest {
             // icon into view after scrolling to check Confirm.
             edit(barcodeB)
             Log.i("ShelfPulseBarcodeQA", "barcode=$language edited_fields_verified_before_B_lookup")
-            lookupAction().click()
+            clickEditedLookupSemantics()
             awaitDeferred("B lookup admission", enteredB)
             visible(text(R.string.msg_lookup_in_progress))
             assertFalse(action(R.string.btn_link_sku_confirm, false).isEnabled)
