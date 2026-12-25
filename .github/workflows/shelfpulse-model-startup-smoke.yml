@@ -2,7 +2,7 @@ name: ShelfPulse Model Startup Smoke
 
 on:
   push:
-    branches: [test/cloud-video-tracker-lease]
+    branches: [test/cloud-video-tracker-retry-race]
 
 permissions:
   contents: read
