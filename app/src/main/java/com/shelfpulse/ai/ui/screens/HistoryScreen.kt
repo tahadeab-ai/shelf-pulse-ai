@@ -65,7 +65,8 @@ fun HistoryScreen(
     viewModel: HistoryViewModel,
     modifier: Modifier = Modifier,
     onBackup: (() -> Unit)? = null,
-    onUpdates: (() -> Unit)? = null
+    onUpdates: (() -> Unit)? = null,
+    onAppearance: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val sessions by viewModel.sessions.collectAsState()
@@ -143,6 +144,14 @@ fun HistoryScreen(
             item(key = "inventory-backup") {
                 OutlinedButton(onClick = onBackup, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.backup_title))
+                }
+            }
+        }
+
+        if (onAppearance != null) {
+            item(key = "app-appearance") {
+                OutlinedButton(onClick = onAppearance, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.appearance_title))
                 }
             }
         }

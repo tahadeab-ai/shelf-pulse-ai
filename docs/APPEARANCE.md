@@ -1,0 +1,9 @@
+# Adaptive appearance, phase 1
+
+ShelfPulse now stores an explicit Dark, Light or Follow system selection in its own private appearance preferences. Unknown or absent values retain the existing Dark default. Changes apply without recreating the Activity; a failed preference commit leaves the current appearance selected and shows a retryable error.
+
+This is deliberately a **partial migration**: the navigation shell, appearance settings dialog, system bar contrast, startup/loading, permission and model-diagnostic surfaces use the selected appearance. The existing dark palette remains exact for Dark and system-dark. History, inventory/sync/backup/update dialogs and all legacy Snap, Live and Video body surfaces retain the original dark Material3 scheme and image-space colors. The on-screen appearance description states this limitation in Arabic and English. No camera, model, tracking, persistence of inventory or updater operation was changed.
+
+Next: migrate History's cards, summary, sync status badges and integration sheet with distinct semantic foreground/container/control-outline roles, then its nested dialogs. Verify Arabic/English and actual light/dark render contrast before removing its legacy wrapper. Migrate Snap/Live/Video controls separately; keep camera/HUD/image overlays fixed and verify actual camera frames. Only remove the final partial-scope notice after all relevant screen and dialog states are independently verified.
+
+Verification: pure preference mode decoding/fallback and contrast tests, exact legacy dark scheme equivalence and shell resolution tests. Actual emulator selector, process-restart persistence, system-mode resolution and Arabic/English controls remain required. Physical-device system bars and screenshots remain separate; do not describe full app-wide light mode or device UX as verified on compilation alone.
