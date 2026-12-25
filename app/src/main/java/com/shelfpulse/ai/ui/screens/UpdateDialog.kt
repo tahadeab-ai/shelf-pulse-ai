@@ -20,6 +20,7 @@ internal fun UpdateDialog(updater: AppUpdater, activity: Activity, visible: Bool
     if (!visible) return
     val status by updater.state.collectAsState()
     val phase = status.phase
+    val autoCheck by updater.autoCheckEnabled.collectAsState()
     val busy = phase in listOf(Phase.CHECKING, Phase.DOWNLOADING, Phase.VERIFYING)
     Dialog(onDismissRequest = { if (!busy) onClose() },
         properties = DialogProperties(dismissOnBackPress = !busy, dismissOnClickOutside = !busy)) {
@@ -28,6 +29,10 @@ internal fun UpdateDialog(updater: AppUpdater, activity: Activity, visible: Bool
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.ota_title), style = MaterialTheme.typography.titleLarge)
                 Text(stringResource(R.string.ota_description))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text(stringResource(R.string.ota_auto_check), modifier = Modifier.weight(1f))
+                    Switch(checked = autoCheck, enabled = !busy, onCheckedChange = updater::setAutoCheckEnabled)
+                }
                 Text(stringResource(when (phase) {
                     Phase.IDLE -> R.string.ota_idle
                     Phase.CHECKING -> R.string.ota_checking
@@ -39,6 +44,9 @@ internal fun UpdateDialog(updater: AppUpdater, activity: Activity, visible: Bool
                     Phase.PERMISSION -> R.string.ota_permission
                     Phase.INSTALL_READY -> R.string.ota_install_ready
                     Phase.INSTALLER_OPENED -> R.string.ota_installer_opened
+                    Phase.INSTALLER_UNAVAILABLE -> R.string.ota_installer_unavailable
+                    Phase.PROTECTED -> R.string.ota_handoff_protected
+                    Phase.CLEANUP_FAILED -> R.string.ota_cleanup_failed
                     Phase.CANCELLED -> R.string.ota_cancelled
                     Phase.WIFI_REQUIRED -> R.string.ota_wifi_required
                     Phase.NO_FEED -> R.string.ota_no_feed
@@ -57,7 +65,9 @@ internal fun UpdateDialog(updater: AppUpdater, activity: Activity, visible: Bool
                         Text(stringResource(R.string.ota_cancel))
                     }
                 } else {
+                    if (status.handedOff) Text(stringResource(R.string.ota_handoff_protected))
                     when {
+                        phase == Phase.CLEANUP_FAILED -> Unit
                         phase == Phase.INSTALL_READY ->
                             Button(onClick = { updater.openInstaller(activity) }, modifier = Modifier.fillMaxWidth()) {
                                 Text(stringResource(R.string.ota_open_installer))
@@ -66,12 +76,12 @@ internal fun UpdateDialog(updater: AppUpdater, activity: Activity, visible: Bool
                             Button(onClick = { updater.openPermissionSettings(activity) }, modifier = Modifier.fillMaxWidth()) {
                                 Text(stringResource(R.string.ota_open_settings))
                             }
-                            OutlinedButton(onClick = updater::prepareInstall, modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = { updater.prepareInstall(activity) }, modifier = Modifier.fillMaxWidth()) {
                                 Text(stringResource(R.string.ota_verify_again))
                             }
                         }
                         status.cached ->
-                            Button(onClick = updater::prepareInstall, modifier = Modifier.fillMaxWidth()) {
+                            Button(onClick = { updater.prepareInstall(activity) }, modifier = Modifier.fillMaxWidth()) {
                                 Text(stringResource(R.string.ota_verify_again))
                             }
                         else -> {
@@ -85,8 +95,10 @@ internal fun UpdateDialog(updater: AppUpdater, activity: Activity, visible: Bool
                             }
                         }
                     }
-                    OutlinedButton(onClick = updater::discard, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.ota_discard))
+                    if (!status.handedOff || phase == Phase.CLEANUP_FAILED) {
+                        OutlinedButton(onClick = updater::discard, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.ota_discard))
+                        }
                     }
                     TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.ota_close))

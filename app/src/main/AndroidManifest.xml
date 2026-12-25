@@ -8,6 +8,13 @@
     <uses-feature android:name="android.hardware.camera" android:required="true" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" android:scheme="content" />
+        </intent>
+    </queries>
+
     <application
         android:name=".ShelfPulseApplication"
         android:allowBackup="false"

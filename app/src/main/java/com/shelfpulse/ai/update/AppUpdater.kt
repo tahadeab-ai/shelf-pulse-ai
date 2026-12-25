@@ -1,8 +1,10 @@
 package com.shelfpulse.ai.update
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -13,6 +15,9 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,16 +35,81 @@ class UpdateFileProvider : FileProvider()
 
 internal class AppUpdater(private val context: Context) {
     enum class Phase { IDLE, CHECKING, CURRENT, AVAILABLE, DOWNLOADING, READY, VERIFYING,
-        PERMISSION, INSTALL_READY, INSTALLER_OPENED, CANCELLED, WIFI_REQUIRED, NO_FEED, INVALID, FAILED }
-    data class Status(val phase: Phase, val release: ReleaseContract.Release? = null, val progress: Int = 0, val cached: Boolean = false)
+        PERMISSION, INSTALL_READY, INSTALLER_OPENED, INSTALLER_UNAVAILABLE, PROTECTED, CLEANUP_FAILED,
+        CANCELLED, WIFI_REQUIRED, NO_FEED, INVALID, FAILED }
+    data class Status(val phase: Phase, val release: ReleaseContract.Release? = null, val progress: Int = 0, val cached: Boolean = false, val handedOff: Boolean = false)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val mutable = MutableStateFlow(Status(Phase.IDLE))
-    val state = mutable.asStateFlow()
-    private var job: Job? = null
-    private var ready: File? = null
-    private var installerOpened = false
     private val dir get() = File(context.cacheDir, "verified-updates")
+    private val preferences get() = context.getSharedPreferences("ota_preferences", Context.MODE_PRIVATE)
+    private val handoffs get() = context.getSharedPreferences("ota_handoffs", Context.MODE_PRIVATE)
+    private val foreground = mutableSetOf<Activity>()
+    private var verifiedOwner: WeakReference<Activity>? = null
+    private var cleanupBlocked = runCatching {
+        preferences.getBoolean("cleanup_blocked", false) || dir.exists() && (dir.listFiles()?.any {
+            !it.isFile || Files.isSymbolicLink(it.toPath()) || !ReleaseContract.isManagedFile(it.name) ||
+                !ReleaseContract.isHandoff(it.name)
+        } != false)
+    }.getOrDefault(true)
+    private fun markCleanupBlocked() {
+        cleanupBlocked = true
+        // A surviving orphan also blocks after restart if this write fails.
+        runCatching { check(preferences.edit().putBoolean("cleanup_blocked", true).commit()) }
+    }
+    private val mutable = MutableStateFlow(Status(if (cleanupBlocked) Phase.CLEANUP_FAILED else Phase.IDLE))
+    val state = mutable.asStateFlow()
+    private val auto = MutableStateFlow(runCatching { preferences.getBoolean("auto_check", false) }.getOrDefault(false))
+    val autoCheckEnabled = auto.asStateFlow()
+    private var job: Job? = null
+    private var autoJob = false
+    private var ready: File? = null
+    private fun status(phase: Phase, release: ReleaseContract.Release? = null, progress: Int = 0) =
+        Status(if (cleanupBlocked) Phase.CLEANUP_FAILED else phase, release, progress,
+            ready != null, ready?.let { ReleaseContract.isHandoff(it.name) } == true)
+
+    private fun active(activity: Activity): Boolean =
+        activity in foreground && !activity.isFinishing && !activity.isDestroyed &&
+            (activity as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
+
+    fun foregroundChanged(activity: Activity, started: Boolean) {
+        if (started) {
+            foreground.add(activity)
+            maybeAutoCheck()
+        } else {
+            foreground.remove(activity)
+            if (verifiedOwner?.get() === activity) {
+                verifiedOwner = null
+                if (mutable.value.phase == Phase.INSTALL_READY)
+                    mutable.value = status(Phase.READY, mutable.value.release)
+            }
+            if (foreground.isEmpty() && autoJob) job?.cancel()
+        }
+    }
+
+    fun setAutoCheckEnabled(enabled: Boolean) {
+        try {
+            check(preferences.edit().putBoolean("auto_check", enabled).commit())
+            auto.value = enabled
+            if (!enabled && autoJob) job?.cancel()
+            if (enabled) maybeAutoCheck()
+        } catch (_: Exception) {
+            mutable.value = status(Phase.FAILED, mutable.value.release)
+        }
+    }
+
+    private fun maybeAutoCheck() {
+        if (cleanupBlocked || ready != null || job?.isCompleted == false || !auto.value || foreground.isEmpty()) return
+        try {
+            val now = System.currentTimeMillis()
+            if (!ReleaseContract.autoCheckDue(auto.value, true, runCatching { wifi() }.isSuccess,
+                    now, preferences.getLong("last_auto_check", 0L))) return
+            check(preferences.edit().putLong("last_auto_check", now).commit())
+            checkInternal(true)
+        } catch (_: Exception) {
+            mutable.value = status(Phase.FAILED, mutable.value.release)
+        }
+    }
+
     private val connectivity get() = context.getSystemService(ConnectivityManager::class.java)
     private class WifiRequired : IOException()
     private class NoFeed : IOException()
@@ -62,7 +132,8 @@ internal class AppUpdater(private val context: Context) {
         val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode
             else info.versionCode.toLong()
         return ReleaseContract.ApkIdentity(info.packageName, code, info.versionName,
-            signers?.map { ReleaseContract.sha(it.toByteArray()) }?.toSet() ?: emptySet())
+            signers?.map { ReleaseContract.sha(it.toByteArray()) }?.toSet() ?: emptySet(),
+            (requireNotNull(info.applicationInfo).flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0)
     }
 
     @Suppress("DEPRECATION")
@@ -121,27 +192,43 @@ internal class AppUpdater(private val context: Context) {
         throw IllegalArgumentException("Too many redirects")
     }
 
-    // Calls are UI-main-thread only. A single process owner prevents
-    // overlapping check/download/verification or conflicting Activity tasks.
+    // Calls are UI-main-thread only. Cancellation must fully drain before
+    // any new operation; a cancelling Job is not yet completed.
     private fun begin(phase: Phase, release: ReleaseContract.Release? = null,
-        action: suspend () -> Unit) {
-        if (job?.isCompleted == false) return
-        mutable.value = Status(phase, release, cached = ready != null)
+        automatic: Boolean = false, action: suspend () -> Unit) {
+        if (cleanupBlocked || job?.isCompleted == false) return
+        autoJob = automatic
+        mutable.value = status(phase, release)
         job = scope.launch {
             try { action() }
-            catch (e: CancellationException) { mutable.value = Status(Phase.CANCELLED, release, cached = ready != null); throw e }
-            catch (_: WifiRequired) { mutable.value = Status(Phase.WIFI_REQUIRED, release, cached = ready != null) }
-            catch (_: NoFeed) { mutable.value = Status(Phase.NO_FEED) }
-            catch (_: IllegalArgumentException) { mutable.value = Status(Phase.INVALID, release, cached = ready != null) }
-            catch (_: Exception) { mutable.value = Status(Phase.FAILED, release, cached = ready != null) }
+            catch (e: CancellationException) { mutable.value = status(Phase.CANCELLED, release); throw e }
+            catch (_: WifiRequired) { mutable.value = status(Phase.WIFI_REQUIRED, release) }
+            catch (_: NoFeed) { mutable.value = status(Phase.NO_FEED) }
+            catch (_: IllegalArgumentException) { mutable.value = status(Phase.INVALID, release) }
+            catch (_: Exception) { mutable.value = status(Phase.FAILED, release) }
+            finally { autoJob = false }
         }
     }
 
     fun cancel() { job?.cancel() }
 
-    fun check() {
-        if (ready != null || installerOpened) return
-        begin(Phase.CHECKING) {
+    private fun record(name: String): ReleaseContract.Handoff? =
+        ReleaseContract.handoff(handoffs.getString(name, null))
+
+    private suspend fun verifyFile(file: File, r: ReleaseContract.Release) {
+        require(file.isFile && !Files.isSymbolicLink(file.toPath()) && file.length() == r.sizeBytes)
+        val coroutine = currentCoroutineContext()
+        file.inputStream().use { ReleaseContract.copyExact(it,
+            object : OutputStream() { override fun write(b: Int) {}; override fun write(b: ByteArray, off: Int, len: Int) {} },
+            r.sizeBytes, r.sha256, { coroutine.ensureActive() }) }
+        require(ReleaseContract.canInstall(r, installed(), archive(file)))
+    }
+
+    fun check() = checkInternal(false)
+
+    private fun checkInternal(automatic: Boolean) {
+        if (ready != null || cleanupBlocked) return
+        begin(Phase.CHECKING, automatic = automatic) {
             val release = withContext(Dispatchers.IO) {
                 require(context.packageName == ReleaseContract.APP)
                 val out = ByteArrayOutputStream()
@@ -150,10 +237,21 @@ internal class AppUpdater(private val context: Context) {
                 ReleaseContract.parse(out.toByteArray())
             }
             val current = withContext(Dispatchers.IO) { installed() }
-            if (release.versionCode <= current.versionCode) mutable.value = Status(Phase.CURRENT)
+            if (release.versionCode <= current.versionCode) mutable.value = status(Phase.CURRENT)
             else {
                 require(ReleaseContract.metadataMatchesInstalled(release, current))
-                mutable.value = Status(Phase.AVAILABLE, release)
+                // Only a manual check may recover a matching previous handoff
+                // after process death. The ledger is only a locator: the file
+                // is still independently reverified, never trusted by name.
+                val matching = if (automatic) null else withContext(Dispatchers.IO) {
+                    val entries = if (dir.exists()) requireNotNull(dir.listFiles()) else emptyArray<File>()
+                    val wanted = ReleaseContract.Handoff(release.versionCode, release.sha256)
+                    val found = entries.filter { ReleaseContract.isHandoff(it.name) && record(it.name) == wanted }
+                    require(found.size <= 1)
+                    found.singleOrNull()?.also { verifyFile(it, release) }
+                }
+                ready = matching
+                mutable.value = status(if (matching != null) Phase.READY else Phase.AVAILABLE, release)
             }
         }
     }
@@ -162,7 +260,7 @@ internal class AppUpdater(private val context: Context) {
         val s = mutable.value
         val release = s.release ?: return
         if (s.phase !in listOf(Phase.AVAILABLE, Phase.CANCELLED, Phase.WIFI_REQUIRED, Phase.FAILED) ||
-            ready != null || installerOpened) return
+            ready != null || cleanupBlocked) return
         begin(Phase.DOWNLOADING, release) {
             var part: File? = null
             var completed: File? = null
@@ -171,6 +269,11 @@ internal class AppUpdater(private val context: Context) {
                     val current = installed()
                     require(ReleaseContract.metadataMatchesInstalled(release, current) && release.versionCode > current.versionCode)
                     check(dir.isDirectory || dir.mkdirs())
+                    // Reuse an exact prior handed-off file only after a fresh full verification.
+                    val wanted = ReleaseContract.Handoff(release.versionCode, release.sha256)
+                    val reusable = requireNotNull(dir.listFiles()).filter { ReleaseContract.isHandoff(it.name) && record(it.name) == wanted }
+                    require(reusable.size <= 1)
+                    reusable.singleOrNull()?.let { verifyFile(it, release); return@withContext it }
                     // Keep one bounded cache budget, including any prior
                     // process' immutable installer files. Never auto-delete a
                     // file that a system installer could still be reading.
@@ -199,79 +302,146 @@ internal class AppUpdater(private val context: Context) {
                     apk
                 }
                 ready = result
-                mutable.value = Status(Phase.READY, release, 100, true)
+                mutable.value = status(Phase.READY, release, 100)
             } finally {
                 // withContext can discard a successful result on cancellation.
                 // Both paths are owned locally until readiness is committed.
-                part?.delete()
-                if (ready !== completed) completed?.delete()
+                val paths = listOfNotNull(part, completed?.takeIf { ready !== it })
+                if (paths.map { !it.exists() || it.delete() }.any { !it }) {
+                    markCleanupBlocked()
+                    mutable.value = status(Phase.CLEANUP_FAILED, release)
+                }
             }
         }
     }
 
-    fun prepareInstall() {
+    fun prepareInstall(activity: Activity) {
         val s = mutable.value
         val r = s.release ?: return
         val file = ready ?: return
-        if (s.phase !in listOf(Phase.READY, Phase.PERMISSION, Phase.INSTALL_READY,
-                Phase.INSTALLER_OPENED, Phase.CANCELLED, Phase.INVALID, Phase.FAILED)) return
+        if (!active(activity) || s.phase !in listOf(Phase.READY, Phase.PERMISSION, Phase.INSTALL_READY,
+                Phase.INSTALLER_OPENED, Phase.INSTALLER_UNAVAILABLE, Phase.PROTECTED, Phase.CANCELLED,
+                Phase.INVALID, Phase.FAILED)) return
+        verifiedOwner = null
         begin(Phase.VERIFYING, r) {
-            withContext(Dispatchers.IO) {
-                require(file.isFile && file.length() == r.sizeBytes)
-                val coroutine = currentCoroutineContext()
-                file.inputStream().use { ReleaseContract.copyExact(it,
-                    object : OutputStream() { override fun write(b: Int) {}; override fun write(b: ByteArray, off: Int, len: Int) {} },
-                    r.sizeBytes, r.sha256, { coroutine.ensureActive() }) }
-                require(ReleaseContract.canInstall(r, installed(), archive(file)))
+            withContext(Dispatchers.IO) { verifyFile(file, r) }
+            if (!active(activity)) {
+                mutable.value = status(Phase.READY, r, 100)
+                return@begin
             }
-            mutable.value = Status(
+            verifiedOwner = WeakReference(activity)
+            mutable.value = status(
                 when (ReleaseContract.installerGate(true, context.packageManager.canRequestPackageInstalls())) {
                     ReleaseContract.InstallerGate.USER_INSTALLER -> Phase.INSTALL_READY
                     ReleaseContract.InstallerGate.SETTINGS_REQUIRED -> Phase.PERMISSION
                     ReleaseContract.InstallerGate.REJECTED -> Phase.INVALID
-                }, r, 100, true)
+                }, r, 100)
         }
     }
 
     fun openPermissionSettings(activity: Activity) {
-        if (mutable.value.phase != Phase.PERMISSION || activity.isFinishing || activity.isDestroyed) return
+        if (mutable.value.phase != Phase.PERMISSION || !active(activity)) return
         try {
             activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.parse("package:" + context.packageName)))
-        } catch (_: Exception) { mutable.value = Status(Phase.FAILED, mutable.value.release, cached = ready != null) }
+        } catch (_: Exception) { mutable.value = status(Phase.FAILED, mutable.value.release) }
     }
 
-    // A second explicit click after verification, not an automatic install
-    // or an automatic follow-up after settings. Android owns confirmation.
+    @Suppress("DEPRECATION")
+    private fun resolveInstaller(intent: Intent): ComponentName? {
+        val candidates = context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            .mapNotNull { resolve ->
+                val info = resolve.activityInfo ?: return@mapNotNull null
+                val app = info.applicationInfo ?: return@mapNotNull null
+                ReleaseContract.InstallerCandidate(info.packageName, info.name,
+                    app.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
+                    info.exported, info.enabled && app.enabled)
+            }
+        return ReleaseContract.trustedInstaller(candidates)?.let { ComponentName(it.packageName, it.className) }
+    }
+
+    // Explicit user action after verification on this same resumed Activity.
+    // Rename before durable recording; the .handoff.apk suffix is protected
+    // even if the process dies or recording fails. No generic implicit read
+    // grant and no blind cleanup of paths that another process might read.
     fun openInstaller(activity: Activity) {
         val s = mutable.value
+        val r = s.release ?: return
         val file = ready ?: return
-        if (s.phase != Phase.INSTALL_READY || activity.isFinishing || activity.isDestroyed) return
+        if (cleanupBlocked || job?.isCompleted == false || s.phase != Phase.INSTALL_READY ||
+            !active(activity) || verifiedOwner?.get() !== activity) return
         if (!context.packageManager.canRequestPackageInstalls()) {
-            mutable.value = Status(Phase.PERMISSION, s.release, cached = true); return
+            mutable.value = status(Phase.PERMISSION, r); return
         }
+        verifiedOwner = null
         try {
             val uri = FileProvider.getUriForFile(context, context.packageName + ".updates", file)
-            activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-            installerOpened = true
-            mutable.value = Status(Phase.INSTALLER_OPENED, s.release, cached = true)
-        } catch (_: Exception) { mutable.value = Status(Phase.FAILED, s.release, cached = true) }
+            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+            val installer = resolveInstaller(intent)
+            if (installer == null) {
+                mutable.value = status(Phase.INSTALLER_UNAVAILABLE, r)
+                return
+            }
+            val protectedFile = if (ReleaseContract.isHandoff(file.name)) file else {
+                val target = File(dir, file.name.removeSuffix(".apk") + ".handoff.apk")
+                require(!target.exists())
+                Files.move(file.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                ready = target
+                target
+            }
+            val wanted = ReleaseContract.Handoff(r.versionCode, r.sha256)
+            val old = record(protectedFile.name)
+            require(old == null && !handoffs.contains(protectedFile.name) || old == wanted)
+            check(handoffs.edit().putString(protectedFile.name, wanted.encoded()).commit())
+            val protectedUri = FileProvider.getUriForFile(context, context.packageName + ".updates", protectedFile)
+            val exactIntent = Intent(Intent.ACTION_VIEW).setDataAndType(protectedUri, "application/vnd.android.package-archive")
+            require(resolveInstaller(exactIntent) == installer)
+            exactIntent.component = installer
+            exactIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            activity.startActivity(exactIntent)
+            mutable.value = status(Phase.INSTALLER_OPENED, r)
+        } catch (_: Exception) { mutable.value = status(Phase.FAILED, r) }
     }
 
-    // Explicit user cache removal, never on installer launch or dialog close.
-    // Only the dedicated update directory and files created by this updater.
+    // Explicit discard only. A handed-off file remains protected unless the
+    // actual installed code proves that recorded target has become obsolete.
+    // Unknown/orphan handoff markers are never silently deleted or expired.
     fun discard() {
         if (job?.isCompleted == false) return
+        verifiedOwner = null
         try {
+            val currentCode = runCatching { installed().versionCode }.getOrNull()
+            var retained = false
             if (dir.exists()) {
                 val files = requireNotNull(dir.listFiles())
-                require(files.all { it.isFile && it.name.matches(Regex("update--?[0-9]+\\.(part\\.apk|apk)")) })
-                require(files.all { it.delete() })
+                require(files.all { it.isFile && !Files.isSymbolicLink(it.toPath()) && ReleaseContract.isManagedFile(it.name) })
+                for (file in files) {
+                    val marker = if (ReleaseContract.isHandoff(file.name)) record(file.name) else null
+                    if (ReleaseContract.mayDiscard(file.name, marker, currentCode)) {
+                        check(file.delete())
+                        if (file == ready) ready = null
+                        if (marker != null) check(handoffs.edit().remove(file.name).commit())
+                    } else retained = true
+                }
             }
-            ready = null
-            installerOpened = false
-            mutable.value = Status(Phase.IDLE)
-        } catch (_: Exception) { mutable.value = Status(Phase.FAILED, mutable.value.release, cached = ready != null) }
+            // A previous delete may have succeeded just before its ledger
+            // commit failed. Reconcile only an obsolete, known missing path.
+            val stale = handoffs.all.filter { (name, value) ->
+                ReleaseContract.isHandoff(name) && !File(dir, name).exists() &&
+                    ReleaseContract.mayDiscard(name, ReleaseContract.handoff(value as? String), currentCode)
+            }.keys
+            if (stale.isNotEmpty()) {
+                val edit = handoffs.edit()
+                stale.forEach { edit.remove(it) }
+                check(edit.commit())
+            }
+            if (ready?.exists() == false) ready = null
+            check(preferences.edit().putBoolean("cleanup_blocked", false).commit())
+            cleanupBlocked = false
+            mutable.value = status(if (retained) Phase.PROTECTED else Phase.IDLE, if (ready != null) mutable.value.release else null)
+        } catch (_: Exception) {
+            markCleanupBlocked()
+            mutable.value = status(Phase.CLEANUP_FAILED, mutable.value.release)
+        }
     }
 }

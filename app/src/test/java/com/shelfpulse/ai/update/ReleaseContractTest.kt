@@ -69,6 +69,7 @@ class ReleaseContractTest {
         val installed = ReleaseContract.ApkIdentity(ReleaseContract.APP, 13L, "2.4.0", setOf(signer))
         val good = installed.copy(versionCode = 14, versionName = "2.4.1")
         assertTrue(ReleaseContract.canInstall(r, installed, good))
+        assertFalse(ReleaseContract.canInstall(r, installed, good.copy(debuggable = true)))
         assertFalse(ReleaseContract.canInstall(r, installed.copy(versionCode = 14), good))
         assertFalse(ReleaseContract.canInstall(r, installed.copy(versionCode = 15), good))
         assertFalse(ReleaseContract.canInstall(r, installed, good.copy(applicationId = "not.ours")))
@@ -79,6 +80,48 @@ class ReleaseContractTest {
         assertFalse(ReleaseContract.canInstall(r, installed, good.copy(signerDigests = setOf(signer, "b".repeat(64)))))
         assertFalse(ReleaseContract.metadataMatchesInstalled(r, installed.copy(signerDigests = setOf("b".repeat(64)))))
     }
+    @Test fun installerResolutionRejectsArbitraryAndAmbiguousHandlers() {
+        val trusted = ReleaseContract.InstallerCandidate("com.android.packageinstaller", "Installer", true, true, true)
+        val viewer = ReleaseContract.InstallerCandidate("other.viewer", "Viewer", false, true, true)
+        val impersonator = trusted.copy(system = false)
+        val ambiguous = trusted.copy(packageName = "com.google.android.packageinstaller")
+        assertEquals(trusted, ReleaseContract.trustedInstaller(listOf(viewer, trusted)))
+        assertEquals(trusted, ReleaseContract.trustedInstaller(listOf(trusted, trusted)))
+        assertNull(ReleaseContract.trustedInstaller(listOf(viewer, impersonator)))
+        assertNull(ReleaseContract.trustedInstaller(listOf(trusted.copy(exported = false))))
+        assertNull(ReleaseContract.trustedInstaller(listOf(trusted.copy(enabled = false))))
+        assertNull(ReleaseContract.trustedInstaller(listOf(trusted, ambiguous)))
+        assertNull(ReleaseContract.trustedInstaller(listOf(viewer.copy(system = true))))
+    }
+
+    @Test fun protectedHandoffCannotBeDiscardedUntilRecordedVersionIsObsolete() {
+        val name = "update-123.handoff.apk"
+        val record = ReleaseContract.Handoff(14, signer)
+        assertEquals(record, ReleaseContract.handoff(record.encoded()))
+        assertNull(ReleaseContract.handoff("14:wrong"))
+        assertNull(ReleaseContract.handoff("014:" + signer))
+        assertTrue(ReleaseContract.isHandoff(name))
+        assertFalse(ReleaseContract.mayDiscard(name, record, 13))
+        assertFalse(ReleaseContract.mayDiscard(name, record, null))
+        assertFalse(ReleaseContract.mayDiscard(name, null, 99))
+        assertTrue(ReleaseContract.mayDiscard(name, record, 14))
+        assertTrue(ReleaseContract.mayDiscard("update-123.part.apk", null, null))
+        assertTrue(ReleaseContract.mayDiscard("update-123.apk", null, null))
+        assertFalse(ReleaseContract.mayDiscard("../update-123.apk", null, 99))
+    }
+
+    @Test fun discoveryRequiresOptInForegroundWifiAndDailyThrottle() {
+        val last = 1_000_000L
+        val day = 86_400_000L
+        assertFalse(ReleaseContract.autoCheckDue(false, true, true, last + day, last))
+        assertFalse(ReleaseContract.autoCheckDue(true, false, true, last + day, last))
+        assertFalse(ReleaseContract.autoCheckDue(true, true, false, last + day, last))
+        assertFalse(ReleaseContract.autoCheckDue(true, true, true, last + day - 1, last))
+        assertFalse(ReleaseContract.autoCheckDue(true, true, true, last - 1, last))
+        assertTrue(ReleaseContract.autoCheckDue(true, true, true, last + day, last))
+        assertTrue(ReleaseContract.autoCheckDue(true, true, true, last, 0))
+    }
+
     @Test fun installerRequiresVerificationAndUserPermission() {
         assertEquals(ReleaseContract.InstallerGate.REJECTED, ReleaseContract.installerGate(false, false))
         assertEquals(ReleaseContract.InstallerGate.REJECTED, ReleaseContract.installerGate(false, true))

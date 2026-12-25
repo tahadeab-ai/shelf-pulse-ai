@@ -102,6 +102,7 @@ class MainActivity : AppCompatActivity() {
                 var showBackup by rememberSaveable { mutableStateOf(false) }
                 var showUpdates by rememberSaveable { mutableStateOf(false) }
                 UpdateDialog(app.appUpdater, this@MainActivity, showUpdates) { showUpdates = false }
+                val updateStatus by app.appUpdater.state.collectAsState()
                 PortableBackupDialog(backupViewModel, showBackup) { showBackup = false }
                 val liveScreenToken = remember { Any() }
                 val engineReady by app.nativeEngine.modelReady.collectAsState()
@@ -198,6 +199,21 @@ class MainActivity : AppCompatActivity() {
                     reconcileLiveAdmission(selectedTab)
                 }
 
+                DisposableEffect(activityLifecycle) {
+                    val activity = this@MainActivity
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_START) app.appUpdater.foregroundChanged(activity, true)
+                        if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY)
+                            app.appUpdater.foregroundChanged(activity, false)
+                    }
+                    activityLifecycle.addObserver(observer)
+                    app.appUpdater.foregroundChanged(activity, activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+                    onDispose {
+                        activityLifecycle.removeObserver(observer)
+                        app.appUpdater.foregroundChanged(activity, false)
+                    }
+                }
+
                 DisposableEffect(activityLifecycle, liveScreenToken) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
@@ -221,6 +237,16 @@ class MainActivity : AppCompatActivity() {
                     val scanReady = engineReady
 
                     Scaffold(
+                        topBar = {
+                            if (selectedTab == NavigationTab.HISTORY &&
+                                updateStatus.phase == com.shelfpulse.ai.update.AppUpdater.Phase.AVAILABLE) {
+                                Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+                                    TextButton(onClick = { showUpdates = true }, modifier = Modifier.fillMaxWidth()) {
+                                        Text(stringResource(R.string.ota_banner))
+                                    }
+                                }
+                            }
+                        },
                         bottomBar = {
                             NavigationBar(
                                 containerColor = Slate900,
@@ -236,10 +262,12 @@ class MainActivity : AppCompatActivity() {
                                             reconcileLiveAdmission(tab)
                                         },
                                         icon = {
-                                            Icon(
-                                                imageVector = tab.icon,
-                                                contentDescription = stringResource(tab.titleRes)
-                                            )
+                                            if (tab == NavigationTab.HISTORY && updateStatus.phase ==
+                                                com.shelfpulse.ai.update.AppUpdater.Phase.AVAILABLE) {
+                                                BadgedBox(badge = { Badge() }) {
+                                                    Icon(tab.icon, contentDescription = stringResource(R.string.ota_banner))
+                                                }
+                                            } else Icon(tab.icon, contentDescription = stringResource(tab.titleRes))
                                         },
                                         label = { Text(stringResource(tab.titleRes)) },
                                         colors = NavigationBarItemDefaults.colors(

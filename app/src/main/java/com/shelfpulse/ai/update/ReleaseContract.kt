@@ -97,7 +97,7 @@ internal object ReleaseContract {
     }
 
     data class ApkIdentity(val applicationId: String, val versionCode: Long,
-        val versionName: String?, val signerDigests: Set<String>)
+        val versionName: String?, val signerDigests: Set<String>, val debuggable: Boolean = false)
 
     fun metadataMatchesInstalled(r: Release, installed: ApkIdentity) =
         installed.applicationId == APP && installed.signerDigests == setOf(r.signerSha256)
@@ -105,7 +105,45 @@ internal object ReleaseContract {
     fun canInstall(r: Release, installed: ApkIdentity, archive: ApkIdentity): Boolean =
         metadataMatchesInstalled(r, installed) && r.versionCode > installed.versionCode &&
             archive.applicationId == APP && archive.versionCode == r.versionCode &&
-            archive.versionName == r.versionName && archive.signerDigests == installed.signerDigests
+            archive.versionName == r.versionName && !archive.debuggable && archive.signerDigests == installed.signerDigests
+
+    data class InstallerCandidate(val packageName: String, val className: String,
+        val system: Boolean, val exported: Boolean, val enabled: Boolean)
+
+    // Allow only known platform/OEM installer package identities and an
+    // actual enabled exported system component. Never delegate to a chooser,
+    // arbitrary default MIME handler or even an unknown system viewer.
+    private val installerPackages = setOf("com.android.packageinstaller",
+        "com.google.android.packageinstaller", "com.samsung.android.packageinstaller",
+        "com.android.permissioncontroller", "com.google.android.permissioncontroller")
+    fun trustedInstaller(candidates: List<InstallerCandidate>): InstallerCandidate? =
+        candidates.filter { it.packageName in installerPackages && it.system && it.enabled &&
+            it.exported && it.className.isNotBlank() }.distinctBy { it.packageName to it.className }.singleOrNull()
+
+    private val managedFile = Regex("update--?[0-9]+\\.(part\\.apk|handoff\\.apk|apk)")
+    fun isManagedFile(name: String) = managedFile.matches(name)
+    fun isHandoff(name: String) = isManagedFile(name) && name.endsWith(".handoff.apk")
+
+    data class Handoff(val version: Long, val sha256: String) {
+        fun encoded(): String = "$version:$sha256"
+    }
+    fun handoff(value: String?): Handoff? {
+        val parts = value?.split(':') ?: return null
+        if (parts.size != 2 || !hash.matches(parts[1])) return null
+        val code = parts[0].toLongOrNull() ?: return null
+        if (code !in 1..Int.MAX_VALUE.toLong() || code.toString() != parts[0]) return null
+        return Handoff(code, parts[1])
+    }
+    // A renamed handoff file stays protected even if the ledger write failed
+    // or the process died before completing it. Only a verified newer/equal
+    // installed version can make a valid recorded handoff obsolete.
+    fun mayDiscard(name: String, record: Handoff?, installedCode: Long?): Boolean =
+        isManagedFile(name) && (!isHandoff(name) || record != null && installedCode != null &&
+            installedCode >= record.version)
+    fun autoCheckDue(optIn: Boolean, foreground: Boolean, wifi: Boolean,
+        nowMs: Long, lastAttemptMs: Long): Boolean =
+        optIn && foreground && wifi && nowMs >= 0 && lastAttemptMs >= 0 &&
+            (lastAttemptMs == 0L || nowMs >= lastAttemptMs && nowMs - lastAttemptMs >= 86_400_000L)
 
     enum class InstallerGate { REJECTED, SETTINGS_REQUIRED, USER_INSTALLER }
     fun installerGate(verified: Boolean, permission: Boolean): InstallerGate = when {

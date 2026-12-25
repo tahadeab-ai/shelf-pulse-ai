@@ -294,4 +294,9 @@
     <string name="ota_check">التحقق من التحديثات</string>
     <string name="ota_discard">حذف التحديث المؤقت</string>
     <string name="ota_close">إغلاق</string>
+    <string name="ota_auto_check">التحقق تلقائياً عند فتح التطبيق (Wi-Fi، مرة يومياً)</string>
+    <string name="ota_banner">يتوفر تحديث مستقر للتطبيق. راجع التحديث.</string>
+    <string name="ota_installer_unavailable">لم يتم العثور على مثبّت حزم Android موثوق وفريد. لم يُمنح أي ملف.</string>
+    <string name="ota_handoff_protected">تُحتفظ النسخة المسلّمة إلى Android حتى تأكيد إصدارها المثبّت. عُد وأعد التحقق من الملف نفسه للمحاولة مجدداً.</string>
+    <string name="ota_cleanup_failed">لم يكتمل تنظيف ملفات التحديث. احذف الملفات المؤقتة غير المحمية قبل بدء عملية أخرى.</string>
 </resources>

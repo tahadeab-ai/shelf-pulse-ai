@@ -34,8 +34,10 @@ def signer(apksigner, path):
     assert len(fingerprints) == 1, "APK must have exactly one signer"
     return fingerprints[0].lower(), bool(re.search(r"(?mi)^Signer #1 certificate DN:.*(?:CN=Android Debug|CN=AndroidDebug)", result))
 
-def identity(aapt, path):
+def identity(aapt, path, reject_debuggable=False):
     result = run(aapt, "dump", "badging", str(path))
+    if reject_debuggable:
+        assert not re.search(r"(?m)^application-debuggable\s*$", result), "Debuggable candidate rejected"
     m = re.search(r"(?m)^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'", result)
     assert m and m[1] == APP and SEMVER.fullmatch(m[3]), "Unexpected application identity"
     assert re.search(r"(?m)^native-code: 'arm64-v8a'\s*$", result), "Expected arm64-only APK"
@@ -67,14 +69,14 @@ def main():
     args = p.parse_args()
     expected, old_version = baseline(args)
     if args.unsigned:
-        code, _ = identity(args.aapt, args.unsigned)
+        code, _ = identity(args.aapt, args.unsigned, reject_debuggable=True)
         assert code > old_version, "OTA version must increase"
         assert digest(args.unsigned)
     if args.candidate:
         assert args.output and args.candidate.name == APK
         current, debug = signer(args.apksigner, args.candidate)
         assert current == expected and (not debug or args.allow_legacy_debug)
-        code, name = identity(args.aapt, args.candidate)
+        code, name = identity(args.aapt, args.candidate, reject_debuggable=True)
         assert code > old_version, "OTA version must increase"
         notes = os.environ["OTA_CHANGELOG"]
         assert 0 < len(notes.encode("utf-16-le")) // 2 <= 2000 and notes.strip()
