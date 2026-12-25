@@ -7,6 +7,7 @@ import com.shelfpulse.ai.data.db.ShelfPulseDatabase
 import com.shelfpulse.ai.data.repository.InventoryRepository
 import com.shelfpulse.ai.domain.model.InventorySession
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -22,13 +23,31 @@ internal suspend fun processBoundSync(
     claim: suspend (InventorySession, SyncBinding) -> Boolean,
     finish: suspend (InventorySession, String, Long?) -> Boolean,
     send: suspend (InventorySession, SyncConfig) -> kotlin.Result<Unit>
-): Boolean {
+): Boolean = processPreparedBoundSync(loadState, loadRows, claim, finish,
+    prepare = { row, _ -> kotlin.Result.success(row) }, send = send)
+
+/**
+ * QUEUED is the durable pre-I/O state. Prepare local payload/URL without
+ * opening a connection, then bind the exact revision and receiver before any
+ * I/O. Keep this entire admission/dispatch sequence on the I/O dispatcher;
+ * there is no worker-to-transport dispatcher handoff after SENDING.
+ *
+ * The persisted claim precedes transport by necessity. A crash in that small
+ * boundary window is still conservatively UNCERTAIN, never blindly replayed.
+ */
+internal suspend fun <Prepared : Any> processPreparedBoundSync(
+    loadState: () -> SyncPreferenceState,
+    loadRows: suspend () -> List<InventorySession>,
+    claim: suspend (InventorySession, SyncBinding) -> Boolean,
+    finish: suspend (InventorySession, String, Long?) -> Boolean,
+    prepare: (InventorySession, SyncConfig) -> kotlin.Result<Prepared>,
+    send: suspend (Prepared, SyncConfig) -> kotlin.Result<Unit>
+): Boolean = withContext(kotlinx.coroutines.Dispatchers.IO) {
     var retryNeeded = false
     for (session in loadRows()) {
         val before = loadState()
         if (before.issue == SyncStorageIssue.UNAVAILABLE) {
             // A failed read is not evidence of disconnection or replacement.
-            // Do not change the queued row or attempt a send.
             retryNeeded = true
             continue
         }
@@ -37,14 +56,32 @@ internal suspend fun processBoundSync(
             finish(session, "HELD", null)
             continue
         }
+        // This port must be local-only. No transport initialization or token
+        // logging: the row is still QUEUED and can be safely retired/deleted.
+        val preparedResult = prepare(session, before.config)
+        val failure = preparedResult.exceptionOrNull()
+        if (failure is kotlinx.coroutines.CancellationException) throw failure
+        if (preparedResult.isFailure) {
+            finish(session, "HELD", null)
+            continue
+        }
+        val prepared = preparedResult.getOrThrow()
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        // Settings may have changed during payload serialization. Reject before
+        // claiming; the post-claim check below covers changes during DB CAS.
+        val preclaim = loadState()
+        if (preclaim.issue == SyncStorageIssue.UNAVAILABLE) {
+            retryNeeded = true
+            continue
+        }
+        if (preclaim.binding()?.connectionId != admission.connectionId) {
+            finish(session, "HELD", null)
+            continue
+        }
         if (!claim(session, admission)) continue
         val claimed = session.copy(syncRevision = session.syncRevision + 1, syncRecipientLabel = admission.recipientLabel)
-        // Re-read after durable SENDING admission. Config replacement while
-        // waiting to claim must not dispatch even against the previous connection.
         val state = loadState()
         if (state.issue == SyncStorageIssue.UNAVAILABLE) {
-            // The HTTP call has provably not begun. Restore only this claimed
-            // revision to QUEUED; an interrupted process still fails uncertain.
             finish(claimed, "QUEUED", null)
             retryNeeded = true
             continue
@@ -53,15 +90,25 @@ internal suspend fun processBoundSync(
             finish(claimed, "HELD", null)
             continue
         }
-        // Use the immutable, matching configuration. Cancellation/process death
-        // after SENDING leaves delivery uncertain; never blindly retry a stock write.
-        val result = send(session, state.config)
+        // An observed cancellation before transport is a provable unsent
+        // revision. A crash or cancellation during the durable claim remains
+        // conservative because the caller may not observe the committed CAS.
+        try {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            withContext(NonCancellable) { finish(claimed, "QUEUED", null) }
+            throw cancelled
+        }
+        // Secure state read is the transport admission point. Later revocation
+        // cannot retract an admitted request; it never adopts replacement
+        // credentials. A failed/unknown outcome is not automatically retried.
+        val result = send(prepared, state.config)
         withContext(NonCancellable) {
             finish(claimed, if (result.isSuccess) "SYNCED" else "UNCERTAIN",
                 if (result.isSuccess) System.currentTimeMillis() else null)
         }
     }
-    return retryNeeded
+    retryNeeded
 }
 
 class SyncAuditWorker(appContext: Context, workerParams: WorkerParameters) : CoroutineWorker(appContext, workerParams) {
@@ -75,12 +122,13 @@ class SyncAuditWorker(appContext: Context, workerParams: WorkerParameters) : Cor
         // The process dispatch mutex excludes another active worker. Any
         // leftover SENDING row has an unknown outcome and needs explicit review.
         repository.holdInterruptedSends()
-        val retryNeeded = processBoundSync(
+        val retryNeeded = processPreparedBoundSync(
             loadState = prefs::readState,
             loadRows = repository::getPendingSyncSessions,
             claim = { row, binding -> repository.claimQueuedSync(row.id, binding, row.syncRevision) },
             finish = { row, status, time -> repository.finishBoundSync(row.id, row.syncConnectionId, row.syncRevision, status, time) },
-            send = connector::pushSession
+            prepare = connector::prepareSession,
+            send = connector::pushPreparedSession
         )
         if (retryNeeded) Result.retry() else Result.success()
     }

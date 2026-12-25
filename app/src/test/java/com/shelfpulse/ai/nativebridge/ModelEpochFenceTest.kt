@@ -352,4 +352,85 @@ class ModelEpochFenceTest {
             pool.shutdownNow()
         }
     }
+
+    @Test fun liveIsRejectedWhileVideoLeaseIsActiveAndExplicitClaimWorksAfterRelease() {
+        val fence = ModelEpochFence()
+        assertTrue(fence.transition(true, { true }, {}))
+        val detector = requireNotNull(fence.detectorCurrent)
+        val video = requireNotNull(fence.claimVideoTracker(detector, { true }, {}, { true }))
+        assertEquals(video, fence.activeVideoEpoch.value)
+        val ownerBefore = fence.liveOwner.value
+        var busy = 0
+        assertNull(fence.claimLiveTracker(detector, { error("Live reset active Video") }, {}, { true }, { busy++ }))
+        assertEquals(1, busy)
+        assertEquals(ownerBefore, fence.liveOwner.value)
+        assertEquals(video, fence.current)
+        assertEquals(detector, fence.detectorCurrent)
+        assertEquals(9, fence.runIfCurrent(video) { 9 })
+        fence.releaseVideoTracker(video - 1)
+        assertEquals(video, fence.activeVideoEpoch.value)
+        fence.releaseVideoTracker(video)
+        assertNull(fence.activeVideoEpoch.value)
+        val live = requireNotNull(fence.claimLiveTracker(detector, { true }, {}, { true }))
+        assertNotEquals(video, fence.epochForOwner(live))
+        assertEquals(detector, fence.detectorCurrent)
+    }
+
+    @Test fun queuedLiveCannotResetVideoThatWinsNativeMonitorFirst() {
+        val fence = ModelEpochFence()
+        assertTrue(fence.transition(true, { true }, {}))
+        val detector = requireNotNull(fence.detectorCurrent)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val requesting = CountDownLatch(1)
+        val busy = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val video = pool.submit<Long?> {
+                fence.claimVideoTracker(detector, {
+                    entered.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                    true
+                }, {}, { true })
+            }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            val live = pool.submit<Long?> {
+                requesting.countDown()
+                fence.claimLiveTracker(detector, { error("Live reset active Video") }, {}, { true }, { busy.countDown() })
+            }
+            assertTrue(requesting.await(3, TimeUnit.SECONDS))
+            release.countDown()
+            val epoch = requireNotNull(video.get(3, TimeUnit.SECONDS))
+            assertNull(live.get(3, TimeUnit.SECONDS))
+            assertTrue(busy.await(3, TimeUnit.SECONDS))
+            assertEquals(epoch, fence.activeVideoEpoch.value)
+            assertEquals(epoch, fence.current)
+            assertEquals(5, fence.runIfCurrent(epoch) { 5 })
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun exactReleaseCannotClearReplacementVideoAndDetectorFailureClearsLease() {
+        val fence = ModelEpochFence()
+        assertTrue(fence.transition(true, { true }, {}))
+        val detector = requireNotNull(fence.detectorCurrent)
+        val first = requireNotNull(fence.claimVideoTracker(detector, { true }, {}, { true }))
+        val replacement = requireNotNull(fence.claimVideoTracker(detector, { true }, {}, { true }))
+        assertNotEquals(first, replacement)
+        fence.releaseVideoTracker(first)
+        assertEquals(replacement, fence.activeVideoEpoch.value)
+        assertTrue(fence.transition(false, { true }, {}))
+        assertEquals(replacement, fence.activeVideoEpoch.value)
+        assertFalse(fence.transition(false, { false }, {}))
+        assertNull(fence.activeVideoEpoch.value)
+        assertTrue(fence.transition(true, { true }, {}))
+        val newer = requireNotNull(fence.claimVideoTracker(fence.detectorCurrent, { true }, {}, { true }))
+        fence.releaseVideoTracker(replacement)
+        assertEquals(newer, fence.activeVideoEpoch.value)
+        assertTrue(fence.transition(true, { true }, {}))
+        assertNull(fence.activeVideoEpoch.value)
+    }
+
 }

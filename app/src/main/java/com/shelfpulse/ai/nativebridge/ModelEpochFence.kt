@@ -32,6 +32,12 @@ internal class ModelEpochFence {
     private val _trackedEpochChanges = MutableStateFlow<Long?>(null)
     val trackedEpochChanges = _trackedEpochChanges.asStateFlow()
 
+    // Process-wide active Video lease. The tracked epoch is its exact token;
+    // only a matching release or a detector/tracker-invalidating transition
+    // can retire it. All claims/releases serialize with native inference.
+    private val _activeVideoEpoch = MutableStateFlow<Long?>(null)
+    val activeVideoEpoch = _activeVideoEpoch.asStateFlow()
+
     @Synchronized
     fun transition(
         replacesTracker: Boolean,
@@ -53,6 +59,7 @@ internal class ModelEpochFence {
                 detectorCurrent = null
                 _detectorEpochChanges.value = null
                 _trackedEpochChanges.value = null
+                _activeVideoEpoch.value = null
                 transitioning = false
                 detectorTransitioning = false
             }
@@ -68,6 +75,10 @@ internal class ModelEpochFence {
             } else null
             _detectorEpochChanges.value = detectorCurrent
             _trackedEpochChanges.value = current
+            // A successful tracker-only Video replacement installs its new
+            // lease inside the same native monitor. Failed operations and
+            // detector replacement must never leave a stale live block.
+            if (!loaded || (!trackerOnly && replacesTracker)) _activeVideoEpoch.value = null
             transitioning = false
             detectorTransitioning = false
         }
@@ -80,6 +91,13 @@ internal class ModelEpochFence {
      */
     @Synchronized
     fun claimFreshOwner(resetTracker: () -> Boolean, publish: (Boolean) -> Unit): Long {
+        check(_activeVideoEpoch.value == null) { "Active Video Audit owns the tracker" }
+        return resetAndClaimOwner(resetTracker, publish)
+    }
+
+    // Caller holds the native monitor, including when another Video run
+    // explicitly replaces the previous Video epoch.
+    private fun resetAndClaimOwner(resetTracker: () -> Boolean, publish: (Boolean) -> Unit): Long {
         val owner = synchronized(admissionLock) {
             // Close tracked admission atomically with retirement. Native calls
             // are serialized by the enclosing monitor.
@@ -92,10 +110,27 @@ internal class ModelEpochFence {
     }
 
     /** A deferred Live request must still be eligible when it wins the native monitor. */
+    fun claimLiveTracker(
+        expectedDetector: Long?, resetTracker: () -> Boolean, publish: (Boolean) -> Unit,
+        admit: () -> Boolean
+    ): Long? = claimLiveTracker(expectedDetector, resetTracker, publish, admit, {})
+
     @Synchronized
-    fun claimLiveTracker(expectedDetector: Long?, resetTracker: () -> Boolean, publish: (Boolean) -> Unit, admit: () -> Boolean): Long? {
+    fun claimLiveTracker(
+        expectedDetector: Long?,
+        resetTracker: () -> Boolean,
+        publish: (Boolean) -> Unit,
+        admit: () -> Boolean,
+        onVideoBusy: () -> Unit
+    ): Long? {
         if (expectedDetector == null || detectorCurrent != expectedDetector || current == null || !admit()) return null
-        val owner = claimFreshOwner(resetTracker, publish)
+        // Check under the same monitor as tracker reset and Video claim, not
+        // from UI state. Rejection does not reset or retire either epoch.
+        if (_activeVideoEpoch.value != null) {
+            onVideoBusy()
+            return null
+        }
+        val owner = resetAndClaimOwner(resetTracker, publish)
         return owner.takeIf { epochForOwner(it) != null && detectorCurrent == expectedDetector }
     }
 
@@ -115,8 +150,27 @@ internal class ModelEpochFence {
         // Linearize a queued claim against cancellation only after acquiring
         // the native monitor. A rejected admission must not retire any owner.
         if (!admit()) return null
-        val owner = claimFreshOwner(resetTracker, publish)
-        return epochForOwner(owner)?.takeIf { detectorCurrent == expectedDetector }
+        val owner = resetAndClaimOwner(resetTracker, publish)
+        val epoch = epochForOwner(owner)?.takeIf { detectorCurrent == expectedDetector }
+        _activeVideoEpoch.value = epoch
+        return epoch
+    }
+
+    /** An older completed/cancelled Video cannot release a newer Video lease. */
+    @Synchronized
+    fun releaseVideoTracker(epoch: Long) {
+        if (_activeVideoEpoch.value == epoch) _activeVideoEpoch.value = null
+    }
+
+    /** Retire exactly the cancelled Video epoch after any in-flight native call.
+     * The next owner resets the tracker as on every normal claim. */
+    @Synchronized
+    fun retireVideoTracker(epoch: Long) = synchronized(admissionLock) {
+        if (_activeVideoEpoch.value != epoch || current != epoch) return@synchronized
+        current = ++nextEpoch
+        _liveOwner.value = _liveOwner.value + 1
+        _trackedEpochChanges.value = current
+        _activeVideoEpoch.value = null
     }
 
     fun epochForOwner(owner: Long): Long? = synchronized(admissionLock) {

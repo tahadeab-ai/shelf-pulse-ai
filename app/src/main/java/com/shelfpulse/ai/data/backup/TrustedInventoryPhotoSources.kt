@@ -25,10 +25,20 @@ internal class TrustedInventoryPhotoSources(private val filesDir: File) {
         internal val path: Path
     )
 
+    /** Cheap trusted-path/size preflight. No photo payload is read. */
+    fun measureBytes(sessionId: Long, rawPath: String): Long =
+        checkedSize(attributes(resolve(sessionId, rawPath)).size())
+
+    private fun checkedSize(size: Long): Long {
+        require(size > 0L) { "Invalid backup photo size" }
+        requireBackupCapacity(BackupCapacityKind.PHOTO_BYTES, size, PortableInventorySnapshot.MAX_PHOTO_BYTES)
+        return size
+    }
+
     fun describe(sessionId: Long, rawPath: String, checkCancelled: () -> Unit = {}): Source {
         val path = resolve(sessionId, rawPath)
         val before = attributes(path)
-        require(before.size() in 1..PortableInventorySnapshot.MAX_PHOTO_BYTES) { "Invalid backup photo size" }
+        checkedSize(before.size())
         val checksum = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
             hashChannel(channel, before.size(), checkCancelled)
         }

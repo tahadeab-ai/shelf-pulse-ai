@@ -13,7 +13,12 @@ import com.shelfpulse.ai.ui.viewmodel.LiveScanViewModel
 
 /** Read-only review, with no camera binding or native tracker work. */
 @Composable
-internal fun RetiredLiveScanScreen(viewModel: LiveScanViewModel, recovering: Boolean, canRecover: Boolean = true) {
+internal fun RetiredLiveScanScreen(
+    viewModel: LiveScanViewModel,
+    recovering: Boolean,
+    canRecover: Boolean = true,
+    videoTrackerBusy: Boolean = false
+) {
     val state by viewModel.uiState.collectAsState()
     val saving by viewModel.saving.collectAsState()
     val failed by viewModel.saveFailed.collectAsState()
@@ -28,6 +33,7 @@ internal fun RetiredLiveScanScreen(viewModel: LiveScanViewModel, recovering: Boo
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(stringResource(if (state.isDetachedReview) R.string.live_model_retired else R.string.live_owner_retired))
+            if (videoTrackerBusy) Text(stringResource(R.string.live_video_tracker_busy))
             if (canSave) {
                 Text(stringResource(R.string.live_retired_tally, state.frontFacings, state.totalCountWithDepth))
                 Button(enabled = !saving && !recovering, onClick = { showSave = true }) {

@@ -31,6 +31,38 @@ import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Decision sampled while the eligible screen admits the initial request.
+ * A lease observed here is sticky even if it releases before the native
+ * worker would have acquired its monitor. The native guard still resolves
+ * a Video claim that wins the monitor after this decision. */
+internal enum class InitialLiveAdmission { SKIP, WAIT_FOR_VIDEO, CLAIM }
+
+internal fun initialLiveAdmission(
+    hasOwner: Boolean,
+    waitingForVideo: Boolean,
+    explicitRetry: Boolean,
+    activeVideoEpoch: Long?
+): InitialLiveAdmission {
+    if (hasOwner || (explicitRetry && !waitingForVideo)) return InitialLiveAdmission.SKIP
+    if (activeVideoEpoch != null) return InitialLiveAdmission.WAIT_FOR_VIDEO
+    if (waitingForVideo && !explicitRetry) return InitialLiveAdmission.SKIP
+    return InitialLiveAdmission.CLAIM
+}
+
+/** The native Video contention observation is independent of publishing a
+ * Live owner into an eligible screen. A withdrawn screen must not erase
+ * evidence that its initial request encountered a Video lease. Native
+ * admission rechecks this gate under the tracker monitor, so a replacement
+ * automatic request queued just before the observation cannot bypass it. */
+internal class InitialLiveRetryGate {
+    private val blocked = MutableStateFlow(false)
+    val waiting = blocked.asStateFlow()
+    fun observeVideoBusy() { blocked.value = true }
+    fun admitNative(explicitRetry: Boolean, admit: () -> Boolean): Boolean =
+        (!blocked.value || explicitRetry) && admit()
+    fun publishClaimedOwner() { blocked.value = false }
+}
+
 enum class LiveFrameStatus { WAITING, READY, FAILED }
 
 data class LiveScanUiState(
@@ -137,6 +169,11 @@ class LiveScanViewModel(
     private var eligibleLiveScreen: Any? = null
     private var pendingOwnerClaim: TrackerAdmission? = null
 
+    // A blocked initial request requires an explicit retry after Video
+    // releases. Lifecycle reconciliation alone must not steal the tracker.
+    private val initialRetryGate = InitialLiveRetryGate()
+    val waitingForVideo = initialRetryGate.waiting
+
     private fun withdrawOwnerClaimLocked() {
         pendingOwnerClaim?.cancel()
         pendingOwnerClaim = null
@@ -175,17 +212,41 @@ class LiveScanViewModel(
         }
     }
 
-    internal fun admitInitialLiveOwner() {
-        if (liveOwner.value != null) return
-        val (permit, detector) = beginOwnerClaim() ?: return
+    internal fun admitInitialLiveOwner() = claimInitialLiveOwner(explicitRetry = false)
+
+    fun retryInitialLiveOwner() = claimInitialLiveOwner(explicitRetry = true)
+
+    private fun claimInitialLiveOwner(explicitRetry: Boolean) {
+        val claim = synchronized(ownerAdmissionLock) {
+            if (eligibleLiveScreen == null || pendingOwnerClaim != null || !nativeEngine.modelReady.value)
+                return@synchronized null
+            when (initialLiveAdmission(liveOwner.value != null, waitingForVideo.value,
+                explicitRetry, nativeEngine.activeVideoTrackerEpoch.value)) {
+                InitialLiveAdmission.SKIP -> null
+                InitialLiveAdmission.WAIT_FOR_VIDEO -> {
+                    // Do not schedule a worker just to discover a lease that
+                    // the eligible screen has already observed. It may finish
+                    // before that worker reaches the native monitor.
+                    initialRetryGate.observeVideoBusy()
+                    null
+                }
+                InitialLiveAdmission.CLAIM -> beginOwnerClaim()
+            }
+        } ?: return
+        val (permit, detector) = claim
         viewModelScope.launch {
             try {
                 val replacement = withContext(Dispatchers.Default) {
-                    nativeEngine.claimFreshLiveOwner(detector, permit::tryClaim)
-                } ?: return@launch
+                    nativeEngine.claimFreshLiveOwner(detector,
+                        { initialRetryGate.admitNative(explicitRetry, permit::tryClaim) },
+                        initialRetryGate::observeVideoBusy)
+                }
                 publishOwnerIfCurrent(permit) {
-                    clearLocalCounter(LiveFrameStatus.WAITING)
-                    liveOwner.value = replacement
+                    if (replacement != null) {
+                        initialRetryGate.publishClaimedOwner()
+                        clearLocalCounter(LiveFrameStatus.WAITING)
+                        liveOwner.value = replacement
+                    }
                 }
             } finally {
                 finishOwnerClaim(permit)
@@ -236,7 +297,7 @@ class LiveScanViewModel(
     fun recoverRetiredOwner() {
         reconcileDetectorEpoch()
         if (liveOwner.value == null || (!_uiState.value.isDetachedReview && liveOwner.value == nativeEngine.liveOwnerChanges.value) ||
-            !nativeEngine.modelReady.value || _saving.value) return
+            !nativeEngine.modelReady.value || _saving.value || nativeEngine.activeVideoTrackerEpoch.value != null) return
         val (permit, detector) = beginOwnerClaim() ?: return
         viewModelScope.launch {
             try {

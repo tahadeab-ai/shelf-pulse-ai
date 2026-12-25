@@ -19,7 +19,8 @@ import com.shelfpulse.ai.domain.model.InventorySession
 import com.shelfpulse.ai.domain.model.ShelfScanRecord
 import com.shelfpulse.ai.domain.model.Telemetry
 import com.shelfpulse.ai.nativebridge.ShelfPulseNativeEngine
-import com.shelfpulse.ai.nativebridge.VideoTrackerAdmission
+import com.shelfpulse.ai.nativebridge.VideoLeaseAdmission
+import kotlinx.coroutines.CoroutineScope
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.CancellationException
@@ -107,7 +108,7 @@ class VideoAuditViewModel(
     val uiState: StateFlow<VideoAuditUiState> = _uiState.asStateFlow()
 
     private var auditJob: Job? = null
-    private val pendingTrackerClaim = AtomicReference<VideoTrackerAdmission?>(null)
+    private val pendingTrackerClaim = AtomicReference<VideoLeaseAdmission?>(null)
     private var metadataJob: Job? = null
     private val _savingDrafts = MutableStateFlow<Set<Long>>(emptySet())
     val savingDrafts: StateFlow<Set<Long>> = _savingDrafts.asStateFlow()
@@ -174,8 +175,8 @@ class VideoAuditViewModel(
         if (!previous.canStart || previous.canSave) return
         val detector = nativeEngine.detectorEpoch() ?: return
         val generation = previous.generation + 1
-        val trackerAdmission = VideoTrackerAdmission()
-        pendingTrackerClaim.getAndSet(trackerAdmission)?.cancel()
+        val trackerAdmission = VideoLeaseAdmission()
+        retireAdmission(pendingTrackerClaim.getAndSet(trackerAdmission))
         _uiState.update {
             it.copy(
                 generation = generation, auditStatus = VideoAuditStatus.RUNNING,
@@ -187,6 +188,7 @@ class VideoAuditViewModel(
         }
         auditJob = viewModelScope.launch(Dispatchers.Default) {
             var processed = 0
+            var leasedEpoch: Long? = null
             val records = linkedMapOf<Int, ShelfScanRecord>()
             try {
                 auditMutex.withLock {
@@ -201,6 +203,11 @@ class VideoAuditViewModel(
                         updateRun(generation) { it.copy(auditStatus = VideoAuditStatus.FAILED) }
                         return@withLock
                     }
+                    leasedEpoch = epoch
+                    if (!trackerAdmission.publish(epoch)) {
+                        nativeEngine.retireVideoTracker(epoch)
+                        return@withLock
+                    }
                     ensureActive()
                     withVideo(context, uri) { retriever ->
                         for (index in 0 until previous.totalFrames) {
@@ -210,6 +217,14 @@ class VideoAuditViewModel(
                             val output = try {
                                 ensureActive()
                                 nativeEngine.runForModelEpoch(epoch) {
+                                    // A cancelled worker may win the native monitor before
+                                    // asynchronous epoch retirement. Recheck immediately
+                                    // before JNI; active() is the claim's start boundary.
+                                    val state = _uiState.value
+                                    if (!runScope.isActive || state.generation != generation ||
+                                        !state.isAuditing || !trackerAdmission.active(epoch)) {
+                                        return@runForModelEpoch null
+                                    }
                                     nativeEngine.detectBitmapOrNull(
                                         bitmap = frame,
                                         confThresh = previous.confThresh,
@@ -262,6 +277,13 @@ class VideoAuditViewModel(
             } catch (_: LinkageError) {
                 Log.w(TAG, "Native video inference unavailable")
                 updateRun(generation) { it.copy(auditStatus = videoAuditFailureStatus(processed)) }
+            } finally {
+                val cancelled = trackerAdmission.finish()
+                leasedEpoch?.let { epoch ->
+                    if (cancelled) nativeEngine.retireVideoTracker(epoch)
+                    else nativeEngine.releaseVideoTracker(epoch)
+                }
+                pendingTrackerClaim.compareAndSet(trackerAdmission, null)
             }
         }
     }
@@ -307,8 +329,15 @@ class VideoAuditViewModel(
         }
     }
 
+    private fun retireAdmission(admission: VideoLeaseAdmission?) {
+        val epoch = admission?.cancel() ?: return
+        // Independent of the blocked media worker and of ViewModel teardown.
+        val engine = nativeEngine
+        CoroutineScope(Dispatchers.Default).launch { engine.retireVideoTracker(epoch) }
+    }
+
     fun cancelAudit() {
-        pendingTrackerClaim.getAndSet(null)?.cancel()
+        retireAdmission(pendingTrackerClaim.getAndSet(null))
         _uiState.update {
             if (it.isAuditing) it.copy(auditStatus = VideoAuditStatus.CANCELLED, generation = it.generation + 1)
             else it
@@ -317,7 +346,8 @@ class VideoAuditViewModel(
     }
 
     override fun onCleared() {
-        pendingTrackerClaim.getAndSet(null)?.cancel()
+        retireAdmission(pendingTrackerClaim.getAndSet(null))
+        auditJob?.cancel()
         super.onCleared()
     }
 
