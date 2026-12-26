@@ -14,8 +14,8 @@ android {
         applicationId = "com.shelfpulse.ai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "2.4.0"
+        versionCode = 14
+        versionName = "2.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -39,7 +39,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            // Normal CI remains debug-signed; gated packaging creates an unsigned input.
+            signingConfig = if (providers.gradleProperty("otaUnsigned").orNull == "true") null
+                else signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
