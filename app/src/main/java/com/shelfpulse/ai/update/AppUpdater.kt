@@ -113,6 +113,7 @@ internal class AppUpdater(private val context: Context) {
     private val connectivity get() = context.getSystemService(ConnectivityManager::class.java)
     private class WifiRequired : IOException()
     private class NoFeed : IOException()
+    private class CacheLimit : IOException()
 
     private fun wifi(): Network {
         val n = connectivity?.activeNetwork ?: throw WifiRequired()
@@ -204,6 +205,7 @@ internal class AppUpdater(private val context: Context) {
             catch (e: CancellationException) { mutable.value = status(Phase.CANCELLED, release); throw e }
             catch (_: WifiRequired) { mutable.value = status(Phase.WIFI_REQUIRED, release) }
             catch (_: NoFeed) { mutable.value = status(Phase.NO_FEED) }
+            catch (_: CacheLimit) { mutable.value = status(Phase.PROTECTED, release) }
             catch (_: IllegalArgumentException) { mutable.value = status(Phase.INVALID, release) }
             catch (_: Exception) { mutable.value = status(Phase.FAILED, release) }
             finally { autoJob = false }
@@ -225,6 +227,26 @@ internal class AppUpdater(private val context: Context) {
     }
 
     fun check() = checkInternal(false)
+
+    // Explicitly retire the selected UI slot, never the potentially
+    // installer-owned file or its ledger. A matching current feed can reuse it.
+    fun releaseSelectionAndCheck() {
+        val file = ready ?: return
+        if (cleanupBlocked || job?.isCompleted == false || !ReleaseContract.isHandoff(file.name)) return
+        verifiedOwner = null
+        ready = null
+        checkInternal(false)
+    }
+
+    private fun forgetMissingSelection(file: File, release: ReleaseContract.Release): Boolean {
+        if (ready != file || !UpdateCacheOwnership.isDefinitelyMissing(file)) return false
+        // The cache may evict an APK, but a missing directory entry is not
+        // permission to remove any ledger record or unrelated/protected path.
+        verifiedOwner = null
+        ready = null
+        mutable.value = status(Phase.AVAILABLE, release)
+        return true
+    }
 
     private fun checkInternal(automatic: Boolean) {
         if (ready != null || cleanupBlocked) return
@@ -278,8 +300,8 @@ internal class AppUpdater(private val context: Context) {
                     // process' immutable installer files. Never auto-delete a
                     // file that a system installer could still be reading.
                     val cached = dir.listFiles()?.sumOf { it.length() } ?: throw IOException()
-                    if (cached + release.sizeBytes > ReleaseContract.MAX_APK ||
-                        dir.usableSpace < release.sizeBytes + 16_777_216) throw IOException()
+                    if (cached + release.sizeBytes > ReleaseContract.MAX_APK) throw CacheLimit()
+                    if (dir.usableSpace < release.sizeBytes + 16_777_216) throw IOException()
                     val temp = File.createTempFile("update-", ".part.apk", dir)
                     part = temp
                     FileOutputStream(temp).use { out ->
@@ -324,7 +346,17 @@ internal class AppUpdater(private val context: Context) {
                 Phase.INVALID, Phase.FAILED)) return
         verifiedOwner = null
         begin(Phase.VERIFYING, r) {
-            withContext(Dispatchers.IO) { verifyFile(file, r) }
+            if (forgetMissingSelection(file, r)) return@begin
+            try {
+                withContext(Dispatchers.IO) { verifyFile(file, r) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Also cover eviction while the IO verifier was reading.
+                if (forgetMissingSelection(file, r)) return@begin
+                throw e
+            }
+            if (forgetMissingSelection(file, r)) return@begin
             if (!active(activity)) {
                 mutable.value = status(Phase.READY, r, 100)
                 return@begin
@@ -374,33 +406,33 @@ internal class AppUpdater(private val context: Context) {
             mutable.value = status(Phase.PERMISSION, r); return
         }
         verifiedOwner = null
+        if (forgetMissingSelection(file, r)) return
         try {
-            val uri = FileProvider.getUriForFile(context, context.packageName + ".updates", file)
-            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-            val installer = resolveInstaller(intent)
-            if (installer == null) {
+            // Resolve the exact prospective protected URI before changing any
+            // cache ownership. Constructing/querying an Intent grants nothing.
+            val selection = UpdateCacheOwnership.resolveThenProtect(file, dir) { target ->
+                val uri = FileProvider.getUriForFile(context, context.packageName + ".updates", target)
+                val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                val installer = resolveInstaller(intent) ?: return@resolveThenProtect null
+                intent.setComponent(installer)
+            }
+            if (selection == null) {
                 mutable.value = status(Phase.INSTALLER_UNAVAILABLE, r)
                 return
             }
-            val protectedFile = if (ReleaseContract.isHandoff(file.name)) file else {
-                val target = File(dir, file.name.removeSuffix(".apk") + ".handoff.apk")
-                require(!target.exists())
-                Files.move(file.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-                ready = target
-                target
-            }
+            val (protectedFile, exactIntent) = selection
+            ready = protectedFile
             val wanted = ReleaseContract.Handoff(r.versionCode, r.sha256)
             val old = record(protectedFile.name)
             require(old == null && !handoffs.contains(protectedFile.name) || old == wanted)
             check(handoffs.edit().putString(protectedFile.name, wanted.encoded()).commit())
-            val protectedUri = FileProvider.getUriForFile(context, context.packageName + ".updates", protectedFile)
-            val exactIntent = Intent(Intent.ACTION_VIEW).setDataAndType(protectedUri, "application/vnd.android.package-archive")
-            require(resolveInstaller(exactIntent) == installer)
-            exactIntent.component = installer
             exactIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             activity.startActivity(exactIntent)
             mutable.value = status(Phase.INSTALLER_OPENED, r)
-        } catch (_: Exception) { mutable.value = status(Phase.FAILED, r) }
+        } catch (_: Exception) {
+            if (ready?.let { forgetMissingSelection(it, r) } != true)
+                mutable.value = status(Phase.FAILED, r)
+        }
     }
 
     // Explicit discard only. A handed-off file remains protected unless the

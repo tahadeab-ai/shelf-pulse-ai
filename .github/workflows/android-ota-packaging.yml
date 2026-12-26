@@ -47,6 +47,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$ARTIFACT_AUTHORIZED" = true
+          test "$GITHUB_ACTOR" = tahadeab-ai
+          test "$GITHUB_ACTOR_ID" = 298242713
+          test "$GITHUB_TRIGGERING_ACTOR" = tahadeab-ai
           test "$GITHUB_REF" = refs/heads/main
           test "$EXPECTED" = "$GITHUB_SHA"
           test "$GITHUB_REPOSITORY" = tahadeab-ai/shelf-pulse-ai
@@ -64,10 +67,19 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/fetch_native_deps.sh
-          bash scripts/fetch_models.sh models-v1.1.0
+          # Distribution must never use the smoke-test fallback or self-recorded hashes.
+          model_dir=app/src/main/assets/models
+          mkdir -p "$model_dir"
+          release=https://github.com/tahadeab-ai/shelf-pulse-ai/releases/download/models-v1.1.0
+          for asset in model.ncnn.param model.ncnn.bin; do
+            curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location \
+              --max-redirs 3 --max-time 120 --max-filesize 134217728 --retry 2 "$release/$asset" -o "$model_dir/$asset"
+          done
+          python scripts/ota_release_metadata.py --verify-model-directory "$model_dir"
       - name: Test and compile unsigned source
         run: |
           set -euo pipefail
+          python -B scripts/test_ota_release_models.py
           bash gradlew test lint assembleRelease -PotaUnsigned=true --stacktrace
           test -f app/build/outputs/apk/release/app-release-unsigned.apk
           mkdir -p ota-input
@@ -78,7 +90,10 @@ jobs:
         id: upload
         with:
           name: ota-unsigned
-          path: ota-input/
+          path: |
+            ota-input/unsigned.apk
+            ota-input/ota_release_metadata.py
+            ota-input/SHA256SUMS
           if-no-files-found: error
           retention-days: 1
 
@@ -87,6 +102,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # A sign-job-only rerun has its own actor. Recheck before handling signing inputs.
+      - name: Refuse unauthorized signing actor or source
+        env:
+          EXPECTED: ${{ inputs.expected_source }}
+          ARTIFACT_AUTHORIZED: ${{ inputs.candidate_artifact_authorized }}
+        run: |
+          set -euo pipefail
+          test "$ARTIFACT_AUTHORIZED" = true
+          test "$GITHUB_ACTOR" = tahadeab-ai
+          test "$GITHUB_ACTOR_ID" = 298242713
+          test "$GITHUB_TRIGGERING_ACTOR" = tahadeab-ai
+          test "$GITHUB_REF" = refs/heads/main
+          test "$EXPECTED" = "$GITHUB_SHA"
+          test "$GITHUB_REPOSITORY" = tahadeab-ai/shelf-pulse-ai
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           artifact-ids: ${{ needs.unsigned.outputs.artifact_id }}
@@ -172,10 +201,13 @@ jobs:
             --previous-tag "$PREVIOUS_TAG" --previous-sha "$PREVIOUS_SHA" --apksigner "$sdk/apksigner" --aapt "$sdk/aapt" \
             --candidate ota-output/ShelfPulse-AI-arm64-v8a.apk --output ota-output/release.json "${mode[@]}"
           (cd ota-output && sha256sum ShelfPulse-AI-arm64-v8a.apk release.json > SHA256SUMS.txt)
-      - name: Retain gated candidate only (not a release)
+      - name: Retain explicitly authorized publicly downloadable candidate (not a Release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ota-signed-candidate-not-published
-          path: ota-output/
+          path: |
+            ota-output/ShelfPulse-AI-arm64-v8a.apk
+            ota-output/release.json
+            ota-output/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 1
