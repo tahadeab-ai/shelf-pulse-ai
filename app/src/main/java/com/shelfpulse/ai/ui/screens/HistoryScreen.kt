@@ -45,6 +45,7 @@ import com.shelfpulse.ai.data.sync.SyncStorageUnavailableException
 import com.shelfpulse.ai.data.sync.SyncStorageIssue
 import com.shelfpulse.ai.data.sync.checkedSyncUrl
 import com.shelfpulse.ai.domain.model.InventorySession
+import com.shelfpulse.ai.domain.model.MANUAL_SNAP_MODE
 import com.shelfpulse.ai.domain.model.UncertainSyncRecipient
 import com.shelfpulse.ai.domain.model.totalAuditedUnits
 import com.shelfpulse.ai.ui.components.LanguageSwitcherSegmented
@@ -839,6 +840,11 @@ private fun SessionCard(
                         }
                     }
                 }
+            }
+
+            if (session.mode == MANUAL_SNAP_MODE) {
+                Text(stringResource(R.string.manual_history_label), color = Color(palette.mutedText),
+                    style = MaterialTheme.typography.bodyMedium)
             }
 
             if (session.operatorNotes.isNotBlank()) {
