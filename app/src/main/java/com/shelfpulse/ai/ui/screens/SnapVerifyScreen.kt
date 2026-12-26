@@ -1,5 +1,7 @@
 package com.shelfpulse.ai.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -57,7 +59,9 @@ import java.util.concurrent.Executors
 fun SnapVerifyScreen(
     viewModel: SnapVerifyViewModel,
     modifier: Modifier = Modifier,
-    allowNewScan: Boolean = true
+    allowNewScan: Boolean = true,
+    cameraAllowed: Boolean = true,
+    onRequestCamera: (() -> Unit)? = null
 ) {
     val palette = currentAdaptivePalette()
     val context = LocalContext.current
@@ -75,6 +79,13 @@ fun SnapVerifyScreen(
 
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     val cameraLifetime = remember { CameraScreenLifetime() }
+    // Permission changes retire stale asynchronous camera callbacks without
+    // retiring the screen lifetime or its independent system Photo Picker.
+    val cameraAdmission = remember(cameraAllowed) { Any() }
+    val latestCameraAdmission by rememberUpdatedState(cameraAdmission)
+    val latestCameraAllowed by rememberUpdatedState(cameraAllowed)
+    fun cameraPermitted(): Boolean = latestCameraAllowed &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     var imageCapture: ImageCapture? by remember { mutableStateOf(null) }
     var cameraControl: CameraControl? by remember { mutableStateOf(null) }
     var hasFlashUnit by remember { mutableStateOf(false) }
@@ -113,8 +124,8 @@ fun SnapVerifyScreen(
         }
     }
 
-    LaunchedEffect(uiState.capturedBitmap != null) {
-        if (uiState.capturedBitmap != null) {
+    LaunchedEffect(uiState.capturedBitmap != null, cameraAllowed) {
+        if (uiState.capturedBitmap != null || !cameraAllowed) {
             cameraLifetime.clearBinding()
             imageCapture = null
             cameraControl = null
@@ -139,7 +150,27 @@ fun SnapVerifyScreen(
             .fillMaxSize()
             .background(if (uiState.capturedBitmap == null) Slate900 else Color(palette.page.background))
     ) {
-        if (uiState.capturedBitmap == null && allowNewScan) {
+        if (uiState.capturedBitmap == null && allowNewScan && manualOnly && !cameraAllowed) {
+            // No camera provider or shutter is constructed on this path.
+            Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(stringResource(R.string.manual_photo_title), color = Slate100, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
+                Text(stringResource(R.string.manual_camera_optional), color = Slate300)
+                Spacer(Modifier.height(20.dp))
+                Button(onClick = { launchPhotoPicker() }) {
+                    Text(stringResource(R.string.btn_import_photo))
+                }
+                if (onRequestCamera != null) {
+                    TextButton(onClick = onRequestCamera) {
+                        Text(stringResource(R.string.manual_enable_camera))
+                    }
+                }
+            }
+        } else if (uiState.capturedBitmap == null && allowNewScan) {
             // Live Camera Preview for Capture (fixed camera-space controls)
             LegacyShelfPulseContent {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -150,7 +181,8 @@ fun SnapVerifyScreen(
                         }
                         val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                         cameraProviderFuture.addListener({
-                            if (!cameraLifetime.active || viewModel.uiState.value.capturedBitmap != null) return@addListener
+                            if (!cameraLifetime.active || viewModel.uiState.value.capturedBitmap != null ||
+                                (manualOnly && (latestCameraAdmission !== cameraAdmission || !cameraPermitted()))) return@addListener
                             val cameraProvider = cameraProviderFuture.get()
                             val preview = Preview.Builder().build().also {
                                 it.setSurfaceProvider(previewView.surfaceProvider)
@@ -271,6 +303,7 @@ fun SnapVerifyScreen(
                         // Camera Shutter Button
                         IconButton(
                             onClick = {
+                                if (manualOnly && !cameraPermitted()) return@IconButton
                                 val capture = imageCapture ?: return@IconButton
                                 val epoch = viewModel.captureTicket() ?: return@IconButton
                                 capture.takePicture(
@@ -294,7 +327,8 @@ fun SnapVerifyScreen(
                                             if (finalBitmap != null) {
                                                 // Disposal and acceptance are both serialized on Main.
                                                 ContextCompat.getMainExecutor(context).execute {
-                                                    val accepted = cameraLifetime.acceptCapture(imageCapture === capture) {
+                                                    val accepted = cameraLifetime.acceptCapture(imageCapture === capture && (!manualOnly ||
+                                                        (latestCameraAdmission === cameraAdmission && cameraPermitted()))) {
                                                         viewModel.processCapturedBitmap(finalBitmap, epoch)
                                                     }
                                                     if (!accepted) finalBitmap.recycle()
@@ -979,6 +1013,7 @@ fun SnapVerifyScreen(
                 initialProductName = uiState.linkedProductName,
                 initialExpectedStock = uiState.linkedExpectedStock,
                 initialUnitPrice = uiState.linkedUnitPrice,
+                cameraAllowed = !manualOnly || cameraAllowed,
                 onDismiss = { showBarcodeSheet = false },
                 onConfirm = { barcode, productName, brand, stock, price ->
                     viewModel.linkSku(barcode, productName, brand, stock, price)

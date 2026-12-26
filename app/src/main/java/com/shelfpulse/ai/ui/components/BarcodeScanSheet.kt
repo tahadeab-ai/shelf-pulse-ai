@@ -1,5 +1,8 @@
 package com.shelfpulse.ai.ui.components
 
+import android.Manifest
+import android.content.pm.PackageManager
+
 import androidx.camera.core.*
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -46,13 +49,14 @@ fun BarcodeScanSheet(
     initialUnitPrice: Double? = null,
     onDismiss: () -> Unit,
     onConfirm: (barcode: String, productName: String, brand: String, expectedStock: Int, unitPrice: Double) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cameraAllowed: Boolean = true
 ) {
     BarcodeScanSheetContent(
         initialBarcode = initialBarcode, initialProductName = initialProductName,
         initialExpectedStock = initialExpectedStock, initialUnitPrice = initialUnitPrice,
         onDismiss = onDismiss, onConfirm = onConfirm, modifier = modifier,
-        lookupProduct = OpenFoodFactsClient::lookupProduct
+        cameraAllowed = cameraAllowed, lookupProduct = OpenFoodFactsClient::lookupProduct
     )
 }
 
@@ -67,6 +71,7 @@ internal fun BarcodeScanSheetContent(
     onDismiss: () -> Unit,
     onConfirm: (barcode: String, productName: String, brand: String, expectedStock: Int, unitPrice: Double) -> Unit,
     modifier: Modifier = Modifier,
+    cameraAllowed: Boolean = true,
     lookupProduct: suspend (String) -> Result<ProductLookupResult>
 ) {
     val context = LocalContext.current
@@ -83,6 +88,12 @@ internal fun BarcodeScanSheetContent(
     val unitPrice = remember(unitPriceStr) { InventoryNumberInput.parsePrice(unitPriceStr) }
 
     var isLiveCameraActive by remember { mutableStateOf(false) }
+    val latestCameraAllowed by rememberUpdatedState(cameraAllowed)
+    fun cameraPermitted(): Boolean = latestCameraAllowed &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    LaunchedEffect(cameraAllowed) {
+        if (!cameraAllowed) isLiveCameraActive = false
+    }
     val isLookingUp = lookupDraft.pending != null
     var lookupJob by remember { mutableStateOf<Job?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
@@ -148,7 +159,8 @@ internal fun BarcodeScanSheetContent(
 
                 // Camera Scan Toggle Button
                 IconButton(
-                    onClick = { isLiveCameraActive = !isLiveCameraActive },
+                    onClick = { if (cameraPermitted()) isLiveCameraActive = !isLiveCameraActive },
+                    enabled = cameraAllowed,
                     colors = IconButtonDefaults.iconButtonColors(
                         containerColor = if (isLiveCameraActive) Emerald500 else Slate800,
                         contentColor = if (isLiveCameraActive) Slate900 else Emerald400
@@ -162,7 +174,7 @@ internal fun BarcodeScanSheetContent(
             }
 
             // Live CameraX Mini Scanner
-            AnimatedVisibility(visible = isLiveCameraActive) {
+            AnimatedVisibility(visible = isLiveCameraActive && cameraAllowed) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -177,6 +189,7 @@ internal fun BarcodeScanSheetContent(
                             }
                             val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                             cameraProviderFuture.addListener({
+                                if (!cameraPermitted()) return@addListener
                                 val cameraProvider = cameraProviderFuture.get()
                                 val preview = Preview.Builder().build().also {
                                     it.setSurfaceProvider(previewView.surfaceProvider)
