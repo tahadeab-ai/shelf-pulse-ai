@@ -1,0 +1,15 @@
+ShelfPulse AI
+Copyright 2026 tahadeab-ai Contributors
+
+Application & Native Engine
+---------------------------
+The ShelfPulse AI Android application and native C++17 engine in this
+repository are licensed under the Apache License, Version 2.0 (see LICENSE).
+This repository does not vendor Ultralytics source code.
+
+Third-Party Model Weights (OTA)
+-------------------------------
+YOLO11 model weights fetched via over-the-air (OTA) update or exported via the
+separate Colab training notebook are governed by the Ultralytics AGPL-3.0
+license (or a commercial Ultralytics Enterprise license). Redistribution of
+those weights or APKs bundling them is subject to Ultralytics' upstream terms.

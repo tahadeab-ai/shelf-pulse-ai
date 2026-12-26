@@ -340,5 +340,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for test expectations, reporting guidance
 
 ## 📄 License & Compliance
 
-- **Application & Native Engine:** Licensed under the [Apache License, Version 2.0](LICENSE).
+- **Application & Native Engine:** Licensed under the [Apache License, Version 2.0](LICENSE) (contains no Ultralytics source code). See [NOTICE](NOTICE) for full attribution and license boundaries.
+- **YOLO11 Model Weights (OTA):** YOLO11 weights fetched via OTA are licensed under **AGPL-3.0** (Ultralytics).
 - **Google Colab Training Notebook:** Uses Ultralytics YOLO11 and SKU-110K under their upstream terms. Running training separately does not establish redistribution permission for the exported weights or an APK that bundles them; see the [model card](docs/MODEL_CARD.md).
