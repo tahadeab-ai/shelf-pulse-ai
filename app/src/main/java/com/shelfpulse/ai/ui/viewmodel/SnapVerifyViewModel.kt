@@ -12,6 +12,7 @@ import com.shelfpulse.ai.data.repository.processInventorySnapshotFence
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.domain.model.DetectionResult
 import com.shelfpulse.ai.domain.model.InventorySession
+import com.shelfpulse.ai.domain.model.MANUAL_SNAP_MODE
 import com.shelfpulse.ai.domain.model.ShelfScanRecord
 import com.shelfpulse.ai.domain.model.Telemetry
 import com.shelfpulse.ai.nativebridge.ShelfPulseNativeEngine
@@ -33,7 +34,11 @@ enum class ScanMode {
     SAHI_3X3
 }
 
-enum class PhotoScanStatus { IDLE, RUNNING, READY, FAILED }
+enum class PhotoScanStatus { IDLE, RUNNING, READY, FAILED, MANUAL_REVIEW }
+
+// Manual capture tickets are draft generations, not synthetic native-model epochs.
+internal fun manualCaptureAccepted(ticket: Long?, generation: Long, hasBitmap: Boolean, requireEmpty: Boolean): Boolean =
+    ticket != null && ticket == generation && (!requireEmpty || !hasBitmap)
 
 private const val SINGLE_PHOTO_NATIVE_CONFIDENCE = 0.25f
 private const val DEFAULT_PHOTO_DISPLAY_CONFIDENCE = 0.32f
@@ -64,7 +69,9 @@ data class SnapVerifyUiState(
     val linkedUnitPrice: Double? = null
 ) {
     val isProcessing: Boolean get() = scanStatus == PhotoScanStatus.RUNNING
-    val canSaveResult: Boolean get() = scanStatus == PhotoScanStatus.READY
+    val isManualReview: Boolean get() = scanStatus == PhotoScanStatus.MANUAL_REVIEW
+    val canSaveResult: Boolean get() = scanStatus == PhotoScanStatus.READY ||
+        (isManualReview && capturedBitmap != null && detections.all { it.isManualMarker })
 
     val effectiveCount: Int
         get() = detections.count { !it.isExcluded }
@@ -100,7 +107,8 @@ data class SnapVerifyUiState(
 
 class SnapVerifyViewModel(
     private val nativeEngine: ShelfPulseNativeEngine,
-    private val repository: InventoryRepository
+    private val repository: InventoryRepository,
+    val manualOnly: Boolean = false
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SnapVerifyUiState())
@@ -111,20 +119,21 @@ class SnapVerifyViewModel(
     val savingDrafts: StateFlow<Set<Long>> = _savingDrafts.asStateFlow()
 
     internal fun captureModelEpoch(): Long? = nativeEngine.detectorEpoch()
+    internal fun captureTicket(): Long? = if (manualOnly) _uiState.value.generation else captureModelEpoch()
     private val pickerAdmission = PickerAdmission()
 
     @MainThread
-    internal fun beginPicker(): Boolean = pickerAdmission.begin(captureModelEpoch(), _uiState.value.generation)
+    internal fun beginPicker(): Boolean = pickerAdmission.begin(captureTicket(), _uiState.value.generation)
 
     @MainThread
-    internal fun consumePicker(): Long? = pickerAdmission.consume(captureModelEpoch(), _uiState.value.generation)
+    internal fun consumePicker(): Long? = pickerAdmission.consume(captureTicket(), _uiState.value.generation)
 
     @MainThread
     internal fun cancelPicker() = pickerAdmission.cancel()
 
     @MainThread
     fun setScanMode(mode: ScanMode) {
-        if (_uiState.value.scanMode == mode) return
+        if (manualOnly || _uiState.value.scanMode == mode) return
         val currentBitmap = _uiState.value.capturedBitmap
         if (currentBitmap != null) {
             runInference(currentBitmap, mode)
@@ -138,7 +147,7 @@ class SnapVerifyViewModel(
     }
 
     fun setLiveConfFilter(thresh: Float) {
-        _uiState.update { it.copy(liveConfFilter = thresh.coerceIn(0.25f, 0.75f)) }
+        if (!manualOnly) _uiState.update { it.copy(liveConfFilter = thresh.coerceIn(0.25f, 0.75f)) }
     }
 
     fun toggleLabels() {
@@ -193,11 +202,28 @@ class SnapVerifyViewModel(
     // cancel active inference or create a draft, even after a successful Retry.
     @MainThread
     fun processCapturedBitmap(bitmap: Bitmap, epoch: Long?): Boolean =
-        runInference(bitmap, _uiState.value.scanMode, epoch, requireEmpty = true)
+        if (manualOnly) enterManualReview(bitmap, epoch, requireEmpty = true)
+        else runInference(bitmap, _uiState.value.scanMode, epoch, requireEmpty = true)
 
     @MainThread
     fun processImportedBitmap(bitmap: Bitmap, epoch: Long?): Boolean =
-        runInference(bitmap, _uiState.value.scanMode, epoch)
+        if (manualOnly) enterManualReview(bitmap, epoch, requireEmpty = false)
+        else runInference(bitmap, _uiState.value.scanMode, epoch)
+
+    /** A manual photo is never a completed inference or a zero-detection claim. */
+    private fun enterManualReview(bitmap: Bitmap, ticket: Long?, requireEmpty: Boolean): Boolean {
+        val current = _uiState.value
+        if (!manualCaptureAccepted(ticket, current.generation, current.capturedBitmap != null, requireEmpty)) return false
+        inferenceJob?.cancel()
+        _uiState.value = current.copy(
+            generation = current.generation + 1, capturedBitmap = bitmap,
+            scanStatus = PhotoScanStatus.MANUAL_REVIEW, detections = emptyList(),
+            telemetry = Telemetry(targetResolution = 0, tileCount = 0),
+            selectedBoxIndex = null, isSaved = false, lastSavedSessionId = null,
+            committedEarlierSnapshot = false, saveFailed = false
+        )
+        return true
+    }
 
     private fun runInference(
         bitmap: Bitmap,
@@ -284,7 +310,7 @@ class SnapVerifyViewModel(
                 y1 = (imgY - markerHalfSize).coerceIn(0f, 1f),
                 x2 = (imgX + markerHalfSize).coerceIn(0f, 1f),
                 y2 = (imgY + markerHalfSize).coerceIn(0f, 1f),
-                score = 1.0f,
+                score = if (current.isManualReview) 0f else 1.0f,
                 classId = 0,
                 trackId = -1,
                 isManualMarker = true,
@@ -327,7 +353,7 @@ class SnapVerifyViewModel(
                                 shelfLocation = shelfLocation.ifBlank { "Unspecified Shelf" },
                                 totalCount = frontCount * depth,
                                 operatorNotes = notes,
-                                mode = when (state.scanMode) {
+                                mode = if (state.isManualReview) MANUAL_SNAP_MODE else when (state.scanMode) {
                                     ScanMode.SAHI_2X2 -> "SNAP_VERIFY_SAHI_2X2"
                                     ScanMode.SAHI_3X3 -> "SNAP_VERIFY_SAHI_3X3"
                                     ScanMode.SINGLE_640 -> "SNAP_VERIFY"
@@ -340,9 +366,9 @@ class SnapVerifyViewModel(
                                 productName = state.linkedProductName,
                                 expectedStock = state.linkedExpectedStock,
                                 unitPrice = state.linkedUnitPrice,
-                                syncStatus = initialSyncStatus,
-                                syncConnectionId = syncConnectionId,
-                                syncRecipientLabel = syncRecipientLabel,
+                                syncStatus = if (state.isManualReview) "LOCAL_ONLY" else initialSyncStatus,
+                                syncConnectionId = if (state.isManualReview) null else syncConnectionId,
+                                syncRecipientLabel = if (state.isManualReview) null else syncRecipientLabel,
                                 depthMultiplier = depth
                             )
 

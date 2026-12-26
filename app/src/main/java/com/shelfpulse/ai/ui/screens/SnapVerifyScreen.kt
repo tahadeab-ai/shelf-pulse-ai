@@ -64,6 +64,7 @@ fun SnapVerifyScreen(
     val appContext = context.applicationContext
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsState()
+    val manualOnly = viewModel.manualOnly
     val savingDrafts by viewModel.savingDrafts.collectAsState()
     val isSavingDraft = uiState.generation in savingDrafts
 
@@ -86,7 +87,7 @@ fun SnapVerifyScreen(
             android.widget.Toast.makeText(context, R.string.picker_selection_expired, android.widget.Toast.LENGTH_SHORT).show()
         }
         if (uri != null && allowNewScan && cameraLifetime.active && epoch != null &&
-            epoch == viewModel.captureModelEpoch()
+            epoch == viewModel.captureTicket()
         ) {
             val cappedBitmap = ImageImportHelper.loadCappedBitmap(context, uri, maxDimension = 2048)
             if (cappedBitmap != null && !viewModel.processImportedBitmap(cappedBitmap, epoch)) {
@@ -225,7 +226,9 @@ fun SnapVerifyScreen(
                         Spacer(modifier = Modifier.size(44.dp))
                     }
 
-                    SegmentedModeToggle(
+                    if (manualOnly) Text(stringResource(R.string.manual_photo_title), color = Slate100,
+                        modifier = Modifier.background(Slate900.copy(alpha = 0.9f), RoundedCornerShape(8.dp)).padding(6.dp))
+                    else SegmentedModeToggle(
                         currentMode = uiState.scanMode,
                         onModeSelected = { if (allowNewScan) viewModel.setScanMode(it) },
                         enabled = allowNewScan
@@ -269,7 +272,7 @@ fun SnapVerifyScreen(
                         IconButton(
                             onClick = {
                                 val capture = imageCapture ?: return@IconButton
-                                val epoch = viewModel.captureModelEpoch() ?: return@IconButton
+                                val epoch = viewModel.captureTicket() ?: return@IconButton
                                 capture.takePicture(
                                     cameraExecutor,
                                     object : ImageCapture.OnImageCapturedCallback() {
@@ -349,7 +352,9 @@ fun SnapVerifyScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            SegmentedModeToggle(
+                            if (manualOnly) Text(stringResource(R.string.manual_photo_title),
+                                color = Color(palette.page.foreground), fontWeight = FontWeight.Bold)
+                            else SegmentedModeToggle(
                                 currentMode = uiState.scanMode,
                                 onModeSelected = { if (allowNewScan) viewModel.setScanMode(it) },
                                 enabled = allowNewScan,
@@ -358,6 +363,9 @@ fun SnapVerifyScreen(
 
                             LanguageSwitcherTopBarButton(useAdaptivePalette = true)
                         }
+
+                        if (manualOnly) Text(stringResource(R.string.manual_photo_instructions),
+                            color = Color(palette.page.foreground), fontSize = 12.sp)
 
                         // Row 2: Shelf Depth Multiplier Stepper & Live Units Badge
                         Row(
@@ -403,7 +411,7 @@ fun SnapVerifyScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = stringResource(R.string.txt_products_detected),
+                                            text = stringResource(if (manualOnly) R.string.manual_products_marked else R.string.txt_products_detected),
                                             color = Color(palette.success.foreground),
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Medium
@@ -470,8 +478,8 @@ fun SnapVerifyScreen(
                                 }
                             }
 
-                            // Live Confidence Threshold Slider (0.25 .. 0.75)
-                            Row(
+                            // Only an actual inference has a confidence threshold.
+                            if (!manualOnly) Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -806,13 +814,14 @@ fun SnapVerifyScreen(
                 containerColor = Slate800,
                 title = {
                     Text(
-                        text = stringResource(R.string.dialog_session_title),
+                        text = stringResource(if (manualOnly) R.string.manual_confirm_title else R.string.dialog_session_title),
                         color = Slate100,
                         fontWeight = FontWeight.Bold
                     )
                 },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (manualOnly) Text(stringResource(R.string.manual_confirm_body), color = Slate100)
                         if (uiState.linkedProductName != null || uiState.linkedBarcode != null) {
                             Surface(
                                 color = Slate900,
@@ -931,15 +940,15 @@ fun SnapVerifyScreen(
                 confirmButton = {
                     Button(
                         onClick = {
-                            val syncAdmission = SyncPreferences(context).captureAutoSave()
-                            val initialStatus = syncAdmission.status
+                            val syncAdmission = if (manualOnly) null else SyncPreferences(context).captureAutoSave()
+                            val initialStatus = syncAdmission?.status ?: "LOCAL_ONLY"
 
                             val accepted = viewModel.saveSession(
                                 shelfLocation = shelfInput,
                                 notes = notesInput,
                                 initialSyncStatus = initialStatus,
-                                syncConnectionId = syncAdmission.connectionId,
-                                syncRecipientLabel = syncAdmission.recipientLabel,
+                                syncConnectionId = syncAdmission?.connectionId,
+                                syncRecipientLabel = syncAdmission?.recipientLabel,
                                 context = appContext
                             ) {
                                 if (initialStatus == "QUEUED") {

@@ -315,4 +315,11 @@
     <string name="appearance_system">حسب النظام</string>
     <string name="appearance_save_failed">تعذّر حفظ المظهر. حاول مجددًا.</string>
     <string name="history_items_with_depth">%1$d عنصر (%2$d×%3$d)</string>
+    <string name="manual_photo_title">مراجعة الصورة يدوياً • بدون ذكاء اصطناعي</string>
+    <string name="manual_photo_instructions">ضع علامة على كل واجهة مرئية بنفسك. لم يُشغّل نموذج، وصفر علامات ليس نتيجة ذكاء اصطناعي.</string>
+    <string name="manual_products_marked">علامات يدوية</string>
+    <string name="manual_confirm_title">تأكيد العد اليدوي</string>
+    <string name="manual_confirm_body">أكد العد بنفسك، بما في ذلك الصفر. هذا جرد يدوي محلي بدون استدلال أو مزامنة تلقائية.</string>
+    <string name="manual_model_unavailable">هذا الإصدار المؤقت لا يحتوي على نموذج ذكاء اصطناعي. المسح المباشر وجرد الفيديو غير متاحين. استخدم مراجعة الصور يدوياً.</string>
+    <string name="manual_history_label">مراجعة الصورة يدوياً • بدون استدلال</string>
 </resources>

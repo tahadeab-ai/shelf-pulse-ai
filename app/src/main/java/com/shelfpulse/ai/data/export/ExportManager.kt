@@ -12,6 +12,7 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.domain.model.InventorySession
+import com.shelfpulse.ai.domain.model.MANUAL_SNAP_MODE
 import com.shelfpulse.ai.domain.model.ShelfScanRecord
 import org.json.JSONArray
 import org.json.JSONObject
@@ -74,7 +75,7 @@ object ExportManager {
         sb.append("\uFEFF")
 
         // Consolidated Summary Header
-        sb.append("Session ID,Date,Shelf/Aisle,Barcode,Product Name,Front Facings,Depth,Total Units,Expected,Variance,Unit Price,Total Value,Sync Status\n")
+        sb.append("Session ID,Date,Shelf/Aisle,Barcode,Product Name,Front Facings,Depth,Total Units,Expected,Variance,Unit Price,Total Value,Sync Status,Mode\n")
 
         sessions.forEach { s ->
             val dateString = dateFormat.format(Date(s.timestamp))
@@ -90,7 +91,7 @@ object ExportManager {
             sb.append(s.variance?.toString() ?: "").append(",")
             sb.append(s.unitPrice?.let { String.format(Locale.US, "%.2f", it) } ?: "").append(",")
             sb.append(s.totalFinancialValue?.let { String.format(Locale.US, "%.2f", it) } ?: "").append(",")
-            sb.append(escape(s.syncStatus)).append("\n")
+            sb.append(escape(s.syncStatus)).append(",").append(escape(s.mode)).append("\n")
         }
 
         return sb.toString()
@@ -136,7 +137,7 @@ object ExportManager {
         metricsObj.put("totalCount", session.totalCount)
         metricsObj.put("manualCount", manualCount)
         metricsObj.put("autoCount", autoCount)
-        metricsObj.put("avgConfidence", avgConf)
+        metricsObj.put("avgConfidence", if (session.mode == MANUAL_SNAP_MODE) JSONObject.NULL else avgConf)
         root.put("metrics", metricsObj)
 
         val detsArray = JSONArray()
@@ -255,7 +256,8 @@ object ExportManager {
 
         val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(session.timestamp))
         val skuStr = session.productName?.let { " • $it" } ?: ""
-        val watermarkText = "ShelfPulse AI • ${session.shelfLocation} • Count: ${session.totalCount}$skuStr • $dateStr"
+        val sourceName = if (session.mode == MANUAL_SNAP_MODE) "ShelfPulse Manual (no AI)" else "ShelfPulse AI"
+        val watermarkText = "$sourceName • ${session.shelfLocation} • Count: ${session.totalCount}$skuStr • $dateStr"
         canvas.drawText(watermarkText, 20f, h - (barHeight * 0.32f), textPaint)
 
         return workingBitmap
@@ -457,7 +459,8 @@ object ExportManager {
         val avgConf = if (records.isNotEmpty()) records.map { it.confidence }.average() else 0.0
 
         canvas.drawText(
-            "Audit Breakdown: $autoCount AI Detections • $manualCount Manual Additions (+1) • Avg Confidence: ${(avgConf * 100).toInt()}%",
+            if (session.mode == MANUAL_SNAP_MODE) "Manual review: $manualCount marked facings • No AI inference"
+            else "Audit Breakdown: $autoCount AI Detections • $manualCount Manual Additions (+1) • Avg Confidence: ${(avgConf * 100).toInt()}%",
             30f,
             curY,
             labelPaint
