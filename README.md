@@ -2,16 +2,16 @@
 
 <img src="docs/assets/logo.svg" alt="ShelfPulse AI Logo" width="120" height="120" />
 
-# ShelfPulse AI — v2.4.0 Enterprise Retail Suite
+# ShelfPulse AI — Offline-first Android Retail Inventory Audit
 
-**Flagship Offline Edge-AI Android Retail Inventory Counter powered by YOLO11, NCNN C++17, Native SAHI 3x3 Ultra Tiling, ByteTrack-cpp, zxing-cpp Barcode Scanner, In-App Arabic/English Switcher, Shelf Depth Multiplier, Internal Photo Storage with Embedded PDF Reports, Store Summary Bar & Bulk CSV Export, and Pluggable ERP Sync.**
+**On-device retail inventory counting with YOLO11, NCNN C++17, native SAHI tiling, ByteTrack, offline barcode decoding, Arabic/English interfaces, human review, local photo evidence and reports, and optional ERP synchronization. Current source: v2.5.0 (14); the latest published release may differ.**
 
 [![Android Release Preflight](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-release.yml/badge.svg)](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-release.yml)
 [![Android CI](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-ci.yml/badge.svg)](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-ci.yml)
 [![GitHub Release](https://img.shields.io/github/v/release/tahadeab-ai/shelf-pulse-ai?color=22c55e&label=release)](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/latest)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/tahadeab-ai/shelf-pulse-ai/blob/main/notebooks/train_yolo11_sku110k_colab.ipynb)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Hugging Face Model](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Model-yellow)](https://huggingface.co/taha201201/shelf-pulse-ai)
+[![Hugging Face Model](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Model-yellow)](https://huggingface.co/tahadhiab/shelf-pulse-ai)
 [![Platform](https://img.shields.io/badge/Platform-Android_8.0+_(API_26+)-brightgreen.svg)](https://developer.android.com)
 [![NDK](https://img.shields.io/badge/NDK-r27_C++17-orange.svg)](https://developer.android.com/ndk)
 [![Vulkan](https://img.shields.io/badge/GPU-Vulkan_Enabled-red.svg)](https://www.vulkan.org/)
@@ -24,18 +24,18 @@
 
 Traditional retail shelf audits require manual tallying or bulky handheld barcode scanners. Barcode scanners fail when items face inward or are tightly packed, while cloud-dependent computer vision apps suffer from high latency, privacy risks, and warehouse connectivity blackouts.
 
-**ShelfPulse AI** brings state-of-the-art dense object detection, multi-object tracking, barcode SKU binding, and enterprise ERP integration directly into retail workers' pockets:
+**ShelfPulse AI** combines dense object detection, multi-object tracking, barcode SKU binding, and optional ERP integration for workers reviewing retail inventory:
 
-- **100% Offline Edge-AI:** No cloud API calls, zero telemetry leakage, runs completely on-device.
-- **Hardware-Accelerated Detection:** Runs **YOLO11 NCNN FP16** with dynamic **CPU (ARM NEON)** and **Vulkan GPU** toggles plus dual-resolution support (**320px Fast Live Scan** @ **29–30 FPS** and **640px HD Snap & Verify**).
-- **Exact Bounding Box Alignment:** Native C++ box normalization unpads letterbox borders directly to original image coordinates; paired with pure Kotlin `CoordinateMapper.kt` ensuring zero bounding boxes ever float outside the rendered image.
+- **Offline-first Edge AI:** Detection, tracking, barcode decoding, local inventory and reports run on-device. Optional Open Food Facts lookup, configured ERP/webhook synchronization and GitHub update checks require network access. No cloud inference is required.
+- **Hardware-Accelerated Detection:** YOLO11 NCNN FP16 with CPU (ARM NEON on ARM64) and Vulkan options plus 320px Live Scan and 640px Snap & Verify. Performance depends on device, backend and input; current physical-device FPS is unverified.
+- **Bounding Box Mapping:** Native C++ box normalization undoes letterbox padding and maps to original image coordinates; Kotlin `CoordinateMapper.kt` applies display-fit mapping and clamping. Correct geometry does not guarantee correct product localization.
 - **Pro CV Overlay & Pinch-to-Zoom:** 3-zone non-overlapping layout (Top HUD, Central Zoomable Viewport, Bottom Actions), crisp 1.5dp corner brackets, live confidence threshold filter slider, and Flash/Torch toggle.
-- **Native SAHI 2x2 & 3x3 Ultra Tiling:** Native C++17 Slicing Aided Hyper Inference supports both `2×2` (5 passes) and `3×3 Ultra` (10 passes: 9 overlapping tiles @ 20% overlap + 1 global overview), boosting small-item recall by **+31.6%** to **+48%** on massive retail warehouse shelves. Includes smart geometric false-positive filtering to eliminate shelf rails, wall signs, and seam artifacts.
-- **Shelf Depth Multiplier:** Solves the real-world challenge of rear products hidden behind the front row. Operators set a depth multiplier ($1\times$ to $20\times$), computing $\text{Total Units} = \text{Front Facings} \times \text{Depth}$ in real time, reflected across Top HUD, History, variance metrics, and exports.
+- **Native SAHI 2x2 & 3x3 Ultra Tiling:** C++17 Slicing Aided Hyper Inference supports `2×2` (5 passes) and `3×3 Ultra` (10 passes: 9 overlapping tiles at 20% overlap plus one global overview). Geometric filters and NMS aim to reduce false positives and duplicate regions; tiling can be slower without improving count accuracy.
+- **Shelf Depth Multiplier:** Operators set a depth multiplier ($1\times$ to $20\times$), computing an estimated total from the reviewed visible facings × depth. This is a user-provided stock estimate, not a detection of hidden products; the count and estimate remain distinct.
 - **In-App Arabic / English Switcher:** Instant locale switching between **العربية** (RTL) and **English** (LTR) via top-bar globe toggle and Settings sheet, functioning independently without changing Android system language.
-- **Unified Multi-Modal Workflows (v2.4.0):** Full parity across **Snap & Verify**, **Live Scan**, and **Video Audit** — each mode supports Link SKU/Barcode lookup, Depth Stepper ($1\times..20\times$), session saving, and automatic photo capture into Room DB.
+- **Three audit workflows:** Snap & Verify, Live Scan and Video Audit support SKU/barcode linking, depth estimates and explicit session saves. Photos are stored in private app storage, with related metadata in Room. Review and confirm a count before saving; low-confidence, missed, duplicate or partial-package detections can require correction.
 - **Internal Session Photo Storage & Embedded PDF Reports:** Auto-compresses audit photos into private app internal storage (`session_photos/`), displays photo thumbnails in History cards, and embeds the high-resolution shelf photo proof directly inside the exported A4 bilingual PDF audit report.
-- **Verified Pluggable ERP & Webhook Integrations:** Native connectors for **Generic Webhooks** (n8n, Zapier, custom POS), **InvenTree REST API** (`/api/stock/count/`), and **ERPNext** (`Stock Reconciliation`), fully integration-tested against live local HTTP endpoints with `WorkManager` offline queuing.
+- **Optional ERP & Webhook Connectors:** Generic Webhooks, InvenTree REST and ERPNext presets with WorkManager queuing. HTTPS is required for production sync, credentials use Keystore-backed encrypted preferences (fail closed), and protocol fixtures exercise request/error handling. Actual merchant ERP deployments and delivery reconciliation require independent verification.
 - **Offline Barcode Scanner + Open Food Facts:** Embedded C++17 `zxing-cpp` (EAN-13, EAN-8, UPC-A, UPC-E, Code 128, QR Code) with zero Google Play Services dependency. Includes graceful online enrichment via Open Food Facts API when network is available.
 - **Enterprise Multi-Format Export Suite:**
   - **Professional PDF Report:** Native Android `PdfDocument` with bilingual English and Arabic RTL typography and embedded shelf photo proof.
@@ -43,67 +43,62 @@ Traditional retail shelf audits require manual tallying or bulky handheld barcod
   - **Excel-Compatible CSV:** UTF-8 BOM encoding for seamless bilingual display in Microsoft Excel.
   - **Standardized JSON (Schema 2.2):** Full structured audit data including `depthMultiplier` and `totalCount`.
 - **Custom Model Training via Google Colab:** Self-contained Jupyter notebook (`notebooks/train_yolo11_sku110k_colab.ipynb`) for training YOLO11s / YOLO11m on SKU-110K and exporting dynamic PNNX NCNN FP16 weights.
-- **Human-in-the-Loop:** Interactive verification canvas with $+1$ tap-to-add missing items and $-1$ tap-to-exclude false detections.
+- **Human-in-the-Loop:** Interactive review canvas allows adding missing items and excluding false detections. The saved human-reviewed visible count can differ from raw detections.
 
 ---
 
-## 💡 5 Key Engineering Challenges & Root-Cause Solutions
+## 💡 5 Engineering Challenges & Solutions
 
-Building a production-ready, sub-30ms offline computer vision system on mobile devices requires solving deep systems engineering, mathematical, and memory challenges:
+On-device computer vision requires careful preprocessing, geometry, tracking, and lifecycle engineering. The following describes implementation techniques, not current performance guarantees:
 
-### 1. CameraX RGBA_8888 Zero-Copy Preprocessing
-- **Challenge:** Default Android CameraX camera streaming outputs YUV_420_888 planes with platform-specific row strides and rotations. Converting YUV to RGB in Java/Kotlin or using generic `cv::cvtColor` took **~45–60 ms per frame**, choking the live preview to 10 FPS before inference even started.
-- **Root-Cause Solution:** Pinned `ImageAnalysis` to `OUTPUT_IMAGE_FORMAT_RGBA_8888` and engineered a native JNI bridge using Tencent NCNN's optimized `kanna_rotate_c4` with direct row-stride offset calculation. This eliminated memory allocations and dropped preprocessing latency from **~45 ms down to 1.3–2.2 ms** (~30× speedup), achieving 60 FPS compute headroom.
+### 1. CameraX RGBA_8888 Native Preprocessing
+- **Challenge:** CameraX YUV_420_888 planes have platform-specific row strides and rotations; repeated color conversion can be costly.
+- **Solution:** `ImageAnalysis` uses `OUTPUT_IMAGE_FORMAT_RGBA_8888`; the native JNI bridge uses NCNN's `kanna_rotate_c4` and row-stride handling to avoid unnecessary conversion and allocation. Timing depends on the device and has not been remeasured on the current source.
 
 ### 2. Sub-Pixel Bounding Box Alignment & Dynamic Aspect Ratios
 - **Challenge:** YOLO models require fixed square letterboxed inputs ($320\times 320$ or $640\times 640$). When rendering detections back onto arbitrary phone screens ($16:9$, $20:9$, $19.5:9$) with pinch-to-zoom, bounding boxes drifted and floated outside products.
-- **Root-Cause Solution:** Integrated mathematical unpadding inside C++ `yolo11_ncnn.cpp`: bounding boxes are normalized to $[0.0, 1.0]$ relative to the original unpadded sensor coordinate system before crossing the JNI boundary. On the UI layer, `CoordinateMapper.kt` applies strict letterbox aspect math with clamping, guaranteeing sub-pixel box alignment across all orientations and zoom levels.
+- **Root-Cause Solution:** Integrated mathematical unpadding inside C++ `yolo11_ncnn.cpp`: bounding boxes are normalized to $[0.0, 1.0]$ relative to the original unpadded sensor coordinate system before crossing the JNI boundary. On the UI layer, `CoordinateMapper.kt` applies strict letterbox aspect math with clamping, to preserve coordinate mapping across orientations and zoom; physical-device behavior still requires validation.
 
 ### 3. Small Dense Product Recall via Native SAHI 3x3 Ultra Tiling
 - **Challenge:** Large retail shelves and warehouse racks contain 100+ tiny products (occupying as little as $20\times 30$ pixels). Standard single-pass 640px inference downsizes products below the receptive field, missing occluded items in the distance.
-- **Root-Cause Solution:** Implemented native C++ Slicing Aided Hyper Inference (SAHI). `SAHI 3x3 Ultra` slices the image into 9 overlapping sub-windows ($20\%$ overlap) plus 1 global overview (10 total inferences), shifting window coordinates back to global canvas and merging candidate clusters via high-speed IoU NMS. We added geometric false-positive filtering to eliminate shelf rails, wall signs, and seam artifacts, boosting small-item recall from **57 to 101+ products (+48% increase)**.
+- **Root-Cause Solution:** Implemented native C++ Slicing Aided Hyper Inference (SAHI). `SAHI 3x3 Ultra` slices the image into 9 overlapping sub-windows ($20\%$ overlap) plus 1 global overview (10 total inferences), shifting window coordinates back to global canvas and merging candidate clusters via high-speed IoU NMS. Geometric filtering is intended to suppress some shelf rails, wall signs and seam artifacts. More boxes are not necessarily more correct products: the historical 57/75/101 counts lacked matched ground-truth annotations.
 
 ### 4. ByteTrack Eigen Fixed-Vector Bug & Standalone C++ CI Test
 - **Challenge:** In Live Scan and Video Audit, `SnapVerify` accurately detected 57–101 products, but multi-object tracking returned `0 Active Tracks` / `0 Unique Products Tracked`.
 - **Root-Cause Solution:** In `STrack::tlwh()`, Kalman state `mean` is defined as `Eigen::Matrix<float, 1, 8, Eigen::RowMajor>`. Because it is a fixed-size Eigen vector, `mean.size()` is a compile-time constant of `8` and **never `0`**. The check `if (mean.size() == 0) return _tlwh;` evaluated to `false` for new, unactivated detections, returning $w = 10^{-4}, h = 10^{-4}$ ($area = 10^{-8} \le 10^{-7}$) which got silently discarded by `BYTETracker::update()`.
-- **Fix & Guard:** Replaced the condition with `if (!is_activated) return _tlwh;` and added a standalone native C++ test (`app/src/main/cpp/tests/test_bytetrack.cpp`) running in GitHub Actions CI with `g++ -std=c++17` on Ubuntu, ensuring tracking can never drop detections again.
+- **Fix & Guard:** Replaced the condition with `if (!is_activated) return _tlwh;` and added a standalone native C++ test (`app/src/main/cpp/tests/test_bytetrack.cpp`) running in GitHub Actions CI with `g++ -std=c++17` on Ubuntu, guarding this specific activation regression. Occlusion and detector/tracker errors can still cause missed or duplicate tracks.
 
 ### 5. Unified Workflows & CameraX Hardware Contention Guard
 - **Challenge:** When scanning barcodes inside live camera modes, CameraX would fail or crash because physical Android devices allow only one active client per back camera sensor. Furthermore, SKU linking and Depth Multiplier were previously fragmented across modes.
-- **Root-Cause Solution:** Unified all 3 operational modes (Snap & Verify, Live Scan, Video Audit) with identical SKU linking, Depth Stepper ($1\times..20\times$), and Session Saving. For live scanning, we engineered a **CameraX Lifecycle Guard**: whenever `BarcodeScanSheet` opens, `ProcessCameraProvider.unbindAll()` immediately releases the hardware camera; once closed, the live feed rebinds seamlessly with zero hardware contention.
+- **Root-Cause Solution:** The three modes share SKU/depth and explicit-save concepts. Camera lifecycle and tracker ownership guards release resources before transitioning between camera, video and barcode use; a real phone must still be tested for hardware contention and recovery.
 
 ---
 
 ## 📱 App Screenshots
 
-<div align="center">
-  <table style="width: 100%; text-align: center;">
-    <tr>
-      <td width="25%"><b>Snap & Verify (101 Items)</b></td>
-      <td width="25%"><b>Live Scan (Active Tracks)</b></td>
-      <td width="25%"><b>Video Audit Walkthrough</b></td>
-      <td width="25%"><b>Audit History & Export</b></td>
-    </tr>
-    <tr>
-      <td><img src="docs/assets/screenshots/snap_verify_101.jpg" alt="Snap & Verify Screen" width="220"/></td>
-      <td><img src="docs/assets/screenshots/live_scan.png" alt="Live Scan Screen" width="220"/></td>
-      <td><img src="docs/assets/screenshots/video_audit.png" alt="Video Audit Screen" width="220"/></td>
-      <td><img src="docs/assets/screenshots/history_v2.png" alt="Audit History Screen" width="220"/></td>
-    </tr>
-  </table>
-</div>
+Actual screenshots of the v2.5.0 (14) source from a **debug API-35 x86_64 Android emulator**, 400 × 800, on [GitHub Actions run 51954627549](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/51954627549), production source [d6583fe](https://github.com/tahadeab-ai/shelf-pulse-ai/commit/d6583fe1779528f8583ca0db4d86f0246b13ec84). All images are unmodified captures of the app. The gray photo/clip is intentional synthetic input: native Snap reports zero detections, Video processes 4/4 samples, and History contains one explicitly saved disposable local test session. These are functionality/appearance examples, not retail accuracy evidence.
+
+| Snap & Verify (EN Light) | Video Audit (AR Dark) | History (EN Dark) | Retired Live review (AR Light) |
+| --- | --- | --- | --- |
+| <img src="docs/assets/screenshots/v2.5.0/en-light-snap.png" alt="English light Snap result, zero products on synthetic frame" width="200"/> | <img src="docs/assets/screenshots/v2.5.0/ar-dark-video.png" alt="Arabic dark Video Audit, four synthetic samples processed" width="200"/> | <img src="docs/assets/screenshots/v2.5.0/en-dark-history.png" alt="English dark History, one explicitly saved synthetic local session" width="200"/> | <img src="docs/assets/screenshots/v2.5.0/ar-light-live-retired.png" alt="Arabic light retired Live review, no active camera or tracker" width="200"/> |
+| **Snap & Verify (AR Dark)** | **Video Audit (EN Light)** | **History (AR Light)** | **OTA dialog (EN Light shell)** |
+| <img src="docs/assets/screenshots/v2.5.0/ar-dark-snap.png" alt="Arabic dark Snap result, zero products" width="200"/> | <img src="docs/assets/screenshots/v2.5.0/en-light-video.png" alt="English light compact video controls" width="200"/> | <img src="docs/assets/screenshots/v2.5.0/ar-light-history.png" alt="Arabic light History, local synthetic record" width="200"/> | <img src="docs/assets/screenshots/v2.5.0/en-light-ota.png" alt="Fixed-dark OTA modal over English light History, automatic check disabled" width="200"/> |
+
+[Full 18-image gallery](docs/assets/screenshots/v2.5.0/) · [Capture manifest (exact hashes and source provenance)](docs/assets/screenshots/v2.5.0/manifest.json) · [Appearance scope](docs/APPEARANCE.md)
+
+The gallery covers Arabic RTL and English LTR, Dark/Light for migrated surfaces. The image viewport, active camera HUD and legacy dialogs (including OTA) remain fixed dark. The Live examples show a retired/frozen review rather than an active camera. The OTA dialog is idle: no release feed, download or installation was exercised by this capture. This is not a signed ARM64 production APK, physical Samsung test, or model-quality claim.
 
 ---
 
 ## 🔌 Pluggable ERP & Webhook Integrations
 
-ShelfPulse AI integrates with any warehouse management system or ERP via `InventorySyncConnector`. Configure endpoints, authorization tokens, and presets in **History & Export -> Settings (⚙️)**:
+ShelfPulse AI provides configurable connector presets via `InventorySyncConnector`. Configure HTTPS endpoints, authorization tokens and presets in **History → Settings (⚙️)**. Automatic delivery is not a guarantee of successful remote reconciliation; unresolved deliveries must be reviewed.
 
 ```mermaid
 flowchart LR
     App["ShelfPulse AI<br/>Audit Session"] --> WorkMgr["WorkManager<br/>SyncAuditWorker"]
     WorkMgr --> NetCheck{"Network Connected?"}
-    NetCheck -- "No (Offline)" --> Queue[("Room DB v6<br/>status: QUEUED")]
+    NetCheck -- "No (Offline)" --> Queue[("Room DB v8<br/>status: QUEUED")]
     Queue -. "Reconnected" .-> WorkMgr
     NetCheck -- "Yes" --> Dispatcher{"Connector Preset"}
     Dispatcher --> Webhook["Generic Webhook<br/>(n8n / Zapier / POS)"]
@@ -112,6 +107,8 @@ flowchart LR
 ```
 
 ### Supported Presets & JSON Payloads
+
+The following are illustrative request examples using the historical schema/version; they do not prove compatibility with a specific live ERP deployment.
 
 #### 1. Generic Webhook (`GENERIC_WEBHOOK`)
 Standardized JSON payload ideal for automation webhooks (n8n, Zapier, Make, Node-RED, or custom POS backends):
@@ -180,35 +177,56 @@ Direct integration with [ERPNext / Frappe](https://erpnext.com/) stock ledger:
 
 ---
 
-## 📊 Authentic Device Benchmarks
+## 📊 Evaluation and historical measurements
+
+### Actual Android photo-picker smoke test on two public-source crops
+
+The current source [d6583fe](https://github.com/tahadeab-ai/shelf-pulse-ai/commit/d6583fe1779528f8583ca0db4d86f0246b13ec84) was tested through the real Android photo picker, production ViewModel/native NCNN inference path and visible Compose count, on an API-35 x86_64 debug emulator. These two manually counted examples use CPU, Single 640px, native confidence threshold 0.25, display threshold 0.32 and NMS IoU 0.45; no thresholds or weights were changed. Neither case saved an inventory session.
+
+| Crop | Complete visible facings (manual reference) | Raw candidates | Native merged predictions | Visible app count | Signed count error | Native engine total (ms, emulator) | Picker to ready (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Detergent (580 × 490) | 2 | 0 | 0 | 0 | −2 | 2170.75 | 3096 |
+| Maple syrup (1780 × 422) | 8 | 95 | 10 | 10 | +2 | 2842.90 | 3635 |
+
+A count difference is not a box-level precision/recall measurement, and neither result qualifies this model for deployment. The detergent case missed both complete products; the maple case overcounted by two. Verify the boxes and manually review visible facings before saving. Do not treat a user-entered shelf-depth estimate as measured hidden inventory. The frozen model remains unchanged; no failed experimental model was adopted or published.
+
+**Functional acceptance:** Detergent passed its individual instrumentation test in [run 51955110300](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/51955110300); that overall run failed when Maple's fixture cleanup threw a MediaStore `SecurityException` after the actual import/inference/UI assertions and count measurement. A targeted fixture-only retry for Maple in [run 51956497784](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/51956497784) on the same production source completed `OK (1 test)` and verified removal of its exact fixture-owned row. Both accepted cases measured incorrect counts; Maple's first count of 10 was reproduced. The table uses the successful retry's emulator timings, not the failed-cleanup attempt's timings.
+
+**Source credits and reproducibility:** Original photographs are linked rather than included in this repository. The disposable test inputs were crops with metadata removed and canonical RGB pixels; they are not included in the APK or gallery. Both original photographs are licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); use and reuse of the source/crop must respect those terms.
+
+- Detergent: [BlueShirtz, Springfield TN Kroger during the 2019–20 coronavirus pandemic](https://commons.wikimedia.org/w/index.php?title=File:Springfield_TN_Kroger%27s_during_the_2019%E2%80%9320_coronavirus_pandemic.jpg&oldid=1211517296), modified 580 × 490 crop (left, top, right, bottom: 2480, 1820, 3060, 2310). Canonical imported RGB SHA-256: `be2ee610e84dab2696de33d940dfc7badbf4715406fe9b49dd48a9800813f755`.
+- Maple syrup: [Andre Carrotflower, New York-made maple syrup for sale at Sauders Store](https://commons.wikimedia.org/w/index.php?title=File:New_York-made_maple_syrup_for_sale_at_Sauders_Store,_Seneca_Falls,_New_York_-_20230131.jpg&oldid=1093785100), modified 1780 × 422 crop (900, 1143, 2680, 1565). EXIF orientation applied; raw RGB sample values preserved in a metadata-free PNG (embedded Display P3 ICC profile removed without color-space conversion, so the canonical sRGB interpretation may differ visually from the color-managed original). The eight complete foreground jugs exclude clipped neighbors, rear/depth packaging and price labels. Canonical imported RGB SHA-256: `936ea433660d3a9256ae1a9ea52c2bb068439e59a98b80a53b6159d61dd43842`.
+
+Timing is one smoke observation per case, not a phone FPS benchmark or repeated latency study.
+
+### Historical reports (not current acceptance)
 
 > [!NOTE]
-> **Hardware Benchmark Environment:**
-> The performance metrics below were captured on a physical **Samsung Galaxy Note 10 (SM-N970U)** (Qualcomm Snapdragon 855: 1× Kryo 485 @ 2.84 GHz + 3× Kryo 485 @ 2.42 GHz + 4× Kryo 485 @ 1.78 GHz, Adreno 640 GPU, Android 12) running the **Release APK** via verified ADB logcat telemetry.
+> Earlier project documentation reported these values for Samsung Galaxy Note 10 (SM-N970U, Snapdragon 855 / Adreno 640 / Android 12). The original measurement logs and ground-truth annotations were not independently reverified for the current source. They are preserved as historical observations, not reproducible current device benchmarks, model accuracy, recall, or release guarantees. The model card includes older, different hardware figures that must not be compared as a common experiment.
 
 ### Media Studio: SAHI 3x3 Ultra vs 2x2 HD vs Single 640px Comparison
 
-Tested on an authentic 1920×1080 dense retail warehouse shelf panorama containing tightly clustered products:
+Earlier reported measurements on one 1920×1080 shelf panorama; counts are merged predictions, not matched ground truth:
 
-| Evaluation Metric | Single-Pass 640px | SAHI 2x2 HD | SAHI 3x3 Ultra (v2.4.0) | Performance / Recall Delta |
+| Evaluation Metric | Single-Pass 640px | SAHI 2x2 HD | SAHI 3x3 Ultra (v2.4.0) | Reported comparison (not accuracy) |
 | :--- | :--- | :--- | :--- | :--- |
 | **Number of Inferences** | 1 full-frame | 5 passes (4 tiles + 1 global) | **10 passes** (9 tiles + 1 global) | Exhaustive multi-scale receptive field |
 | **Raw Candidate Boxes** | 57 candidates | 1,184 raw detections | **2,460 raw detections** | Dense coverage of occluded items |
-| **Final Merged Detections** | **57 items** | **75 items** | **101 items** | **+77% over Single / +34% over 2x2** |
+| **Final Merged Detections** | **57 boxes** | **75 boxes** | **101 boxes** | More predicted boxes, no recall estimate |
 | **Native Preprocessing Time** | ~2.5 ms | 41.2 ms | **68.4 ms** | Slice extraction + letterboxing |
 | **Native Inference Time** | ~85 ms | 380 ms (~76 ms/tile) | **760 ms** (~76 ms/tile) | 4 Kryo 485 big CPU cores pinned |
 | **Global NMS Time** | ~0.1 ms | 0.3 ms | **0.6 ms** | Microsecond-level IoU clustering |
-| **Total End-to-End Latency** | **~149 ms** | **421 ms** | **835 ms** | Sub-second high-density audit |
+| **Total End-to-End Latency** | **~149 ms** | **421 ms** | **835 ms** | Reported latency only |
 
 ### Live Scan Fast Mode (320×320 Dynamic YOLO11 NCNN Inference)
 
 | Execution Pipeline Stage | CPU (4 Big Cores, ARM NEON FP16) | Vulkan GPU (Adreno 640 FP16) | Optimization Impact |
 | :--- | :--- | :--- | :--- |
-| **CameraX Color & Preprocessing** | **1.3 – 4.5 ms** (avg ~2.2 ms) | **1.5 – 3.9 ms** (avg ~2.5 ms) | **~30× faster** (`kanna_rotate_c4`) |
-| **YOLO11 NCNN Inference** | **14.0 – 26.5 ms** (avg ~21.0 ms) | **50.9 – 60.9 ms** (avg ~54.5 ms) | CPU NEON is **2.6× faster** than GPU |
+| **CameraX Color & Preprocessing** | **1.3 – 4.5 ms** (avg ~2.2 ms) | **1.5 – 3.9 ms** (avg ~2.5 ms) | Reported preprocessing |
+| **YOLO11 NCNN Inference** | **14.0 – 26.5 ms** (avg ~21.0 ms) | **50.9 – 60.9 ms** (avg ~54.5 ms) | Reported CPU/GPU difference |
 | **ByteTrack Tracking (8D Kalman)** | **0.00 – 0.01 ms** | **0.01 ms** | LAPJV & Kalman runs in microseconds |
-| **Total Native Frame Latency** | **15.9 – 30.9 ms** (avg ~23.5 ms) | **52.4 – 63.5 ms** (avg ~58.0 ms) | 45–60 FPS native compute headroom |
-| **Sustained Real-World FPS (EMA)** | **29.3 – 30.2 FPS** | **~18.0 FPS** | Pinned to 30 FPS camera sensor cap |
+| **Total Native Frame Latency** | **15.9 – 30.9 ms** (avg ~23.5 ms) | **52.4 – 63.5 ms** (avg ~58.0 ms) | Native latency, not UI FPS |
+| **Reported FPS (EMA)** | **29.3 – 30.2 FPS** | **~18.0 FPS** | Historical report; no current device retest |
 
 ---
 
@@ -235,7 +253,7 @@ flowchart TD
     end
 
     subgraph DataSync ["Persistence & Enterprise Sync"]
-        DB[("Room SQLite DB v6<br/>Sessions, SKUs, Sync Queue")]
+        DB[("Room SQLite DB v8<br/>Sessions, SKUs, Sync Queue")]
         SyncMgr["WorkManager SyncAuditWorker<br/>(Network-Aware Backoff)"]
         ERP["ERP & Webhooks<br/>(Generic, InvenTree, ERPNext)"]
     end
@@ -259,12 +277,11 @@ flowchart TD
 
 ## 🧪 Comprehensive Test Suite
 
-ShelfPulse AI maintains rigorous test coverage spanning both Kotlin/JVM and Native C++:
+ShelfPulse AI maintains Kotlin/JVM and native C++ tests. Cloud emulator fixtures exercise selected actual UI and native integration paths; passing them does not prove every real-device workflow:
 
 1. **Native C++ ByteTrack Regression Suite (`test_bytetrack.cpp`):**
    - Validates tracker activation, track persistence, and small item retention ($0.03 \times 0.04$ boxes) over multiple synthetic frames. Runs in GitHub Actions CI with `g++ -std=c++17` on Ubuntu.
-2. **Local HTTP Integration Tests (`SyncIntegrationTest.kt`):**
-   - Spins up ephemeral local HTTP servers to verify live wire formatting, headers (`Authorization: Bearer`), and schema validation across `GENERIC_WEBHOOK`, `INVENTREE_REST`, and `ERPNEXT_STOCK_RECONCILIATION`.
+2. **Sync protocol tests:** Verify HTTPS enforcement, sanitized errors, request formatting and scoped local fixture behavior for supported presets; they do not verify a production ERP.
 3. **Domain & View Model Tests:**
    - `DepthAndVarianceTest.kt`: Unit testing of $1\times..20\times$ depth multiplier math, variance calculation, and financial valuation.
    - `ViewModelStateTest.kt`: Validates state contracts across `SnapVerify`, `LiveScan`, and `VideoAudit`.
@@ -276,17 +293,14 @@ ShelfPulse AI maintains rigorous test coverage spanning both Kotlin/JVM and Nati
 ## 🚀 Quick Start Guide
 
 ### Option 1: Install Pre-Built Release APK (Fastest)
-1. Download the latest `ShelfPulse-AI-arm64-v8a.apk` from [GitHub Releases](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/latest).
-2. Install via ADB or your phone's file manager:
-   ```bash
-   adb install -r ShelfPulse-AI-arm64-v8a.apk
-   ```
+1. Check [GitHub Releases](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/latest) for the actually published Android APK and its release notes. This README documents source v2.5.0 (14), not a claim that a new signed APK has been published.
+2. Before changing installations, preserve important inventory and read the migration warnings below. Use Android's system installer only after verifying the published checksum and signing identity. A different certificate cannot update an existing install in place.
 
 ### Option 2: Train Custom SKU Models on Google Colab
-Train or fine-tune YOLO11 on the universal retail **SKU-110K** dataset with zero local GPU requirements:
+The historical training recipe uses YOLO11 and SKU-110K in Google Colab; check the upstream data/model terms before training or redistributing any derivative:
 1. Click the **[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/tahadeab-ai/shelf-pulse-ai/blob/main/notebooks/train_yolo11_sku110k_colab.ipynb)** badge.
 2. Run all cells in `notebooks/train_yolo11_sku110k_colab.ipynb` to download SKU-110K, train with tuned retail data augmentations, evaluate mAP metrics, and export NCNN FP16 weights (`model.ncnn.param`, `model.ncnn.bin`).
-3. Replace the weights in `app/src/main/assets/models/`.
+3. Evaluate the new weights on independent labeled data, record exact provenance/license/checksums and verify Android inference parity before replacing app assets. Do not distribute an unqualified model.
 
 ### Option 3: Automated Cloud CI/CD Build
 1. Fork or clone the repository:
@@ -300,7 +314,7 @@ Train or fine-tune YOLO11 on the universal retail **SKU-110K** dataset with zero
    ```
 3. Preflight runs native regression tests and Android unit tests, then compiles the release variant without fetching model weights. It does not upload an APK, create a release, or attest that hardware tests passed.
 
-### Encrypted inventory backup (unreleased schema-8 candidate)
+### Encrypted inventory backup (schema 8, current source)
 
 Android automatic cloud backup and device-to-device data transfer are disabled to protect inventory and credentials. Clearing app data, uninstalling, or losing the device can permanently erase local inventory. Before relying on a new installation, make an independent encrypted inventory backup and keep its passphrase separately.
 
@@ -314,7 +328,9 @@ Whole-inventory export is bounded: 10,000 sessions, 500,000 records, 100,000 cat
 
 **Verification:** [Android CI](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/51530385751) passed on the candidate. [Offline API-35 emulator fixture](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/51536208946) exercised English and Arabic History, actual system document pickers, export and read-back, picker cancellation, authenticated import preview and confirmed restore of a synthetic session. The same run separately verified Room/JCA recovery of synthetic scans, catalog and photo bytes. These are not physical-device, process-death, or production release tests. See [backup architecture and recovery](docs/ARCHITECTURE.md#local-inventory-retention-and-encrypted-portable-backup-schema-8-candidate).
 
-New releases require confirmed model and asset redistribution rights, a production signing identity compatible with existing installs, and runtime verification of the exact candidate on supported Android hardware. The repository's release variant currently uses debug signing; it is not a publishable update. See the [model card](docs/MODEL_CARD.md) for provenance requirements.
+**One-time signing migration from v2.4.0:** The previously published APK used a temporary CI debug certificate whose private key is unavailable. A new persistent release certificate cannot update it in place. Preserve inventory before any uninstall: v2.4.0 CSV/JSON/PDF and annotated images are reports, not restorable `.spia` archives. Do not uninstall an existing copy while inventory is needed and no independently verified compatible backup exists. After transition to the persistent certificate, future updates must use the same signing identity and a higher version code. Downgrading a schema-8 installation to schema 6 is not a safe recovery path.
+
+**OTA:** History → App updates checks the stable GitHub `release.json` asset directly over validated unmetered Wi-Fi. Optional automatic *checking* occurs while the app is open; download and installation require user actions. The updater verifies declared size, SHA-256, archive application/version/signing identity and rechecks before launching Android's system installer. The current source provides a gated release signing workflow and ordinary CI remains debug-signed. This document does not assert a new signed release or physical-device install was verified. Redistribution rights for the exact model files must be resolved before distributing a bundled APK; see the [model card](docs/MODEL_CARD.md).
 
 ---
 
@@ -329,7 +345,7 @@ ShelfPulse AI is built on the shoulders of remarkable open-source engineering:
 - **Linear Algebra:** [Eigen 3.4.0](https://gitlab.com/libeigen/eigen)
 - **Offline Barcode Scanner:** [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) via `io.github.zxing-cpp:android`
 - **Product Metadata Enrichment:** [Open Food Facts](https://world.openfoodfacts.org/) open database
-- **Android Platform:** Kotlin 2.0.21, Jetpack Compose, CameraX, Room SQLite v6, WorkManager, Material 3
+- **Android Platform:** Kotlin 2.0.21, Jetpack Compose, CameraX, Room SQLite schema 8, WorkManager, Material 3
 - **Dataset:** [SKU-110K Dense Object Detection](https://github.com/eg4000/SKU110K_CVPR19) (Goldman et al.)
 
 ---
@@ -341,5 +357,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for test expectations, reporting guidance
 ## 📄 License & Compliance
 
 - **Application & Native Engine:** Licensed under the [Apache License, Version 2.0](LICENSE) (contains no Ultralytics source code). See [NOTICE](NOTICE) for full attribution and license boundaries.
-- **YOLO11 Model Weights (OTA):** YOLO11 weights fetched via OTA are licensed under **AGPL-3.0** (Ultralytics).
+- **Model asset license:** The exact exported NCNN weights have unverified redistribution terms. Neither the app's Apache-2.0 license nor upstream Ultralytics/SKU-110K terms establish permission to redistribute those specific weights. See the [model card](docs/MODEL_CARD.md) and [model repository](https://huggingface.co/tahadhiab/shelf-pulse-ai).
 - **Google Colab Training Notebook:** Uses Ultralytics YOLO11 and SKU-110K under their upstream terms. Running training separately does not establish redistribution permission for the exported weights or an APK that bundles them; see the [model card](docs/MODEL_CARD.md).
