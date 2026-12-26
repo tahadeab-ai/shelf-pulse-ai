@@ -1,14 +1,20 @@
 # ShelfPulse AI
 
-**In 30 Seconds:** Offline-first Android retail inventory counting with **YOLO11 NCNN (C++17)**, native **SAHI tiling**, **ByteTrack**, embedded **zxing-cpp** barcode decoding, bilingual **Arabic/English (RTL/LTR)** UI, human-in-the-loop review, encrypted local backup (`.spia`), and optional ERP/webhook sync. Current source: **`v2.5.0 (14)`**; latest published release: [`v2.4.0`](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/latest).
+**In 30 Seconds:** Android retail inventory counting with **100% offline on-device inference** using **YOLO11 NCNN (C++17)**, native **SAHI tiling**, **ByteTrack**, embedded **zxing-cpp** barcode decoding, bilingual **Arabic/English (RTL/LTR)** UI, human-in-the-loop review, encrypted local backup (`.spia`), and optional ERP/webhook sync that requires connectivity. Current source: **`v2.5.0 (14)`**; latest published release: [`v2.4.0`](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/latest).
 
 [![Android Release Preflight](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-release.yml/badge.svg)](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-release.yml)
 [![Android CI](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-ci.yml/badge.svg)](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-ci.yml)
 [![GitHub Release](https://img.shields.io/github/v/release/tahadeab-ai/shelf-pulse-ai?color=22c55e&label=release)](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/latest)
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![App source license](https://img.shields.io/badge/App_source-Apache_2.0-blue.svg?style=flat-square)](LICENSE)
 [![Hugging Face Model](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Model-yellow)](https://huggingface.co/tahadhiab/shelf-pulse-ai)
 [![Platform](https://img.shields.io/badge/Platform-Android_8.0+_(API_26+)-brightgreen.svg)](https://developer.android.com)
 [![NDK](https://img.shields.io/badge/NDK-r27_C++17-orange.svg)](https://developer.android.com/ndk)
+
+> **Experimental counting.** In [two emulator smoke tests](docs/BENCHMARKS.md), the detector counted 0 detergent facings where reviewers counted 2, and 10 maple syrup facings where reviewers counted 8. Check counts manually before saving.
+>
+> **App source.** The Android app and native engine are licensed under [Apache-2.0](LICENSE).
+>
+> **Model weights.** [Redistribution terms](docs/MODEL_CARD.md) for the exported NCNN weights remain unverified. The app license does not grant permission to redistribute the weights, including in an APK.
 
 | Metric (source `d6583fe`, API-35 x86_64 emulator) | Result | Scope |
 | --- | ---: | --- |
