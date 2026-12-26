@@ -2,6 +2,10 @@
 
 The ordinary source build keeps its existing NCNN and AI features unchanged. The opt-in Gradle property `modelFree=true` disables packaged and cached model use and excludes the main assets directory. It is deliberately manual-only: capture or select a photo, mark each facing yourself, optionally link a SKU and confirm the count before saving. The session mode is `SNAP_MANUAL_REVIEW`, with no AI inference statistics or automatic sync. Live Scan and Video Audit are unavailable. History, existing inventory/backup, appearance and manually initiated export remain available. No automatic model download, model import or unverified model redistribution is implemented in this stage.
 
+## Temporary annotated-image shares
+
+An annotated JPEG is a separate, unique private cache derivative, not the linked original photo. Each new export first reaps owned derivatives at least 24 hours old; startup performs the same best-effort cleanup. The cache admits at most 32 owned JPEGs and 64 MiB in aggregate, refusing a new export if it would exceed either budget rather than evicting a younger share. A definite chooser-launch failure reclaims only the newly created JPEG. A cancelled or successful chooser is not treated as a failed handoff. Cleanup is opportunistic while the app runs; Android may evict cache earlier and a recipient should save a report externally rather than relying on temporary URI availability. This does not alter original session evidence, other export formats, or copies already shared to another app.
+
 ## Verification scope
 
 - Isolated model-free source verification [51984818372](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/51984818372) tested `ecd57a1394b6be4c9a83dd71af42df4397d28304` (product base `4a72dc9`). Follow-up emulator runs covered [English](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/51986505933), [ordinary language switch / RTL](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/51989877585) and [corrected Arabic](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/51991079834).

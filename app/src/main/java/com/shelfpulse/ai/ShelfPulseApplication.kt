@@ -5,6 +5,7 @@ import android.util.Log
 import com.shelfpulse.ai.data.backup.PortableBackupStagingRegistry
 import com.shelfpulse.ai.data.backup.RoomPortableInventoryRestore
 import com.shelfpulse.ai.data.db.ShelfPulseDatabase
+import com.shelfpulse.ai.data.export.AnnotatedShareCache
 import com.shelfpulse.ai.data.repository.InventoryRepository
 import com.shelfpulse.ai.nativebridge.ModelStartupGate
 import com.shelfpulse.ai.nativebridge.ShelfPulseNativeEngine
@@ -39,6 +40,10 @@ class ShelfPulseApplication : Application() {
             prefs.readState()
             runCatching { repository.reconcileRetiredQueuedRows(prefs) }
                 .onFailure { Log.w("ShelfPulseSync", "Local queue reconciliation incomplete") }
+        }
+        applicationScope.launch {
+            runCatching { AnnotatedShareCache.pruneExpired(cacheDir) }
+                .onFailure { Log.w("ShelfPulseExport", "Annotated share cache cleanup incomplete") }
         }
         applicationScope.launch {
             runCatching { PortableBackupStagingRegistry.reapOrphans(noBackupFilesDir) }

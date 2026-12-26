@@ -3,4 +3,5 @@
     <string name="export_missing_proof_photo">لا توجد صورة قابلة للقراءة لهذه الجلسة. اختر PDF أو CSV أو JSON بدلاً منها.</string>
     <string name="export_failed_generic">تعذر تصدير التقرير أو مشاركته. حاول مرة أخرى.</string>
     <string name="export_pdf_photo_absent">دليل الصورة غير متاح - لا توجد صورة للرف في هذا التقرير.</string>
+    <string name="export_annotated_cache_full">تم بلوغ حد تخزين الصور المؤقتة للمشاركة. اختر PDF أو CSV أو JSON، أو حاول مجددًا بعد انتهاء صلاحية الصور المؤقتة الأقدم.</string>
 </resources>
