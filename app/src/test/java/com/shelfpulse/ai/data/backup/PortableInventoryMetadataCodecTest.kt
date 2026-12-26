@@ -2,6 +2,7 @@ package com.shelfpulse.ai.data.backup
 
 import com.shelfpulse.ai.data.db.ProductCatalogEntity
 import com.shelfpulse.ai.data.db.ShelfScanRecordEntity
+import com.shelfpulse.ai.domain.model.MANUAL_SNAP_MODE
 import java.nio.ByteBuffer
 import org.junit.Assert.*
 import org.junit.Test
@@ -96,5 +97,57 @@ class PortableInventoryMetadataCodecTest {
             PortableInventoryMetadataCodec.encode(oversized)
             fail("Oversized metadata was admitted")
         } catch (_: IllegalArgumentException) { }
+    }
+
+    @Test fun manualMetadataUsesV2WhileLegacyManualV1IsReadAndUpgraded() {
+        val original = fixture()
+        val manual = original.sessions.single().copy(id = 6, mode = MANUAL_SNAP_MODE,
+            totalCount = 2, rawBoxCount = 0, mergedBoxCount = 0, tileCount = 0, durationMs = 0,
+            hasPhoto = false, priorDeliveryPossible = false)
+        val marker = original.records.single().copy(id = 8, sessionId = 6, confidence = 0f,
+            isManual = true, trackId = -1, embeddingBlob = null)
+        val mixed = CapturedInventoryRows(original.sessions + manual, original.records + marker,
+            original.catalog, emptyMap()).snapshot(original.photos)
+        assertEquals(PortableInventorySnapshot.MANUAL_VERSION, mixed.version)
+        val onlyManual = CapturedInventoryRows(listOf(manual), listOf(marker),
+            emptyList(), emptyMap()).snapshot(emptyList())
+        assertEquals(2, onlyManual.version)
+        assertEquals(listOf(manual), PortableInventoryMetadataCodec.decodeAuthenticatedFrame(
+            PortableInventoryMetadataCodec.encode(onlyManual)).sessions)
+        val bytes = PortableInventoryMetadataCodec.encode(mixed)
+        assertEquals(2, ByteBuffer.wrap(bytes).getInt(4))
+        val decoded = PortableInventoryMetadataCodec.decodeAuthenticatedFrame(bytes)
+        assertEquals(mixed.sessions, decoded.sessions)
+        assertEquals(MANUAL_SNAP_MODE, decoded.sessions.last().freshRestoreInsert().mode)
+        assertEquals("HELD", decoded.sessions.last().freshRestoreInsert().syncStatus)
+        assertNull(decoded.sessions.last().freshRestoreInsert().syncConnectionId)
+        assertTrue(decoded.records.last().isManual)
+        assertEquals(0f, decoded.records.last().confidence, 0f)
+
+        // The positional v1 experimental frame differed only in its version.
+        // Crypto authentication is tested separately at the archive boundary.
+        val oldManualFrame = bytes.copyOf().also { ByteBuffer.wrap(it).putInt(4, 1) }
+        val legacy = PortableInventoryMetadataCodec.decodeAuthenticatedFrame(oldManualFrame)
+        assertEquals(1, legacy.version)
+        assertEquals(decoded.sessions, legacy.sessions)
+        assertArrayEquals(bytes, PortableInventoryMetadataCodec.encode(legacy))
+    }
+
+    @Test fun nonManualMetadataStaysV1AndNoncanonicalOrUnknownVersionIsRejected() {
+        val ordinary = fixture()
+        val rows = CapturedInventoryRows(ordinary.sessions, ordinary.records, ordinary.catalog, emptyMap())
+        assertEquals(1, rows.snapshot(ordinary.photos).version)
+        val canonical = PortableInventoryMetadataCodec.encode(ordinary)
+        assertEquals(1, ByteBuffer.wrap(canonical).getInt(4))
+        assertArrayEquals(canonical, PortableInventoryMetadataCodec.encode(
+            PortableInventoryMetadataCodec.decodeAuthenticatedFrame(canonical)))
+        for (version in listOf(0, 2, 3, Int.MAX_VALUE)) {
+            try {
+                PortableInventoryMetadataCodec.decodeAuthenticatedFrame(canonical.copyOf().also {
+                    ByteBuffer.wrap(it).putInt(4, version)
+                })
+                fail("Noncanonical or unknown metadata version was admitted")
+            } catch (_: IllegalArgumentException) { }
+        }
     }
 }
