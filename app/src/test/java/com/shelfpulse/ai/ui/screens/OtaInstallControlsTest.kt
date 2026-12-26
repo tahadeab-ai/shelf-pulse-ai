@@ -38,4 +38,20 @@ class OtaInstallControlsTest {
         assertFalse(otaCanReleaseSelection(retainedWithoutSelection))
         assertTrue(otaInstallControls(retainedWithoutSelection).isEmpty())
     }
+    @Test fun retainedRetryRemainsReachableAfterFeedSelectionOrProcessRestart() {
+        for (phase in listOf(Phase.IDLE, Phase.AVAILABLE, Phase.PROTECTED, Phase.NO_FEED,
+            Phase.WIFI_REQUIRED, Phase.RETAINED_UNAVAILABLE)) {
+            val unselected = Status(phase)
+            assertTrue(otaCanRetryRetained(unselected))
+            assertTrue(otaInstallControls(unselected).isEmpty())
+        }
+    }
+
+    @Test fun retainedRetryDoesNotReplaceSelectedCacheOrBypassBusyCleanupGate() {
+        for (phase in listOf(Phase.CHECKING, Phase.DOWNLOADING, Phase.VERIFYING, Phase.CLEANUP_FAILED))
+            assertFalse(otaCanRetryRetained(Status(phase)))
+        val selected = Status(Phase.READY, cached = true, handedOff = true, retainedSelection = true)
+        assertFalse(otaCanRetryRetained(selected))
+        assertEquals(listOf(OtaInstallControl.VERIFY_AGAIN), otaInstallControls(selected))
+    }
 }

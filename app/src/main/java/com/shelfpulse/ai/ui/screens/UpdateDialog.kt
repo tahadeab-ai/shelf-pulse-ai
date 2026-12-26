@@ -20,6 +20,9 @@ private val otaBusyPhases = setOf(Phase.CHECKING, Phase.DOWNLOADING, Phase.VERIF
 internal fun otaCanReleaseSelection(status: AppUpdater.Status): Boolean =
     status.cached && status.handedOff && status.phase !in otaBusyPhases && status.phase != Phase.CLEANUP_FAILED
 
+internal fun otaCanRetryRetained(status: AppUpdater.Status): Boolean =
+    !status.cached && status.phase !in otaBusyPhases && status.phase != Phase.CLEANUP_FAILED
+
 internal enum class OtaInstallControl { OPEN_INSTALLER, OPEN_SETTINGS, VERIFY_AGAIN }
 
 internal fun otaInstallControls(status: AppUpdater.Status): List<OtaInstallControl> = when {
@@ -61,6 +64,7 @@ internal fun UpdateDialog(updater: AppUpdater, activity: Activity, visible: Bool
                     Phase.INSTALL_READY -> R.string.ota_install_ready
                     Phase.INSTALLER_OPENED -> R.string.ota_installer_opened
                     Phase.INSTALLER_UNAVAILABLE -> R.string.ota_installer_unavailable
+                    Phase.RETAINED_UNAVAILABLE -> R.string.ota_retained_unavailable
                     Phase.PROTECTED -> if (status.cached) R.string.ota_handoff_protected else R.string.ota_cache_limit_recovery
                     Phase.CLEANUP_FAILED -> R.string.ota_cleanup_failed
                     Phase.CANCELLED -> R.string.ota_cancelled
@@ -69,6 +73,7 @@ internal fun UpdateDialog(updater: AppUpdater, activity: Activity, visible: Bool
                     Phase.INVALID -> R.string.ota_invalid
                     Phase.FAILED -> R.string.ota_failed
                 }))
+                if (status.retainedSelection) Text(stringResource(R.string.ota_retained_selected))
                 status.release?.let {
                     Text(stringResource(R.string.ota_release_details, it.versionName, it.sizeBytes))
                     Text(it.changelog, style = MaterialTheme.typography.bodySmall)
@@ -106,7 +111,7 @@ internal fun UpdateDialog(updater: AppUpdater, activity: Activity, visible: Bool
                             }
                         }
                         else -> {
-                            if (status.release != null && phase in listOf(Phase.AVAILABLE, Phase.CANCELLED, Phase.WIFI_REQUIRED, Phase.FAILED)) {
+                            if (status.release != null && phase in listOf(Phase.AVAILABLE, Phase.CANCELLED, Phase.WIFI_REQUIRED, Phase.FAILED, Phase.RETAINED_UNAVAILABLE)) {
                                 Button(onClick = updater::download, modifier = Modifier.fillMaxWidth()) {
                                     Text(stringResource(R.string.ota_download))
                                 }
@@ -114,6 +119,11 @@ internal fun UpdateDialog(updater: AppUpdater, activity: Activity, visible: Bool
                             OutlinedButton(onClick = updater::check, modifier = Modifier.fillMaxWidth()) {
                                 Text(stringResource(R.string.ota_check))
                             }
+                        }
+                    }
+                    if (otaCanRetryRetained(status)) {
+                        OutlinedButton(onClick = updater::retryRetainedUpdate, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.ota_retry_retained))
                         }
                     }
                     if (otaCanReleaseSelection(status)) {
