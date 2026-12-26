@@ -34,6 +34,20 @@ class OwnedSessionPhotoFilesTest {
         assertEquals(setOf(orphan.absolutePath, shared.absolutePath), checked.toSet())
     }
 
+    @Test fun reapsOnlyExactUnreferencedManualStagingFiles() = runBlocking {
+        val root = temp.newFolder()
+        val normal = File(root, "session_photos").apply { mkdir() }
+        val stage = File(normal, "manual-stage-12345678-1234-1234-1234-123456789abc.jpg").apply { writeText("stage") }
+        val linked = File(normal, "manual-stage-12345678-1234-1234-1234-123456789abd.jpg").apply { writeText("linked") }
+        val foreign = File(normal, "manual-stage-unknown.jpg").apply { writeText("foreign") }
+        val link = Files.createSymbolicLink(File(normal, "manual-stage-12345678-1234-1234-1234-123456789abe.jpg").toPath(), foreign.toPath())
+        OwnedSessionPhotoFiles.reconcileNormal(root, { false }) { it == linked.absolutePath }
+        assertFalse(stage.exists())
+        assertTrue(linked.exists())
+        assertEquals("foreign", foreign.readText())
+        assertTrue(Files.isSymbolicLink(link))
+    }
+
     @Test fun onlyExactOwnedSessionCanBeDeletedAndReferenceLookupFailsClosed() = runBlocking {
         val root = temp.newFolder()
         val restored = File(root, "portable_restore_photos/restore-12345678-1234-1234-1234-123456789abc").apply { mkdirs() }

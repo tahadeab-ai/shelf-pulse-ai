@@ -6,6 +6,7 @@ import com.shelfpulse.ai.data.db.ProductCatalogEntity
 import com.shelfpulse.ai.data.db.ShelfScanRecordEntity
 import com.shelfpulse.ai.data.db.SyncUncertainRecipientEntity
 import com.shelfpulse.ai.data.db.UNKNOWN_SYNC_CONNECTION
+import com.shelfpulse.ai.domain.model.MANUAL_SNAP_MODE
 
 /**
  * Versioned inventory-only logical snapshot. No endpoint, token, connection ID,
@@ -21,9 +22,14 @@ internal data class PortableInventorySnapshot(
     val photos: List<PortablePhoto>
 ) {
     fun validate() {
-        require(version == VERSION) { "Unsupported backup version" }
+        require(isSupportedVersion(version)) { "Unsupported backup version" }
         require(sessions.size <= MAX_SESSIONS && records.size <= MAX_RECORDS &&
             catalog.size <= MAX_CATALOG && photos.size <= MAX_SESSIONS) { "Backup exceeds inventory limits" }
+        // v1 may contain a valid experimental manual row; accept it only for
+        // migration. v2 is canonical only when manual provenance is present.
+        require(version != MANUAL_VERSION || canonicalVersion(sessions) == MANUAL_VERSION) {
+            "Manual backup version requires a manual inventory session"
+        }
         val ids = sessions.map { it.id }.toHashSet()
         require(ids.size == sessions.size && ids.all { it > 0 }) { "Invalid session IDs" }
         require(records.map { it.id }.toHashSet().size == records.size &&
@@ -53,7 +59,15 @@ internal data class PortableInventorySnapshot(
     }
 
     companion object {
+        // Keep the old metadata bytes and reader compatibility for inventories
+        // with no manual Snap sessions. The encryption envelope is independent.
         const val VERSION = 1
+        const val MANUAL_VERSION = 2
+
+        fun isSupportedVersion(version: Int): Boolean = version == VERSION || version == MANUAL_VERSION
+
+        fun canonicalVersion(sessions: List<PortableSession>): Int =
+            if (sessions.any { it.mode == MANUAL_SNAP_MODE }) MANUAL_VERSION else VERSION
         const val MAX_SESSIONS = 10_000
         const val MAX_RECORDS = 500_000
         const val MAX_CATALOG = 100_000

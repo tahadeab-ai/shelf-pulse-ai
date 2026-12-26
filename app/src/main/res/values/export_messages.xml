@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="export_missing_proof_photo">No readable photo is available for this session. Choose PDF, CSV or JSON instead.</string>
+    <string name="export_failed_generic">Could not export or share the report. Please try again.</string>
+    <string name="export_pdf_photo_absent">PHOTO EVIDENCE NOT AVAILABLE - no shelf image in this report.</string>
+</resources>

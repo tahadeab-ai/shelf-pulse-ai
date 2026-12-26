@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import androidx.camera.core.*
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -24,12 +23,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.shelfpulse.ai.R
 import com.shelfpulse.ai.data.barcode.BarcodeScannerHelper
 import com.shelfpulse.ai.data.remote.OpenFoodFactsClient
@@ -40,6 +43,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
+
+private class BarcodeCameraViewLease {
+    var token: BarcodeCameraLease.Token? = null
+}
 
 @Composable
 fun BarcodeScanSheet(
@@ -91,8 +98,30 @@ internal fun BarcodeScanSheetContent(
     val latestCameraAllowed by rememberUpdatedState(cameraAllowed)
     fun cameraPermitted(): Boolean = latestCameraAllowed &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    val cameraLease = remember(lifecycleOwner) { BarcodeCameraLease() }
+    val latestCameraLease by rememberUpdatedState(cameraLease)
+    fun stopCamera() {
+        isLiveCameraActive = false
+        cameraLease.retireCurrent()
+    }
+    fun cameraAdmitted(): Boolean = isLiveCameraActive && cameraPermitted() &&
+        lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+    fun dismissSheet() {
+        stopCamera()
+        onDismiss()
+    }
     LaunchedEffect(cameraAllowed) {
-        if (!cameraAllowed) isLiveCameraActive = false
+        if (!cameraAllowed) stopCamera()
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) stopCamera()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            stopCamera()
+        }
     }
     val isLookingUp = lookupDraft.pending != null
     var lookupJob by remember { mutableStateOf<Job?>(null) }
@@ -118,13 +147,14 @@ internal fun BarcodeScanSheetContent(
 
     DisposableEffect(Unit) {
         onDispose {
+            latestCameraLease.retireCurrent()
             lookupJob?.cancel()
             cameraExecutor.shutdown()
         }
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::dismissSheet,
         containerColor = Slate900,
         dragHandle = { BottomSheetDefaults.DragHandle(color = Slate600) },
         modifier = modifier
@@ -137,13 +167,15 @@ internal fun BarcodeScanSheetContent(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Title Header
+            // Reserve a complete touch target before measuring the wrapping title/subtitle.
+            // Row start/end follow the current layout direction in both languages.
+            val scannerToggleDescription = stringResource(R.string.btn_toggle_camera)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.sheet_barcode_title),
                         color = Slate100,
@@ -159,8 +191,16 @@ internal fun BarcodeScanSheetContent(
 
                 // Camera Scan Toggle Button
                 IconButton(
-                    onClick = { if (cameraPermitted()) isLiveCameraActive = !isLiveCameraActive },
+                    onClick = {
+                        if (isLiveCameraActive) stopCamera()
+                        else if (cameraPermitted() && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                            isLiveCameraActive = true
+                        }
+                    },
                     enabled = cameraAllowed,
+                    modifier = Modifier.size(48.dp).semantics {
+                        contentDescription = scannerToggleDescription
+                    },
                     colors = IconButtonDefaults.iconButtonColors(
                         containerColor = if (isLiveCameraActive) Emerald500 else Slate800,
                         contentColor = if (isLiveCameraActive) Slate900 else Emerald400
@@ -168,13 +208,13 @@ internal fun BarcodeScanSheetContent(
                 ) {
                     Icon(
                         imageVector = if (isLiveCameraActive) Icons.Default.Close else Icons.Default.QrCodeScanner,
-                        contentDescription = stringResource(R.string.btn_toggle_camera)
+                        contentDescription = null // The button owns the localized accessibility label.
                     )
                 }
             }
 
             // Live CameraX Mini Scanner
-            AnimatedVisibility(visible = isLiveCameraActive && cameraAllowed) {
+            if (isLiveCameraActive && cameraAllowed) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -182,55 +222,107 @@ internal fun BarcodeScanSheetContent(
                         .clip(RoundedCornerShape(16.dp))
                         .border(1.5.dp, Emerald500, RoundedCornerShape(16.dp))
                 ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            val previewView = PreviewView(ctx).apply {
-                                scaleType = PreviewView.ScaleType.FILL_CENTER
-                            }
-                            val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                            cameraProviderFuture.addListener({
-                                if (!cameraPermitted()) return@addListener
-                                val cameraProvider = cameraProviderFuture.get()
-                                val preview = Preview.Builder().build().also {
-                                    it.setSurfaceProvider(previewView.surfaceProvider)
+                    key(lifecycleOwner) {
+                        // The holder is scoped to this specific AndroidView, not the sheet.
+                        // An old view's release can never detach a newer generation.
+                        val viewLease = remember { BarcodeCameraViewLease() }
+                        DisposableEffect(viewLease) {
+                            onDispose { viewLease.token?.let(cameraLease::retire) }
+                        }
+                        AndroidView(
+                            factory = { ctx ->
+                                val previewView = PreviewView(ctx).apply {
+                                    scaleType = PreviewView.ScaleType.FILL_CENTER
                                 }
-
-                                val imageAnalysis = ImageAnalysis.Builder()
-                                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                    .build()
-
-                                imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
-                                    try {
-                                        val detected = BarcodeScannerHelper.scanImage(imageProxy)
-                                        if (detected != null && detected.isNotBlank()) {
-                                            coroutineScope.launch {
-                                                editLookupDraft(lookupDraft.editBarcode(detected))
-                                                isLiveCameraActive = false
-                                                statusMessage = context.getString(R.string.msg_barcode_detected, detected)
-                                                isError = false
+                                if (cameraAdmitted()) {
+                                    val token = cameraLease.begin()
+                                    viewLease.token = token
+                                    val cameraProviderFuture = runCatching { ProcessCameraProvider.getInstance(ctx) }
+                                        .onFailure {
+                                            cameraLease.retire(token)
+                                            isLiveCameraActive = false
+                                            android.util.Log.e("BarcodeScanSheet", "Camera provider error", it)
+                                        }.getOrNull()
+                                    cameraProviderFuture?.let { future ->
+                                        future.addListener({
+                                            if (!cameraLease.isCurrent(token)) return@addListener
+                                            if (!cameraAdmitted()) {
+                                                stopCamera()
+                                                return@addListener
                                             }
-                                        }
-                                    } finally {
-                                        imageProxy.close()
+                                            try {
+                                                val cameraProvider = future.get()
+                                                val preview = Preview.Builder().build()
+                                                val imageAnalysis = ImageAnalysis.Builder()
+                                                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                                    .build()
+
+                                                val admitted = cameraLease.admit(
+                                                    token,
+                                                    permitted = cameraAdmitted(),
+                                                    detach = {
+                                                        // Never unbind the parent Snap/Live or another owner's use cases.
+                                                        runCatching { imageAnalysis.clearAnalyzer() }
+                                                            .onFailure { android.util.Log.w("BarcodeScanSheet", "Analyzer retirement failed", it) }
+                                                        runCatching { preview.setSurfaceProvider(null) }
+                                                            .onFailure { android.util.Log.w("BarcodeScanSheet", "Surface retirement failed", it) }
+                                                        runCatching { cameraProvider.unbind(preview, imageAnalysis) }
+                                                            .onFailure { android.util.Log.w("BarcodeScanSheet", "Camera retirement failed", it) }
+                                                    },
+                                                    bind = {
+                                                        preview.setSurfaceProvider(previewView.surfaceProvider)
+                                                        imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
+                                                            try {
+                                                                if (token.active) {
+                                                                    val detected = BarcodeScannerHelper.scanImage(imageProxy)
+                                                                    if (!detected.isNullOrBlank() && token.active) {
+                                                                        coroutineScope.launch {
+                                                                            // Recheck on Main after the asynchronous analysis.
+                                                                            // Only the current, permitted scanner can mutate the draft.
+                                                                            if (!cameraLease.isCurrent(token)) return@launch
+                                                                            if (!cameraAdmitted()) {
+                                                                                stopCamera()
+                                                                                return@launch
+                                                                            }
+                                                                            cameraLease.consume(token, permitted = cameraAdmitted()) {
+                                                                                isLiveCameraActive = false
+                                                                                editLookupDraft(lookupDraft.editBarcode(detected))
+                                                                                statusMessage = context.getString(R.string.msg_barcode_detected, detected)
+                                                                                isError = false
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            } finally {
+                                                                imageProxy.close()
+                                                            }
+                                                        }
+                                                        cameraProvider.bindToLifecycle(
+                                                            lifecycleOwner,
+                                                            CameraSelector.DEFAULT_BACK_CAMERA,
+                                                            preview,
+                                                            imageAnalysis
+                                                        )
+                                                    }
+                                                )
+                                                if (!admitted && !cameraAdmitted()) isLiveCameraActive = false
+                                            } catch (e: Exception) {
+                                                // The admit guard already retires a failed binding.
+                                                // At this point only this Main callback can have failed.
+                                                cameraLease.retire(token)
+                                                isLiveCameraActive = false
+                                                android.util.Log.e("BarcodeScanSheet", "Camera bind error", e)
+                                            }
+                                        }, ContextCompat.getMainExecutor(ctx))
                                     }
                                 }
-
-                                try {
-                                    cameraProvider.unbindAll()
-                                    cameraProvider.bindToLifecycle(
-                                        lifecycleOwner,
-                                        CameraSelector.DEFAULT_BACK_CAMERA,
-                                        preview,
-                                        imageAnalysis
-                                    )
-                                } catch (e: Exception) {
-                                    android.util.Log.e("BarcodeScanSheet", "Camera bind error", e)
-                                }
-                            }, ContextCompat.getMainExecutor(ctx))
-                            previewView
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                                previewView
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            onReset = null,
+                            onRelease = { viewLease.token?.let(cameraLease::retire) }
+                        )
+                    }
 
                     // Target scanning reticle
                     Surface(
@@ -401,7 +493,7 @@ internal fun BarcodeScanSheetContent(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedButton(
-                    onClick = onDismiss,
+                    onClick = ::dismissSheet,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate300),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
@@ -416,6 +508,7 @@ internal fun BarcodeScanSheetContent(
                         val current = lookupDraft
                         if (current.pending == null && (current.barcode.isNotBlank() || current.productName.isNotBlank()) &&
                             expectedStock != null && unitPrice != null) {
+                            stopCamera()
                             onConfirm(current.barcode.trim(), current.productName.trim(), current.brand.trim(), expectedStock, unitPrice)
                         }
                     },

@@ -4,10 +4,13 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.widget.Toast
+import com.shelfpulse.ai.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.shelfpulse.ai.data.db.SessionDeletionOutcome
 import com.shelfpulse.ai.data.export.ExportManager
+import com.shelfpulse.ai.data.export.MissingProofPhotoException
 import com.shelfpulse.ai.data.repository.InventoryRepository
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.data.sync.HttpSyncConnector
@@ -85,12 +88,26 @@ class HistoryViewModel(
         snapshotBitmap: Bitmap? = null
     ) {
         viewModelScope.launch(Dispatchers.IO) {
-            val records = repository.getRecordsForSession(session.id)
-            val uri: Uri = when (format) {
-                ExportFormat.CSV -> ExportManager.exportCsv(context, session, records)
-                ExportFormat.JSON -> ExportManager.exportJson(context, session, records)
-                ExportFormat.ANNOTATED_IMAGE -> ExportManager.exportAnnotatedImage(context, snapshotBitmap, session, records)
-                ExportFormat.PDF -> ExportManager.exportPdfReport(context, session, records, snapshotBitmap)
+            val uri: Uri = try {
+                val records = repository.getRecordsForSession(session.id)
+                when (format) {
+                    ExportFormat.CSV -> ExportManager.exportCsv(context, session, records)
+                    ExportFormat.JSON -> ExportManager.exportJson(context, session, records)
+                    ExportFormat.ANNOTATED_IMAGE -> ExportManager.exportAnnotatedImage(context, snapshotBitmap, session, records)
+                    ExportFormat.PDF -> ExportManager.exportPdfReport(context, session, records, snapshotBitmap)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: MissingProofPhotoException) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, context.getString(R.string.export_missing_proof_photo), Toast.LENGTH_LONG).show()
+                }
+                return@launch
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, context.getString(R.string.export_failed_generic), Toast.LENGTH_LONG).show()
+                }
+                return@launch
             }
 
             val mimeType = when (format) {
@@ -110,7 +127,7 @@ class HistoryViewModel(
                     }
                     context.startActivity(Intent.createChooser(shareIntent, "Share Inventory Report"))
                 } catch (e: Exception) {
-                    android.util.Log.e("HistoryViewModel", "Share failed", e)
+                    Toast.makeText(context, context.getString(R.string.export_failed_generic), Toast.LENGTH_LONG).show()
                 }
             }
         }

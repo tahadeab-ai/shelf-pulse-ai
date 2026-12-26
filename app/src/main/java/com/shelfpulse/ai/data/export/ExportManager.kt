@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.shelfpulse.ai.R
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.domain.model.InventorySession
 import com.shelfpulse.ai.domain.model.MANUAL_SNAP_MODE
@@ -18,10 +19,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+internal class MissingProofPhotoException : IOException("No readable photo is available for this session")
 
 object ExportManager {
 
@@ -269,20 +273,32 @@ object ExportManager {
         session: InventorySession,
         records: List<ShelfScanRecord>
     ): Uri {
+        // A JPEG export must never substitute a CSV (or claim visual proof).
         val baseBmp = bitmap ?: SessionPhotoStore.loadPhoto(session.photoPath)
-        if (baseBmp == null) {
-            return exportCsv(context, session, records)
+            ?: throw MissingProofPhotoException()
+        try {
+            val workingBitmap = createAnnotatedBitmap(baseBmp, session, records)
+            try {
+                val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                // Unique file avoids deleting or replacing another in-flight share.
+                val file = File.createTempFile("shelfpulse_session_${session.id}_proof_", ".jpg", exportsDir)
+                try {
+                    FileOutputStream(file).use { out ->
+                        if (!workingBitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)) {
+                            throw IOException("JPEG encoding failed")
+                        }
+                    }
+                    return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                } catch (e: Exception) {
+                    file.delete()
+                    throw e
+                }
+            } finally {
+                workingBitmap.recycle()
+            }
+        } finally {
+            if (bitmap == null) baseBmp.recycle()
         }
-        val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(exportsDir, "shelfpulse_session_${session.id}_proof.jpg")
-
-        val workingBitmap = createAnnotatedBitmap(baseBmp, session, records)
-
-        FileOutputStream(file).use { out ->
-            workingBitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
-        }
-
-        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
 
     fun exportPdfReport(
@@ -443,7 +459,8 @@ object ExportManager {
             canvas.drawBitmap(imageToEmbed, srcRect, dstRect, null)
             curY += destH + 18f
         } else {
-            curY += 15f
+            canvas.drawText(context.getString(R.string.export_pdf_photo_absent), 30f, curY, labelPaint)
+            curY += 20f
         }
 
         // Operator Notes

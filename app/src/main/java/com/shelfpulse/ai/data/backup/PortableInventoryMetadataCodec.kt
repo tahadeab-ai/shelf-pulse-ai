@@ -39,7 +39,9 @@ internal object PortableInventoryMetadataCodec {
         }
         DataOutputStream(bounded).use { out ->
             out.writeInt(MAGIC)
-            out.writeInt(snapshot.version)
+            // Re-exporting a legacy experimental manual-v1 graph must never
+            // recreate a frame an older reader can silently mislabel.
+            out.writeInt(PortableInventorySnapshot.canonicalVersion(snapshot.sessions))
             out.writeInt(snapshot.sessions.size)
             snapshot.sessions.forEach { s ->
                 out.writeLong(s.id)
@@ -100,7 +102,7 @@ internal object PortableInventoryMetadataCodec {
             return DataInputStream(ByteArrayInputStream(frame)).use { input ->
                 require(input.readInt() == MAGIC) { "Invalid backup metadata" }
                 val version = input.readInt()
-                require(version == PortableInventorySnapshot.VERSION) { "Unsupported backup version" }
+                require(PortableInventorySnapshot.isSupportedVersion(version)) { "Unsupported backup version" }
                 val sessions = List(input.count(PortableInventorySnapshot.MAX_SESSIONS, 62)) {
                     PortableSession(
                         id = input.readLong(), timestamp = input.readLong(),
