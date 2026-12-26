@@ -15,13 +15,29 @@ import com.shelfpulse.ai.R
 import com.shelfpulse.ai.update.AppUpdater
 import com.shelfpulse.ai.update.AppUpdater.Phase
 
+private val otaBusyPhases = setOf(Phase.CHECKING, Phase.DOWNLOADING, Phase.VERIFYING)
+
+internal fun otaCanReleaseSelection(status: AppUpdater.Status): Boolean =
+    status.cached && status.handedOff && status.phase !in otaBusyPhases && status.phase != Phase.CLEANUP_FAILED
+
+internal enum class OtaInstallControl { OPEN_INSTALLER, OPEN_SETTINGS, VERIFY_AGAIN }
+
+internal fun otaInstallControls(status: AppUpdater.Status): List<OtaInstallControl> = when {
+    status.phase in otaBusyPhases || status.phase == Phase.CLEANUP_FAILED -> emptyList()
+    status.phase == Phase.INSTALL_READY -> listOf(OtaInstallControl.OPEN_INSTALLER, OtaInstallControl.VERIFY_AGAIN)
+    status.phase == Phase.PERMISSION -> listOf(OtaInstallControl.OPEN_SETTINGS, OtaInstallControl.VERIFY_AGAIN)
+    status.cached -> listOf(OtaInstallControl.VERIFY_AGAIN)
+    else -> emptyList()
+}
+
 @Composable
 internal fun UpdateDialog(updater: AppUpdater, activity: Activity, visible: Boolean, onClose: () -> Unit) {
     if (!visible) return
     val status by updater.state.collectAsState()
     val phase = status.phase
     val autoCheck by updater.autoCheckEnabled.collectAsState()
-    val busy = phase in listOf(Phase.CHECKING, Phase.DOWNLOADING, Phase.VERIFYING)
+    val busy = phase in otaBusyPhases
+    val installControls = otaInstallControls(status)
     Dialog(onDismissRequest = { if (!busy) onClose() },
         properties = DialogProperties(dismissOnBackPress = !busy, dismissOnClickOutside = !busy)) {
         Surface(shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.fillMaxWidth()) {
@@ -45,7 +61,7 @@ internal fun UpdateDialog(updater: AppUpdater, activity: Activity, visible: Bool
                     Phase.INSTALL_READY -> R.string.ota_install_ready
                     Phase.INSTALLER_OPENED -> R.string.ota_installer_opened
                     Phase.INSTALLER_UNAVAILABLE -> R.string.ota_installer_unavailable
-                    Phase.PROTECTED -> R.string.ota_handoff_protected
+                    Phase.PROTECTED -> if (status.cached) R.string.ota_handoff_protected else R.string.ota_cache_limit_recovery
                     Phase.CLEANUP_FAILED -> R.string.ota_cleanup_failed
                     Phase.CANCELLED -> R.string.ota_cancelled
                     Phase.WIFI_REQUIRED -> R.string.ota_wifi_required
@@ -68,22 +84,27 @@ internal fun UpdateDialog(updater: AppUpdater, activity: Activity, visible: Bool
                     if (status.handedOff) Text(stringResource(R.string.ota_handoff_protected))
                     when {
                         phase == Phase.CLEANUP_FAILED -> Unit
-                        phase == Phase.INSTALL_READY ->
-                            Button(onClick = { updater.openInstaller(activity) }, modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.ota_open_installer))
+                        installControls.isNotEmpty() -> installControls.forEachIndexed { index, control ->
+                            val label = when (control) {
+                                OtaInstallControl.OPEN_INSTALLER -> R.string.ota_open_installer
+                                OtaInstallControl.OPEN_SETTINGS -> R.string.ota_open_settings
+                                OtaInstallControl.VERIFY_AGAIN -> R.string.ota_verify_again
                             }
-                        phase == Phase.PERMISSION -> {
-                            Button(onClick = { updater.openPermissionSettings(activity) }, modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.ota_open_settings))
+                            val onClick: () -> Unit = when (control) {
+                                OtaInstallControl.OPEN_INSTALLER -> { { updater.openInstaller(activity) } }
+                                OtaInstallControl.OPEN_SETTINGS -> { { updater.openPermissionSettings(activity) } }
+                                OtaInstallControl.VERIFY_AGAIN -> { { updater.prepareInstall(activity) } }
                             }
-                            OutlinedButton(onClick = { updater.prepareInstall(activity) }, modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.ota_verify_again))
+                            if (index == 0) {
+                                Button(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(label))
+                                }
+                            } else {
+                                OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(label))
+                                }
                             }
                         }
-                        status.cached ->
-                            Button(onClick = { updater.prepareInstall(activity) }, modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.ota_verify_again))
-                            }
                         else -> {
                             if (status.release != null && phase in listOf(Phase.AVAILABLE, Phase.CANCELLED, Phase.WIFI_REQUIRED, Phase.FAILED)) {
                                 Button(onClick = updater::download, modifier = Modifier.fillMaxWidth()) {
@@ -93,6 +114,11 @@ internal fun UpdateDialog(updater: AppUpdater, activity: Activity, visible: Bool
                             OutlinedButton(onClick = updater::check, modifier = Modifier.fillMaxWidth()) {
                                 Text(stringResource(R.string.ota_check))
                             }
+                        }
+                    }
+                    if (otaCanReleaseSelection(status)) {
+                        OutlinedButton(onClick = updater::releaseSelectionAndCheck, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.ota_check_keep_handoff))
                         }
                     }
                     if (!status.handedOff || phase == Phase.CLEANUP_FAILED) {
