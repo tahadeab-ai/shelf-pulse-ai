@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -65,9 +66,11 @@ fun HistoryScreen(
     viewModel: HistoryViewModel,
     modifier: Modifier = Modifier,
     onBackup: (() -> Unit)? = null,
-    onUpdates: (() -> Unit)? = null
+    onUpdates: (() -> Unit)? = null,
+    onAppearance: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val palette = currentHistoryPalette()
     val sessions by viewModel.sessions.collectAsState()
     val syncGeneration by SyncPreferences.settingsGeneration.collectAsState()
     val queuedRevisions = sessions.filter { it.syncStatus == "QUEUED" }.map { it.id to it.syncRevision }
@@ -90,7 +93,7 @@ fun HistoryScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(Slate900),
+            .background(Color(palette.page.background)),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -104,7 +107,7 @@ fun HistoryScreen(
                     text = stringResource(R.string.history_title),
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.headlineMedium,
-                    color = Slate100,
+                    color = Color(palette.page.foreground),
                     fontWeight = FontWeight.Bold
                 )
 
@@ -112,18 +115,18 @@ fun HistoryScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    LanguageSwitcherTopBarButton()
+                    LanguageSwitcherTopBarButton(useHistoryPalette = true)
 
                     IconButton(
                         onClick = { showIntegrationsSheet = true },
                         modifier = Modifier
                             .size(40.dp)
-                            .background(Slate800, RoundedCornerShape(10.dp))
+                            .background(Color(palette.surface.background), RoundedCornerShape(10.dp))
                     ) {
                         Icon(
                             imageVector = Icons.Default.Settings,
                             contentDescription = stringResource(R.string.sheet_integrations_title),
-                            tint = Emerald400,
+                            tint = Color(palette.success.foreground),
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -134,22 +137,36 @@ fun HistoryScreen(
         item(key = "inventory-retention") {
             Text(
                 text = stringResource(R.string.inventory_local_retention),
-                color = Slate400,
+                color = Color(palette.mutedText),
                 style = MaterialTheme.typography.bodySmall
             )
         }
 
         if (onBackup != null) {
             item(key = "inventory-backup") {
-                OutlinedButton(onClick = onBackup, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = onBackup, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(palette.primaryAction.background)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.controlOutline))) {
                     Text(stringResource(R.string.backup_title))
+                }
+            }
+        }
+
+        if (onAppearance != null) {
+            item(key = "app-appearance") {
+                OutlinedButton(onClick = onAppearance, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(palette.primaryAction.background)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.controlOutline))) {
+                    Text(stringResource(R.string.appearance_title))
                 }
             }
         }
 
         if (onUpdates != null) {
             item(key = "app-updates") {
-                OutlinedButton(onClick = onUpdates, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = onUpdates, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(palette.primaryAction.background)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.controlOutline))) {
                     Text(stringResource(R.string.ota_title))
                 }
             }
@@ -170,12 +187,12 @@ fun HistoryScreen(
                         Icon(
                             imageVector = Icons.Default.Inventory2,
                             contentDescription = null,
-                            tint = Slate600,
+                            tint = Color(palette.controlOutline),
                             modifier = Modifier.size(64.dp)
                         )
                         Text(
                             text = stringResource(R.string.txt_no_records),
-                            color = Slate400,
+                            color = Color(palette.mutedText),
                             fontSize = 14.sp
                         )
                     }
@@ -207,6 +224,9 @@ fun HistoryScreen(
         }
     }
 
+    // These dialogs contain legacy dark controls, image overlays or sync
+    // forms. Preserve their entire previous appearance and content color.
+    LegacyShelfPulseContent {
     pendingSettlement?.let { (session, recipient) ->
         val unknown = recipient.connectionId == null
         var unknownAcknowledged by remember(session.id, session.syncRevision, recipient) { mutableStateOf(false) }
@@ -460,6 +480,7 @@ fun HistoryScreen(
             onTestConnection = { config, callback -> viewModel.testConnection(context, draft.generation, config, callback) }
         )
     }
+    }
 }
 
 @Composable
@@ -543,10 +564,12 @@ private fun SessionCard(
     onSettleRecipient: (UncertainSyncRecipient) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = currentHistoryPalette()
     val dateFormat = SimpleDateFormat("MMM dd, yyyy • HH:mm", Locale.getDefault())
     val formattedDate = dateFormat.format(Date(session.timestamp))
     var showPreviousDelivery by remember(session.id) { mutableStateOf(false) }
     if (showPreviousDelivery) {
+        LegacyShelfPulseContent {
         AlertDialog(
             onDismissRequest = { showPreviousDelivery = false },
             title = { Text(stringResource(if (session.unresolvedSyncRecipients.isNotEmpty()) R.string.sync_unresolved_history else R.string.sync_settle_history_title)) },
@@ -572,12 +595,13 @@ private fun SessionCard(
             } },
             confirmButton = { TextButton(onClick = { showPreviousDelivery = false }) { Text(stringResource(android.R.string.ok)) } }
         )
+        }
     }
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = Slate800),
+        colors = CardDefaults.cardColors(containerColor = Color(palette.surface.background)),
         shape = RoundedCornerShape(16.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Slate700),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.controlOutline)),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -593,13 +617,13 @@ private fun SessionCard(
                         Text(
                             text = session.shelfLocation,
                             style = MaterialTheme.typography.titleMedium,
-                            color = Slate100,
+                            color = Color(palette.surface.foreground),
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = formattedDate,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Slate400,
+                            color = Color(palette.mutedText),
                             fontSize = 12.sp
                         )
                     }
@@ -607,20 +631,23 @@ private fun SessionCard(
                 val badges: @Composable () -> Unit = {
                     HistoryBadgeGroup(compact, 6.dp) {
                         // Sync Status Pill
-                        val (syncColor, syncBg, syncText) = when (session.syncStatus) {
-                            "SYNCED" -> Triple(Emerald400, Emerald500.copy(alpha = 0.15f), stringResource(R.string.sync_status_synced))
-                            "QUEUED" -> Triple(Amber400, Amber500.copy(alpha = 0.15f), stringResource(R.string.sync_status_queued))
-                            "FAILED" -> Triple(Rose500, Rose500.copy(alpha = 0.15f), stringResource(R.string.sync_status_failed))
-                            "HELD" -> Triple(Amber400, Amber500.copy(alpha = 0.15f), stringResource(R.string.sync_status_held))
-                            "SENDING" -> Triple(Amber400, Amber500.copy(alpha = 0.15f), stringResource(R.string.sync_status_sending))
-                            "UNCERTAIN" -> Triple(Rose500, Rose500.copy(alpha = 0.15f), stringResource(R.string.sync_status_uncertain))
-                            else -> Triple(Slate400, Slate700, stringResource(R.string.sync_status_local))
-                        }
+                        val syncTone = palette.historySyncStatus(session.syncStatus)
+                        val syncColor = Color(syncTone.foreground)
+                        val syncBg = Color(syncTone.container)
+                        val syncText = stringResource(when (session.syncStatus) {
+                            "SYNCED" -> R.string.sync_status_synced
+                            "QUEUED" -> R.string.sync_status_queued
+                            "FAILED" -> R.string.sync_status_failed
+                            "HELD" -> R.string.sync_status_held
+                            "SENDING" -> R.string.sync_status_sending
+                            "UNCERTAIN" -> R.string.sync_status_uncertain
+                            else -> R.string.sync_status_local
+                        })
 
                         Surface(
                             color = syncBg,
                             shape = RoundedCornerShape(8.dp),
-                            border = androidx.compose.foundation.BorderStroke(0.5.dp, syncColor.copy(alpha = 0.5f)),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, syncColor),
                             modifier = Modifier.clickable { onSyncClick() }
                         ) {
                             Row(
@@ -642,18 +669,18 @@ private fun SessionCard(
 
                         // Count Badge
                         Surface(
-                            color = Emerald500.copy(alpha = 0.15f),
+                            color = Color(palette.success.container),
                             shape = RoundedCornerShape(12.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500)
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.success.foreground))
                         ) {
                             val countText = if (session.depthMultiplier > 1) {
-                                "${session.totalCount} items (${session.frontFacings}×${session.depthMultiplier})"
+                                stringResource(R.string.history_items_with_depth, session.totalCount, session.frontFacings, session.depthMultiplier)
                             } else {
                                 stringResource(R.string.txt_items_counted, session.totalCount)
                             }
                             Text(
                                 text = countText,
-                                color = Emerald400,
+                                color = Color(palette.success.foreground),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -680,16 +707,16 @@ private fun SessionCard(
 
             if (session.unresolvedSyncRecipients.isNotEmpty() || session.syncSettlementCount > 0) {
                 TextButton(onClick = { showPreviousDelivery = true }) {
-                    Text(stringResource(if (session.unresolvedSyncRecipients.isNotEmpty()) R.string.sync_unresolved_history else R.string.sync_settle_history_title), color = if (session.unresolvedSyncRecipients.isNotEmpty()) Rose500 else Slate400)
+                    Text(stringResource(if (session.unresolvedSyncRecipients.isNotEmpty()) R.string.sync_unresolved_history else R.string.sync_settle_history_title), color = Color(if (session.unresolvedSyncRecipients.isNotEmpty()) palette.danger.foreground else palette.mutedText))
                 }
             }
 
             // SKU & Variance Row (if linked)
             if (!session.productName.isNullOrBlank()) {
                 Surface(
-                    color = Slate900.copy(alpha = 0.6f),
+                    color = Color(palette.raisedSurface.background),
                     shape = RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Slate700),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.controlOutline)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -702,14 +729,14 @@ private fun SessionCard(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = session.productName ?: "",
-                                color = Slate200,
+                                color = Color(palette.raisedSurface.foreground),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             if (!session.barcode.isNullOrBlank()) {
                                 Text(
                                     text = session.barcode ?: "",
-                                    color = Slate500,
+                                    color = Color(palette.mutedText),
                                     fontSize = 11.sp
                                 )
                             }
@@ -721,22 +748,13 @@ private fun SessionCard(
                         ) {
                             // Variance Chip
                             session.variance?.let { variance ->
-                                val (varColor, varBg, varText) = when {
-                                    variance > 0 -> Triple(
-                                        Emerald400,
-                                        Emerald500.copy(alpha = 0.15f),
-                                        stringResource(R.string.lbl_variance_surplus, variance)
-                                    )
-                                    variance < 0 -> Triple(
-                                        Rose500,
-                                        Rose500.copy(alpha = 0.15f),
-                                        stringResource(R.string.lbl_variance_shortage, variance)
-                                    )
-                                    else -> Triple(
-                                        Slate300,
-                                        Slate700,
-                                        stringResource(R.string.lbl_variance_match)
-                                    )
+                                val varianceTone = palette.historyVarianceStatus(variance)
+                                val varColor = Color(varianceTone.foreground)
+                                val varBg = Color(varianceTone.container)
+                                val varText = when {
+                                    variance > 0 -> stringResource(R.string.lbl_variance_surplus, variance)
+                                    variance < 0 -> stringResource(R.string.lbl_variance_shortage, variance)
+                                    else -> stringResource(R.string.lbl_variance_match)
                                 }
 
                                 Surface(
@@ -758,7 +776,7 @@ private fun SessionCard(
                             session.totalFinancialValue?.let { value ->
                                 Text(
                                     text = String.format(Locale.US, "$%.2f", value),
-                                    color = Cyan400,
+                                    color = Color(palette.info.foreground),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -780,7 +798,7 @@ private fun SessionCard(
                 thumbnailBitmap?.let { bmp ->
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Slate700),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.controlOutline)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(130.dp)
@@ -826,13 +844,13 @@ private fun SessionCard(
             if (session.operatorNotes.isNotBlank()) {
                 Text(
                     text = session.operatorNotes,
-                    color = Slate400,
+                    color = Color(palette.mutedText),
                     fontSize = 13.sp,
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
 
-            HorizontalDivider(color = Slate700)
+            HorizontalDivider(color = Color(palette.controlOutline))
 
             // Actions Row
             Row(
@@ -844,26 +862,27 @@ private fun SessionCard(
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = stringResource(R.string.history_delete_session),
-                        tint = Rose500,
+                        tint = Color(palette.danger.foreground),
                         modifier = Modifier.size(20.dp)
                     )
                 }
 
                 Button(
                     onClick = onExportClick,
-                    colors = ButtonDefaults.buttonColors(containerColor = Cyan500),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(palette.secondaryAction.background),
+                        contentColor = Color(palette.secondaryAction.foreground)),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Share,
                         contentDescription = null,
-                        tint = Slate900,
+                        tint = Color(palette.secondaryAction.foreground),
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = stringResource(R.string.btn_export_share),
-                        color = Slate900,
+                        color = Color(palette.secondaryAction.foreground),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -1194,6 +1213,7 @@ private fun StoreSummaryBar(
     onExportAllCsv: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = currentHistoryPalette()
     val totalUnits = remember(sessions) { totalAuditedUnits(sessions) }
     val totalFinancialValue = remember(sessions) {
         sessions.mapNotNull { it.totalFinancialValue }.sum()
@@ -1205,8 +1225,8 @@ private fun StoreSummaryBar(
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Slate800),
-        border = CardDefaults.outlinedCardBorder().copy(brush = androidx.compose.ui.graphics.SolidColor(Slate700))
+        colors = CardDefaults.cardColors(containerColor = Color(palette.surface.background)),
+        border = CardDefaults.outlinedCardBorder().copy(brush = androidx.compose.ui.graphics.SolidColor(Color(palette.controlOutline)))
     ) {
         BoxWithConstraints(
             Modifier
@@ -1220,13 +1240,13 @@ private fun StoreSummaryBar(
                     Column {
                         Text(
                             text = "${sessions.size}",
-                            color = Slate100,
+                            color = Color(palette.surface.foreground),
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
                         Text(
                             text = stringResource(R.string.lbl_sessions_count),
-                            color = Slate400,
+                            color = Color(palette.mutedText),
                             fontSize = 10.sp
                         )
                     }
@@ -1235,20 +1255,20 @@ private fun StoreSummaryBar(
                         modifier = Modifier
                             .width(1.dp)
                             .height(20.dp)
-                            .background(Slate700)
+                            .background(Color(palette.controlOutline))
                     )
 
                     // Total Units
                     Column {
                         Text(
                             text = String.format(Locale.US, "%,d", totalUnits),
-                            color = Emerald400,
+                            color = Color(palette.success.foreground),
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
                         Text(
                             text = stringResource(R.string.txt_units),
-                            color = Slate400,
+                            color = Color(palette.mutedText),
                             fontSize = 10.sp
                         )
                     }
@@ -1258,20 +1278,20 @@ private fun StoreSummaryBar(
                             modifier = Modifier
                                 .width(1.dp)
                                 .height(20.dp)
-                                .background(Slate700)
+                                .background(Color(palette.controlOutline))
                         )
 
                         // Total Value
                         Column {
                             Text(
                                 text = String.format(Locale.US, "$%,.2f", totalFinancialValue),
-                                color = Amber400,
+                                color = Color(palette.warning.foreground),
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp
                             )
                             Text(
                                 text = stringResource(R.string.lbl_total_value),
-                                color = Slate400,
+                                color = Color(palette.mutedText),
                                 fontSize = 10.sp
                             )
                         }
@@ -1283,8 +1303,8 @@ private fun StoreSummaryBar(
                     onClick = onExportAllCsv,
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = Emerald500.copy(alpha = 0.2f),
-                        contentColor = Emerald400
+                        containerColor = Color(palette.success.container),
+                        contentColor = Color(palette.success.foreground)
                     ),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) {

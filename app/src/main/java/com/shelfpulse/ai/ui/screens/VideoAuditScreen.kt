@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -18,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -43,6 +45,7 @@ fun VideoAuditScreen(
     modifier: Modifier = Modifier,
     allowNewScan: Boolean = true
 ) {
+    val palette = currentAdaptivePalette()
     val context = LocalContext.current
     val appContext = context.applicationContext
     val uiState by viewModel.uiState.collectAsState()
@@ -81,7 +84,7 @@ fun VideoAuditScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Slate900)
+            .background(Color(palette.page.background))
     ) {
         if (uiState.videoUri == null) {
             // Empty State: Select Video
@@ -94,9 +97,9 @@ fun VideoAuditScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Surface(
-                    color = Slate800,
+                    color = Color(palette.surface.background),
                     shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.5.dp, Slate700),
+                    border = BorderStroke(1.5.dp, Color(palette.controlOutline)),
                     modifier = Modifier.padding(8.dp)
                 ) {
                     Column(
@@ -107,32 +110,34 @@ fun VideoAuditScreen(
                         Icon(
                             imageVector = Icons.Default.Movie,
                             contentDescription = null,
-                            tint = Emerald400,
+                            tint = Color(palette.success.foreground),
                             modifier = Modifier.size(64.dp)
                         )
                         Text(
                             text = stringResource(R.string.video_audit_title),
-                            color = Slate100,
+                            color = Color(palette.surface.foreground),
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = stringResource(R.string.txt_select_video_prompt),
-                            color = Slate400,
+                            color = Color(palette.mutedText),
                             fontSize = 14.sp,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                         Button(
                             onClick = { launchVideoPicker() },
                             enabled = allowNewScan,
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(palette.primaryAction.background),
+                                contentColor = Color(palette.primaryAction.foreground),
+                                disabledContainerColor = Color(palette.raisedSurface.background),
+                                disabledContentColor = Color(palette.mutedText)),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Icon(Icons.Default.Upload, contentDescription = null, tint = Slate900)
+                            Icon(Icons.Default.Upload, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = stringResource(R.string.btn_import_video),
-                                color = Slate900,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -148,8 +153,11 @@ fun VideoAuditScreen(
                 val viewportHeight = maxHeight
                 val compact = maxWidth < 420.dp || viewportHeight < 420.dp ||
                     LocalDensity.current.fontScale >= 1.3f
+                // Only the dedicated compact panel adapts. Spacious controls overlay video and remain dark.
+                val panel = if (compact) palette else ShelfPulseThemeFoundation.dark
                 val preview: @Composable () -> Unit = {
-                    Box(Modifier.fillMaxSize()) {
+                    LegacyShelfPulseContent {
+                    Box(Modifier.fillMaxSize().background(Slate900)) {
                         val previewBitmap = uiState.currentPreviewBitmap
                         if (previewBitmap != null) {
                             Image(
@@ -208,12 +216,13 @@ fun VideoAuditScreen(
                         }
                     }
                 }
+                    }
                 val countBadge: @Composable () -> Unit = {
                     // Unique Products Tracked Badge
                     Surface(
-                        color = Slate900.copy(alpha = 0.9f),
+                        color = Color(panel.success.container),
                         shape = RoundedCornerShape(20.dp),
-                        border = BorderStroke(1.5.dp, Emerald500)
+                        border = BorderStroke(1.5.dp, Color(panel.success.foreground))
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -222,13 +231,13 @@ fun VideoAuditScreen(
                         ) {
                             Text(
                                 text = if (uiState.canSave) "${uiState.frontFacings}" else "—",
-                                color = Emerald400,
+                                color = Color(panel.success.foreground),
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = stringResource(R.string.txt_unique_products),
-                                color = Slate100,
+                                color = Color(panel.success.foreground),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -239,15 +248,16 @@ fun VideoAuditScreen(
                     // Compact Depth Stepper
                     CompactDepthStepper(
                         depth = uiState.depthMultiplier,
-                        onDepthChange = { viewModel.setDepthMultiplier(it) }
+                        onDepthChange = { viewModel.setDepthMultiplier(it) },
+                        useAdaptivePalette = compact
                     )
                 }
                 val liveBadge: @Composable () -> Unit = {
                     // Live Frame Detections Badge
                     Surface(
-                        color = Slate900.copy(alpha = 0.9f),
+                        color = Color(panel.info.container),
                         shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, Cyan400)
+                        border = BorderStroke(1.dp, Color(panel.info.foreground))
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -256,13 +266,13 @@ fun VideoAuditScreen(
                         ) {
                             Text(
                                 text = "${uiState.currentDetections.size}",
-                                color = Cyan400,
+                                color = Color(panel.info.foreground),
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = stringResource(R.string.txt_live_frame, uiState.currentDetections.size),
-                                color = Slate300,
+                                color = Color(panel.info.foreground),
                                 fontSize = 11.sp
                             )
                         }
@@ -271,11 +281,11 @@ fun VideoAuditScreen(
                 val resolutionControl: @Composable () -> Unit = {
                     // Resolution Toggle Button [320px Fast | 640px HD]
                     Surface(
-                        color = if (uiState.targetResolution == 640) Emerald500.copy(alpha = 0.2f) else Slate800,
+                        color = Color(if (uiState.targetResolution == 640) panel.success.container else panel.surface.background),
                         shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(
                             1.dp,
-                            if (uiState.targetResolution == 640) Emerald500 else Slate600
+                            Color(panel.controlOutline)
                         ),
                         modifier = Modifier.clickable(enabled = allowNewScan && !uiState.isAuditing) {
                             if (allowNewScan && !uiState.isAuditing) {
@@ -285,7 +295,7 @@ fun VideoAuditScreen(
                     ) {
                         Text(
                             text = if (uiState.targetResolution == 640) stringResource(R.string.res_640_hd) else stringResource(R.string.res_320_fast),
-                            color = if (uiState.targetResolution == 640) Emerald400 else Slate300,
+                            color = Color(if (uiState.targetResolution == 640) panel.success.foreground else panel.surface.foreground),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -295,9 +305,9 @@ fun VideoAuditScreen(
                 val skuControl: @Composable () -> Unit = {
                     if (uiState.linkedBarcode != null) {
                         Surface(
-                            color = Slate800.copy(alpha = 0.9f),
+                            color = Color(panel.surface.background),
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, Emerald500),
+                            border = BorderStroke(1.dp, Color(panel.controlOutline)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -314,10 +324,10 @@ fun VideoAuditScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(Icons.Default.QrCode, contentDescription = null,
-                                        tint = Emerald400, modifier = Modifier.size(16.dp))
+                                        tint = Color(panel.success.foreground), modifier = Modifier.size(16.dp))
                                     Text(
                                         text = "${uiState.linkedProductName ?: uiState.linkedBarcode} (${uiState.linkedBarcode})",
-                                        color = Emerald400,
+                                        color = Color(panel.success.foreground),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.weight(1f)
@@ -331,7 +341,7 @@ fun VideoAuditScreen(
                                 ) {
                                     Icon(Icons.Default.Close,
                                         contentDescription = stringResource(R.string.scan_clear_linked_sku),
-                                        tint = Slate400, modifier = Modifier.size(18.dp))
+                                        tint = Color(panel.mutedText), modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -339,16 +349,16 @@ fun VideoAuditScreen(
                         OutlinedButton(
                             onClick = { showBarcodeSheet = true },
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate300),
-                            border = BorderStroke(1.dp, Slate700),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(panel.page.background), contentColor = Color(panel.page.foreground)),
+                            border = BorderStroke(1.dp, Color(panel.controlOutline)),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Icon(Icons.Default.QrCodeScanner, contentDescription = null,
-                                tint = Cyan400, modifier = Modifier.size(16.dp))
+                                tint = Color(panel.info.foreground), modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(text = stringResource(R.string.btn_link_barcode_sku),
-                                fontSize = 12.sp, color = Slate200)
+                                fontSize = 12.sp, color = Color(panel.page.foreground))
                         }
                     }
                 }
@@ -363,23 +373,32 @@ fun VideoAuditScreen(
                             modifier = Modifier
                                 .fillMaxWidth(0.85f)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(Slate800.copy(alpha = 0.85f))
+                                .background(Color(panel.surface.background))
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            LinearProgressIndicator(
-                                progress = { progress.coerceIn(0f, 1f) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp)),
-                                color = Emerald500,
-                                trackColor = Slate700
-                            )
+                            // Keep the unfilled track distinct from both the fill and its
+                            // surrounding surface. The outline defines the full progress extent;
+                            // the numeric sample label remains the non-color progress cue.
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .border(1.dp, Color(panel.controlOutline), RoundedCornerShape(4.dp))
+                                    .padding(1.dp)
+                            ) {
+                                LinearProgressIndicator(
+                                    progress = { progress.coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp)),
+                                    color = Color(panel.primaryAction.background),
+                                    trackColor = Color(panel.raisedSurface.background)
+                                )
+                            }
                             Text(
                                 text = stringResource(R.string.video_audit_sample_progress, uiState.currentFrame, uiState.totalFrames),
-                                color = Slate400,
+                                color = Color(panel.mutedText),
                                 fontSize = 11.sp
                             )
                         }
@@ -393,17 +412,24 @@ fun VideoAuditScreen(
                         else -> null
                     }
                     statusText?.let {
-                        Text(text = stringResource(it), color = Slate100, fontSize = 12.sp)
+                        val status = when (uiState.auditStatus) {
+                            VideoAuditStatus.FAILED -> panel.danger
+                            VideoAuditStatus.CANCELLED, VideoAuditStatus.PARTIAL -> panel.warning
+                            else -> panel.info
+                        }
+                        Text(text = stringResource(it), color = Color(status.foreground), fontSize = 12.sp,
+                            modifier = Modifier.background(Color(status.container), RoundedCornerShape(8.dp)).padding(6.dp))
                     }
 
                     if (uiState.isAuditing) {
-                        TelemetryChip(telemetry = uiState.telemetry)
+                        LegacyShelfPulseContent { TelemetryChip(telemetry = uiState.telemetry) }
                     }
                     if (uiState.committedEarlierSnapshot || uiState.saveFailed) {
                         Text(
                             text = stringResource(if (uiState.saveFailed) R.string.review_save_failed else R.string.review_previous_snapshot_warning),
-                            color = if (uiState.saveFailed) MaterialTheme.colorScheme.error else Slate200,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                            color = Color(if (uiState.saveFailed) panel.danger.foreground else panel.warning.foreground),
+                            modifier = Modifier.fillMaxWidth().background(Color(if (uiState.saveFailed) panel.danger.container else panel.warning.container))
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
                             fontSize = 12.sp
                         )
                     }
@@ -412,15 +438,15 @@ fun VideoAuditScreen(
                     if (uiState.isAuditing) {
                         Button(
                             onClick = { viewModel.cancelAudit() },
-                            colors = ButtonDefaults.buttonColors(containerColor = Rose600),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(panel.danger.container),
+                                contentColor = Color(panel.danger.foreground)),
                             shape = RoundedCornerShape(12.dp),
                             modifier = buttonModifier
                         ) {
-                            Icon(Icons.Default.Stop, contentDescription = null, tint = Slate100)
+                            Icon(Icons.Default.Stop, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = stringResource(R.string.btn_cancel_audit),
-                                color = Slate100,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -429,7 +455,9 @@ fun VideoAuditScreen(
                         OutlinedButton(
                             onClick = { launchVideoPicker() },
                             enabled = allowNewScan,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate100),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(panel.page.foreground),
+                                disabledContentColor = Color(panel.mutedText)),
+                            border = BorderStroke(1.dp, Color(panel.controlOutline)),
                             shape = RoundedCornerShape(12.dp),
                             modifier = buttonModifier
                         ) {
@@ -443,15 +471,17 @@ fun VideoAuditScreen(
                             Button(
                                 onClick = { viewModel.startAudit(context) },
                                 enabled = allowNewScan && uiState.canStart,
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(panel.primaryAction.background),
+                                    contentColor = Color(panel.primaryAction.foreground),
+                                    disabledContainerColor = Color(panel.raisedSurface.background),
+                                    disabledContentColor = Color(panel.mutedText)),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = buttonModifier
                             ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Slate900, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = stringResource(R.string.btn_start_audit),
-                                    color = Slate900,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
                                 )
@@ -461,11 +491,14 @@ fun VideoAuditScreen(
                             Button(
                                 onClick = { showSaveDialog = true },
                                 enabled = uiState.canCommitReview && !isSavingDraft,
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(panel.primaryAction.background),
+                                    contentColor = Color(panel.primaryAction.foreground),
+                                    disabledContainerColor = Color(panel.raisedSurface.background),
+                                    disabledContentColor = Color(panel.mutedText)),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = buttonModifier
                             ) {
-                                Icon(Icons.Default.Save, contentDescription = null, tint = Slate900, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = stringResource(when {
@@ -473,7 +506,6 @@ fun VideoAuditScreen(
                                     uiState.lastSavedSessionId != null -> R.string.review_already_saved
                                     else -> R.string.btn_save_session
                                 }),
-                                    color = Slate900,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
                                 )
@@ -482,7 +514,7 @@ fun VideoAuditScreen(
                     }
                 }
                 val compactControls: @Composable (Modifier) -> Unit = { panelModifier ->
-                    Column(panelModifier.background(Slate900)) {
+                    Column(panelModifier.background(Color(panel.page.background))) {
                         Column(
                             modifier = Modifier.weight(1f).fillMaxWidth()
                                 .verticalScroll(rememberScrollState())
@@ -492,12 +524,12 @@ fun VideoAuditScreen(
                             skuControl()
                             if (!uiState.isAuditing) actionButtons(Modifier.fillMaxWidth())
                             if (uiState.currentPreviewBitmap == null) {
-                                Text(stringResource(R.string.txt_video_ready), color = Slate300,
+                                Text(stringResource(R.string.txt_video_ready), color = Color(panel.page.foreground),
                                     fontSize = 16.sp, fontWeight = FontWeight.Medium)
                                 Text(String.format(java.util.Locale.US,
                                     stringResource(R.string.txt_video_duration),
                                     uiState.videoDurationMs / 1000f, uiState.totalFrames),
-                                    color = Slate400, fontSize = 13.sp)
+                                    color = Color(panel.mutedText), fontSize = 13.sp)
                             }
                             countBadge()
                             depthControl()
@@ -533,6 +565,7 @@ fun VideoAuditScreen(
                         }
                     }
                 } else {
+                    LegacyShelfPulseContent {
                     preview()
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(16.dp)
@@ -563,11 +596,13 @@ fun VideoAuditScreen(
                     ) {
                         actionButtons(Modifier.weight(1f))
                     }
+                    }
                 }
             }
         }
 
-        // Save Completed Video Audit Session Dialog
+        // Save and SKU dialogs retain their original dark theme.
+        LegacyShelfPulseContent {
         if (showSaveDialog && uiState.canSave) {
             AlertDialog(
                 onDismissRequest = { showSaveDialog = false },
@@ -768,6 +803,7 @@ fun VideoAuditScreen(
                     showBarcodeSheet = false
                 }
             )
+        }
         }
     }
 }

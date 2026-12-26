@@ -307,4 +307,11 @@
     <string name="ota_retained_unavailable">No retained update could be safely selected. No protected file was removed. Check for updates again or use the official newer signed Android release if needed.</string>
     <string name="ota_cache_limit_recovery">Protected update files remain. Find and verify a previously retained update, or complete installation in Android, then check again. If needed, obtain a newer stable Android APK from the official GitHub release, verify its SHA-256 and signing certificate, and install over this app without uninstalling or clearing data. Reopen, check again, and discard only files the app can safely remove. Contact support if protected files still remain.</string>
     <string name="ota_cleanup_failed">Update cleanup is incomplete. Discard unprotected cached files before starting another operation.</string>
+    <string name="appearance_title">Appearance</string>
+    <string name="appearance_partial_scope">This preference changes navigation, settings, startup screens, History, Snap &amp; Verify result controls, dedicated Video Audit controls, and Live Scan waiting and retired review screens. Live camera HUD, image views, over-video controls, and legacy dialogs intentionally remain dark.</string>
+    <string name="appearance_dark">Dark</string>
+    <string name="appearance_light">Light</string>
+    <string name="appearance_system">Follow system</string>
+    <string name="appearance_save_failed">Appearance could not be saved. Try again.</string>
+    <string name="history_items_with_depth">%1$d items (%2$d×%3$d)</string>
 </resources>

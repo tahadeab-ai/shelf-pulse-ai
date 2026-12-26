@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -21,12 +22,14 @@ fun CompactDepthStepper(
     depth: Int,
     onDepthChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    useAdaptivePalette: Boolean = false
 ) {
+    val palette = if (useAdaptivePalette) currentAdaptivePalette() else null
     Surface(
-        color = Slate800,
+        color = palette?.let { Color(it.surface.background) } ?: Slate800,
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, Slate700),
+        border = BorderStroke(1.dp, palette?.let { Color(it.controlOutline) } ?: Slate700),
         modifier = modifier
     ) {
         Row(
@@ -42,14 +45,15 @@ fun CompactDepthStepper(
                 Icon(
                     imageVector = Icons.Default.Remove,
                     contentDescription = "Decrease Depth",
-                    tint = if (depth > 1) Emerald400 else Slate600,
+                    tint = palette?.let { Color(if (enabled && depth > 1) it.success.foreground else it.mutedText) }
+                        ?: if (depth > 1) Emerald400 else Slate600,
                     modifier = Modifier.size(16.dp)
                 )
             }
 
             Text(
                 text = stringResource(R.string.depth_stepper, depth),
-                color = Slate100,
+                color = palette?.let { Color(it.surface.foreground) } ?: Slate100,
                 fontSize = 12.sp
             )
 
@@ -61,7 +65,8 @@ fun CompactDepthStepper(
                 Icon(
                     imageVector = Icons.Default.Add,
                     contentDescription = "Increase Depth",
-                    tint = if (depth < 20) Emerald400 else Slate600,
+                    tint = palette?.let { Color(if (enabled && depth < 20) it.success.foreground else it.mutedText) }
+                        ?: if (depth < 20) Emerald400 else Slate600,
                     modifier = Modifier.size(16.dp)
                 )
             }
