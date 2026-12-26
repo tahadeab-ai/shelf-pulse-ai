@@ -1,0 +1,71 @@
+name: Manual prerelease ZIP collision diagnosis (unsigned only)
+on:
+  push:
+    branches: [test/cloud-manual-prerelease-zip-diagnostic]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tahadeab-ai/shelf-pulse-ai'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Prove exact packaging candidate and no application changes
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = ad919799a612a41dd602a09429f38c6ea5d374a2
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 4b4b3d9ad808fb52bf3c3bf5ad3a7edeb807a5cd
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)" = .github/workflows/model-free-manual-prerelease-zip-diagnostic.yml
+          git diff --exit-code HEAD^ HEAD -- app scripts docs .github/workflows/android-manual-prerelease-packaging.yml
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          cache-read-only: true
+      - name: Compile exact model-free unsigned APK (native dependencies only)
+        run: |
+          set -euo pipefail
+          test -z "$(find app/src/main/assets -type f ! -name .gitkeep -print)"
+          bash scripts/fetch_native_deps.sh
+          bash gradlew assembleRelease -PmodelFree=true -PotaUnsigned=true --stacktrace
+          test -z "$(find app/src/main/assets -type f ! -name .gitkeep -print)"
+      - name: Diagnose only colliding member paths and resource-table references
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          if "$sdk/apksigner" verify "$apk"; then echo "Unexpected signed APK"; exit 1; fi
+          python - "$apk" "$sdk/aapt2" <<'PY'
+          import collections, json, subprocess, sys, zipfile
+          apk, aapt2 = sys.argv[1:]
+          with zipfile.ZipFile(apk) as archive:
+              groups = collections.defaultdict(list)
+              for info in archive.infolist():
+                  groups[info.filename.removesuffix("/").casefold()].append(info)
+              collisions = [members for members in groups.values() if len(members) > 1]
+              assert collisions, "No collision reproduced; do not relax verifier"
+              resources = subprocess.run([aapt2, "dump", "resources", apk], check=True,
+                                         text=True, stdout=subprocess.PIPE).stdout.splitlines()
+              for members in collisions:
+                  names = [i.filename for i in members]
+                  exact = len(names) != len(set(names))
+                  stems = [n.removesuffix("/") for n in names]
+                  stem_duplicate = len(stems) != len(set(stems))
+                  print("ZIP_COLLISION_GROUP", json.dumps({"names": names,
+                      "exact_duplicate": exact, "exact_stem_duplicate": stem_duplicate,
+                      "all_files": all(not i.is_dir() for i in members),
+                      "all_res": all(n.startswith("res/") for n in names)}, ensure_ascii=False))
+                  for name in names:
+                      refs = [line.strip() for line in resources if name in line]
+                      print("ZIP_COLLISION_RESOURCE_TABLE_REFERENCE", json.dumps(
+                          {"name": name, "referenceCount": len(refs), "examples": refs[:2]}, ensure_ascii=False))
+              print("ZIP_COLLISION_GROUP_COUNT", len(collisions))
+          PY
+          test ! -e manual-output
+          echo MANUAL_PRE_RELEASE_DIAGNOSTIC_NO_SIGN_OR_ARTIFACT_UPLOAD
