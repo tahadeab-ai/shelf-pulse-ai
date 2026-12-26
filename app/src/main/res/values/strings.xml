@@ -77,13 +77,18 @@
 
     <!-- Barcode & SKU Linking -->
     <string name="sheet_barcode_title">Link Barcode / SKU</string>
-    <string name="sheet_barcode_subtitle">Scan barcode or lookup online via Open Food Facts</string>
+    <string name="sheet_barcode_subtitle">Scan or enter a local SKU. Online lookup sends only the barcode to Open Food Facts.</string>
     <string name="btn_toggle_camera">Toggle Camera Scanner</string>
     <string name="lbl_barcode_sku">Barcode / EAN / UPC</string>
     <string name="btn_lookup_online">Lookup Online</string>
     <string name="msg_barcode_detected">Barcode detected: %1$s</string>
+    <string name="msg_lookup_in_progress">Looking up product details. Wait for the result or edit the barcode or name to enter details manually.</string>
     <string name="msg_product_found">Found: %1$s</string>
-    <string name="msg_product_not_found">Product not found on Open Food Facts</string>
+    <string name="msg_product_not_found">Product not found on Open Food Facts. Enter its details manually.</string>
+    <string name="msg_lookup_invalid_barcode">Online lookup requires 1–14 digits (0–9). You can still save any local SKU manually.</string>
+    <string name="msg_lookup_busy">A previous lookup is still finishing. Try again shortly or enter details manually.</string>
+    <string name="msg_lookup_invalid_response">The online result could not be verified. Enter details manually or try again.</string>
+    <string name="msg_lookup_unavailable">Online lookup is unavailable. Check your connection or enter details manually.</string>
     <string name="lbl_product_name">Product Name</string>
     <string name="lbl_product_brand">Brand (Optional)</string>
     <string name="lbl_expected_stock">Expected Stock</string>
