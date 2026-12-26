@@ -7,6 +7,7 @@
 - **Target Hardware:** Android ARM64 (`arm64-v8a`) mobile edge devices (CPU NEON + Vulkan Compute GPU)
 - **Inference Engine:** Tencent `ncnn` (v20241226) with zero-copy JNI direct byte buffer bindings
 - **Exported Model License:** Not verified for the exact NCNN files distributed under `models-v1.1.0`. Do not assume that the repository's source-code license applies to those files.
+- **Model repository:** [tahadhiab/shelf-pulse-ai](https://huggingface.co/tahadhiab/shelf-pulse-ai). Hosting or downloading files does not establish redistribution rights.
 
 ### Provenance & Redistribution
 The documented training recipe references Ultralytics YOLO11 and SKU-110K. [Ultralytics states AGPL-3.0 as the default for its trained models](https://www.ultralytics.com/license); the [SKU-110K maintainers state that the dataset is for academic, non-commercial use](https://github.com/eg4000/SKU110K_CVPR19#dataset). These are upstream terms, not a determination of the license of the exact exported files. Hosting the files in a GitHub Release does not establish redistribution rights. Before distributing a new APK containing weights or publishing the files separately, record the exact base checkpoint, training data, export recipe, file checksums, and applicable licenses or grants.
@@ -67,12 +68,12 @@ The script places weights into `app/src/main/assets/models/model.ncnn.{param,bin
                                          │
                  ┌───────────────────────┴──────────────────────┐
                  │                                              │
-         [Live Scan 30 FPS]                           [Snap & Verify]
+         [Live Scan]                                  [Snap & Verify]
                  │                                              │
          320px Direct Detect                           Select Inference Mode
                  │                                      /        |        \
-          Vulkan GPU Engine                       Single 640px SAHI 2x2  SAHI 3x3 Ultra
-         (15.9ms / 29.3 FPS)                         (~95ms)    (5 passes) (10 passes)
+          CPU / Vulkan Engine                     Single 640px SAHI 2x2  SAHI 3x3 Ultra
+         (device dependent)                       (1 pass)     (5 passes) (10 passes)
                  │                                      │        |        /
                  │                                      │     Geometric Filter
                  │                                      │        |        /
@@ -85,10 +86,10 @@ The script places weights into `app/src/main/assets/models/model.ncnn.{param,bin
                              Interactive Bounding Box Canvas
 ```
 
-1. **320px Live Scan:** Optimized for continuous viewfinder scanning. Downsamples input frames to 320px for peak Vulkan GPU throughput (~15.9 ms inference), enabling fluid 30 FPS real-time feedback.
-2. **640px Single Scan:** Balanced mode for normal shelf displays (10–50 items), providing sub-100ms response time with high localization precision.
-3. **SAHI 2x2 Tiled High-Resolution Scan:** Splits high-resolution captures into four overlapping 640x640 windows + 1 global overview, processes each tile through the NCNN engine, maps coordinates back to root image space, and merges duplicate cross-tile detections using Global NMS. Ideal for dense retail displays (50–150 items).
-4. **SAHI 3x3 Ultra Tiling (v2.3.0):** Deconstructs high-resolution images into 9 overlapping tiles (20% overlap) + 1 global overview pass (10 passes total) with geometric false-positive filtering. Designed for ultra-dense warehouse racking and supermarket aisles containing 150+ small items.
+1. **320px Live Scan:** Downsamples input frames to 320px for continuous viewfinder scanning using supported CPU or Vulkan backends. Throughput depends on device and backend; current physical-device performance has not been verified.
+2. **640px Single Scan:** A full-frame pass for ordinary shelf displays; current latency and full-package localization accuracy are not established.
+3. **SAHI 2x2 Tiled High-Resolution Scan:** Splits high-resolution captures into four overlapping 640x640 windows + 1 global overview, processes each tile through the NCNN engine, maps coordinates back to root image space, and merges duplicate cross-tile detections using Global NMS. Intended for dense retail displays; the extra passes may increase latency without improving correct detections.
+4. **SAHI 3x3 Ultra Tiling (v2.3.0):** Deconstructs high-resolution images into 9 overlapping tiles (20% overlap) + 1 global overview pass (10 passes total) with geometric false-positive filtering. Intended for dense shelves with small items, but no guaranteed accuracy or capacity follows from the tiling configuration.
 
 ---
 
@@ -111,7 +112,7 @@ For upgrading weights or tailoring to custom retail SKUs, the repository include
 ## Performance Benchmarks (Samsung SM-N970U)
 
 > [!NOTE]
-> These are historical measurements reported for a Samsung Galaxy Note 10 (SM-N970U, Android 12) prior to v2.0.1+. They were not reverified for the current branch or by release preflight.
+> These are historical measurements reported for a Samsung Galaxy Note 10 (SM-N970U, Android 12) prior to v2.0.1+. They were not reverified for the current branch or by release preflight. They differ from the separately reported historical measurements in the README; the original logs/configuration are not established here, so these figures must not be merged or used to select a faster backend. No current device FPS claim is made.
 
 | Engine Mode | Input Dimension | Inference Time | Total Frame Latency | Effective FPS |
 | :--- | :--- | :--- | :--- | :--- |
@@ -122,14 +123,19 @@ For upgrading weights or tailoring to custom retail SKUs, the repository include
 
 ---
 
+## Current-source verification scope
+
+The [v2.5.0 appearance gallery manifest](assets/screenshots/v2.5.0/manifest.json) records exact debug x86_64 emulator model-asset hashes (`model.ncnn.param` SHA-256 `de23d8459a0e0b280b33a2ff4e68758f8daa3563960f355cdf6a362908ab53d1`, `model.ncnn.bin` SHA-256 `18e0f8d1fc7e4835796ad6c0c38da990adf109c6bd5f7b9f75a41012da9ad394`). Synthetic Snap and four-sample Video smoke tests verified functional inference, not positive detection accuracy or provenance. See the [README evaluation](../README.md#evaluation-and-historical-measurements) for actual public-image picker results and limits. No replacement model has been qualified for this source.
+
 ## Known Limitations & Mitigation
 
 1. **Class-Agnostic Output:** The core YOLO11-SKU110K weights detect generic consumer packaging boundaries without granular SKU classification. ShelfPulse AI mitigates this via integrated offline barcode scanning (`zxing-cpp`), Open Food Facts metadata enrichment, and manual SKU catalog binding.
 2. **Extreme Low-Light Conditions:** Dense packaging in poorly lit grocery aisles can lead to missed detections. Mitigated by integrated CameraX torch assist and auto-flash capture.
-3. **Severe Perspective Distortion:** Extreme oblique angle scanning (>60° off-axis) can skew bounding box aspect ratios. Merchants are guided via the UI viewfinder to maintain roughly perpendicular alignment with shelf facings.
+3. **Severe Perspective Distortion:** Extreme oblique angle scanning can skew bounding box aspect ratios; roughly perpendicular alignment is recommended.
+4. **Whole-package and count limitations:** The class-agnostic detector may miss products, detect parts of a package as independent products, or detect background signs and rails. More boxes after tiling do not imply improved recall or count accuracy. Human review of visible facings and separate operator-provided depth estimates are required; hidden products are not measured by the camera.
 
 ---
 
 ## Responsible AI & Data Privacy
-- **100% Offline by Default:** YOLO11 inference, ByteTrack multi-object tracking, and barcode decoding execute entirely on the local device without network connectivity.
-- **Merchant Data Sovereignty:** Inventory audit sessions, coordinates, and photo proofs are stored in an encrypted local SQLite/Room database and are only pushed to external ERP/webhooks if explicitly configured by the merchant.
+- **Offline-first:** YOLO11 inference, ByteTrack tracking and barcode decoding execute locally. Optional Open Food Facts metadata lookup, configured ERP/webhook synchronization and GitHub OTA checks require connectivity.
+- **Local inventory:** Sessions and coordinates use app-private Room/SQLite storage; photos use app-private files. Database-wide encryption is not claimed. Sync credentials are separately protected by Android Keystore-backed encrypted preferences, and the authenticated portable `.spia` archive is encrypted. Android backup/device transfer is disabled; optional configured ERP delivery transmits inventory data, and a cloud-backed document provider may upload an exported encrypted archive. Reports are not restorable backups.
