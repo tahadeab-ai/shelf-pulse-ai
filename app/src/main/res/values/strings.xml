@@ -314,4 +314,14 @@
     <string name="appearance_system">Follow system</string>
     <string name="appearance_save_failed">Appearance could not be saved. Try again.</string>
     <string name="history_items_with_depth">%1$d items (%2$d×%3$d)</string>
+    <string name="manual_photo_title">Manual photo review • No AI</string>
+    <string name="manual_photo_instructions">Mark each visible facing yourself. No model ran, and zero markers is not an AI result.</string>
+    <string name="manual_products_marked">Manually marked</string>
+    <string name="manual_confirm_title">Confirm manual count</string>
+    <string name="manual_confirm_body">Confirm the count yourself, including zero. This is a local manual audit with no AI inference or automatic sync.</string>
+    <string name="manual_model_unavailable">This interim build has no AI model. Live Scan and Video Audit are unavailable. Use manual photo review.</string>
+    <string name="manual_history_label">Manual photo review • No AI inference</string>
+    <string name="manual_camera_optional">Import a photo without camera access, or allow the camera only if you want to take a new photo.</string>
+    <string name="manual_enable_camera">Enable camera</string>
+    <string name="manual_save_uncertain">The save outcome could not be verified. Check inventory history before starting a new review; do not repeat this count.</string>
 </resources>

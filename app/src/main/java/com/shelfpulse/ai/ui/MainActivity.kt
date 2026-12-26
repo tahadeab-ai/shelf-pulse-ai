@@ -33,6 +33,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.shelfpulse.ai.R
+import com.shelfpulse.ai.BuildConfig
 import com.shelfpulse.ai.ShelfPulseApplication
 import com.shelfpulse.ai.nativebridge.ModelAssetValidator
 import com.shelfpulse.ai.nativebridge.ModelStartupResult
@@ -93,7 +94,7 @@ class MainActivity : AppCompatActivity() {
         // Stable Activity-scoped owners preserve completed review drafts and
         // confirmed saves when the model is temporarily unavailable.
         val owners = ViewModelProvider(this, viewModelFactory {
-            initializer { SnapVerifyViewModel(app.nativeEngine, app.repository) }
+            initializer { SnapVerifyViewModel(app.nativeEngine, app.repository, manualOnly = BuildConfig.MODEL_FREE) }
             initializer { LiveScanViewModel(app.nativeEngine, app.repository) }
             initializer { VideoAuditViewModel(app.nativeEngine, app.repository) }
             initializer { HistoryViewModel(app.repository) }
@@ -190,7 +191,8 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 LaunchedEffect(Unit) {
-                    if (!hasCameraPermission) {
+                    // Manual photo import uses the system picker, not CAMERA.
+                    if (!BuildConfig.MODEL_FREE && !hasCameraPermission) {
                         permissionLauncher.launch(Manifest.permission.CAMERA)
                     }
                 }
@@ -200,6 +202,11 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 LaunchedEffect(startupAttempt) {
+                    if (BuildConfig.MODEL_FREE) {
+                        // No bundled or cached model is used in this separately named interim build.
+                        modelResult = ModelStartupResult.ASSETS_UNAVAILABLE
+                        return@LaunchedEffect
+                    }
                     if (!app.nativeEngine.modelReady.value) {
                         invalidateActiveScans()
                         // Cancel and drain only inference workers. Confirmed DB
@@ -246,6 +253,10 @@ class MainActivity : AppCompatActivity() {
                 DisposableEffect(activityLifecycle) {
                     val activity = this@MainActivity
                     val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME && BuildConfig.MODEL_FREE) {
+                            hasCameraPermission = ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) ==
+                                PackageManager.PERMISSION_GRANTED
+                        }
                         if (event == Lifecycle.Event.ON_START) app.appUpdater.foregroundChanged(activity, true)
                         if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY)
                             app.appUpdater.foregroundChanged(activity, false)
@@ -334,6 +345,14 @@ class MainActivity : AppCompatActivity() {
                                 selectedTab == NavigationTab.HISTORY -> HistoryScreen(historyViewModel,
                                     onBackup = { showBackup = true }, onUpdates = { showUpdates = true },
                                     onAppearance = { showAppearance = true })
+                                BuildConfig.MODEL_FREE && selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(
+                                    snapViewModel,
+                                    cameraAllowed = hasCameraPermission,
+                                    onRequestCamera = { permissionLauncher.launch(Manifest.permission.CAMERA) }
+                                )
+                                BuildConfig.MODEL_FREE && selectedTab != NavigationTab.SNAP_VERIFY -> Box(
+                                    Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center
+                                ) { Text(stringResource(R.string.manual_model_unavailable)) }
                                 retainedReview -> Column(Modifier.fillMaxSize()) {
                                     Row(
                                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),

@@ -1,13 +1,50 @@
 package com.shelfpulse.ai
 
+import android.content.ContextWrapper
 import com.google.common.truth.Truth.assertThat
 import com.shelfpulse.ai.data.export.ExportManager
+import com.shelfpulse.ai.data.export.MissingProofPhotoException
 import com.shelfpulse.ai.domain.model.InventorySession
+import com.shelfpulse.ai.domain.model.MANUAL_SNAP_MODE
 import com.shelfpulse.ai.domain.model.ShelfScanRecord
 import org.json.JSONObject
 import org.junit.Test
+import org.junit.Assert.assertThrows
+import java.io.File
 
 class ExportManagerTest {
+
+    @Test fun missingPhotoCannotBeSubstitutedWithCsv() {
+        val context = ContextWrapper(null)
+        val session = InventorySession(id = 7, shelfLocation = "Legacy", totalCount = 1, photoPath = null)
+        assertThrows(MissingProofPhotoException::class.java) {
+            ExportManager.exportAnnotatedImage(context, null, session, emptyList())
+        }
+    }
+
+    @Test fun unreadablePhotoCannotBeSubstitutedWithCsv() {
+        val absent = File(System.getProperty("java.io.tmpdir"), "shelfpulse-no-photo-${System.nanoTime()}.jpg")
+        val session = InventorySession(id = 8, shelfLocation = "Legacy", totalCount = 0, photoPath = absent.absolutePath)
+        assertThat(absent.exists()).isFalse()
+        assertThrows(MissingProofPhotoException::class.java) {
+            ExportManager.exportAnnotatedImage(ContextWrapper(null), null, session, emptyList())
+        }
+    }
+
+
+    @Test fun manualPhotoExportHasNoAiConfidenceAndPreservesMode() {
+        val session = InventorySession(id = 7, shelfLocation = "Manual shelf", totalCount = 1, mode = MANUAL_SNAP_MODE)
+        val record = ShelfScanRecord(sessionId = 7, x1 = 0f, y1 = 0f, x2 = 0.1f, y2 = 0.1f,
+            confidence = 0f, classId = 0, isManual = true)
+        val json = JSONObject(ExportManager.generateJsonString(session, listOf(record)))
+        assertThat(json.getJSONObject("session").getString("mode")).isEqualTo(MANUAL_SNAP_MODE)
+        val metrics = json.getJSONObject("metrics")
+        assertThat(metrics.getInt("autoCount")).isEqualTo(0)
+        assertThat(metrics.getInt("manualCount")).isEqualTo(1)
+        assertThat(metrics.isNull("avgConfidence")).isTrue()
+        assertThat(ExportManager.generateCsvString(session, listOf(record))).contains(MANUAL_SNAP_MODE)
+        assertThat(ExportManager.generateAllSessionsCsvString(listOf(session))).contains(MANUAL_SNAP_MODE)
+    }
 
     @Test
     fun generateCsvString_prependsUtf8BomAndIncludesSkuMetrics() {

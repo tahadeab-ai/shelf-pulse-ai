@@ -5,6 +5,8 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val modelFreeBuild = providers.gradleProperty("modelFree").orNull == "true"
+
 android {
     namespace = "com.shelfpulse.ai"
     compileSdk = 35
@@ -16,6 +18,7 @@ android {
         targetSdk = 35
         versionCode = 14
         versionName = "2.5.0"
+        buildConfigField("boolean", "MODEL_FREE", modelFreeBuild.toString())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -33,6 +36,11 @@ android {
                 )
             }
         }
+    }
+
+    if (modelFreeBuild) {
+        // Separate opt-in build path: never merge the main model asset directory.
+        sourceSets.getByName("main").assets.setSrcDirs(listOf("src/modelFree/assets"))
     }
 
     buildTypes {

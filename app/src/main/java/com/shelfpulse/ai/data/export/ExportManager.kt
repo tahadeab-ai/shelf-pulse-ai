@@ -10,17 +10,22 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.shelfpulse.ai.R
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.domain.model.InventorySession
+import com.shelfpulse.ai.domain.model.MANUAL_SNAP_MODE
 import com.shelfpulse.ai.domain.model.ShelfScanRecord
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+internal class MissingProofPhotoException : IOException("No readable photo is available for this session")
 
 object ExportManager {
 
@@ -74,7 +79,7 @@ object ExportManager {
         sb.append("\uFEFF")
 
         // Consolidated Summary Header
-        sb.append("Session ID,Date,Shelf/Aisle,Barcode,Product Name,Front Facings,Depth,Total Units,Expected,Variance,Unit Price,Total Value,Sync Status\n")
+        sb.append("Session ID,Date,Shelf/Aisle,Barcode,Product Name,Front Facings,Depth,Total Units,Expected,Variance,Unit Price,Total Value,Sync Status,Mode\n")
 
         sessions.forEach { s ->
             val dateString = dateFormat.format(Date(s.timestamp))
@@ -90,7 +95,7 @@ object ExportManager {
             sb.append(s.variance?.toString() ?: "").append(",")
             sb.append(s.unitPrice?.let { String.format(Locale.US, "%.2f", it) } ?: "").append(",")
             sb.append(s.totalFinancialValue?.let { String.format(Locale.US, "%.2f", it) } ?: "").append(",")
-            sb.append(escape(s.syncStatus)).append("\n")
+            sb.append(escape(s.syncStatus)).append(",").append(escape(s.mode)).append("\n")
         }
 
         return sb.toString()
@@ -136,7 +141,7 @@ object ExportManager {
         metricsObj.put("totalCount", session.totalCount)
         metricsObj.put("manualCount", manualCount)
         metricsObj.put("autoCount", autoCount)
-        metricsObj.put("avgConfidence", avgConf)
+        metricsObj.put("avgConfidence", if (session.mode == MANUAL_SNAP_MODE) JSONObject.NULL else avgConf)
         root.put("metrics", metricsObj)
 
         val detsArray = JSONArray()
@@ -255,7 +260,8 @@ object ExportManager {
 
         val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(session.timestamp))
         val skuStr = session.productName?.let { " • $it" } ?: ""
-        val watermarkText = "ShelfPulse AI • ${session.shelfLocation} • Count: ${session.totalCount}$skuStr • $dateStr"
+        val sourceName = if (session.mode == MANUAL_SNAP_MODE) "ShelfPulse Manual (no AI)" else "ShelfPulse AI"
+        val watermarkText = "$sourceName • ${session.shelfLocation} • Count: ${session.totalCount}$skuStr • $dateStr"
         canvas.drawText(watermarkText, 20f, h - (barHeight * 0.32f), textPaint)
 
         return workingBitmap
@@ -267,20 +273,32 @@ object ExportManager {
         session: InventorySession,
         records: List<ShelfScanRecord>
     ): Uri {
+        // A JPEG export must never substitute a CSV (or claim visual proof).
         val baseBmp = bitmap ?: SessionPhotoStore.loadPhoto(session.photoPath)
-        if (baseBmp == null) {
-            return exportCsv(context, session, records)
+            ?: throw MissingProofPhotoException()
+        try {
+            val workingBitmap = createAnnotatedBitmap(baseBmp, session, records)
+            try {
+                val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                // Unique file avoids deleting or replacing another in-flight share.
+                val file = File.createTempFile("shelfpulse_session_${session.id}_proof_", ".jpg", exportsDir)
+                try {
+                    FileOutputStream(file).use { out ->
+                        if (!workingBitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)) {
+                            throw IOException("JPEG encoding failed")
+                        }
+                    }
+                    return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                } catch (e: Exception) {
+                    file.delete()
+                    throw e
+                }
+            } finally {
+                workingBitmap.recycle()
+            }
+        } finally {
+            if (bitmap == null) baseBmp.recycle()
         }
-        val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(exportsDir, "shelfpulse_session_${session.id}_proof.jpg")
-
-        val workingBitmap = createAnnotatedBitmap(baseBmp, session, records)
-
-        FileOutputStream(file).use { out ->
-            workingBitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
-        }
-
-        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
 
     fun exportPdfReport(
@@ -441,7 +459,8 @@ object ExportManager {
             canvas.drawBitmap(imageToEmbed, srcRect, dstRect, null)
             curY += destH + 18f
         } else {
-            curY += 15f
+            canvas.drawText(context.getString(R.string.export_pdf_photo_absent), 30f, curY, labelPaint)
+            curY += 20f
         }
 
         // Operator Notes
@@ -457,7 +476,8 @@ object ExportManager {
         val avgConf = if (records.isNotEmpty()) records.map { it.confidence }.average() else 0.0
 
         canvas.drawText(
-            "Audit Breakdown: $autoCount AI Detections • $manualCount Manual Additions (+1) • Avg Confidence: ${(avgConf * 100).toInt()}%",
+            if (session.mode == MANUAL_SNAP_MODE) "Manual review: $manualCount marked facings • No AI inference"
+            else "Audit Breakdown: $autoCount AI Detections • $manualCount Manual Additions (+1) • Avg Confidence: ${(avgConf * 100).toInt()}%",
             30f,
             curY,
             labelPaint

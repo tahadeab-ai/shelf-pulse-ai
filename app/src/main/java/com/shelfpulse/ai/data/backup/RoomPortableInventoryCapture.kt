@@ -59,7 +59,7 @@ internal class CapturedInventoryRows(
     val sourcePhotos: Map<Long, String>
 ) {
     fun snapshot(photos: List<PortablePhoto>): PortableInventorySnapshot =
-        PortableInventorySnapshot(PortableInventorySnapshot.VERSION, sessions, records, catalog, photos)
+        PortableInventorySnapshot(PortableInventorySnapshot.canonicalVersion(sessions), sessions, records, catalog, photos)
             .also { it.validate() }
 }
 

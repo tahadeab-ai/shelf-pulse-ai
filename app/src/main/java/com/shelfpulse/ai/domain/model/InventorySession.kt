@@ -1,5 +1,7 @@
 package com.shelfpulse.ai.domain.model
 
+const val MANUAL_SNAP_MODE = "SNAP_MANUAL_REVIEW"
+
 data class InventorySession(
     val id: Long = 0,
     val timestamp: Long = System.currentTimeMillis(),

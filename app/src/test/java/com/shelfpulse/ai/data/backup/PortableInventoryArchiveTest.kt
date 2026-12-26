@@ -2,6 +2,7 @@ package com.shelfpulse.ai.data.backup
 
 import com.shelfpulse.ai.data.db.ProductCatalogEntity
 import com.shelfpulse.ai.data.db.ShelfScanRecordEntity
+import com.shelfpulse.ai.domain.model.MANUAL_SNAP_MODE
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -141,5 +142,42 @@ class PortableInventoryArchiveTest {
         } catch (_: IllegalArgumentException) { }
         assertTrue(staging.discarded)
         assertEquals(0, staging.calls)
+    }
+
+    @Test fun mixedManualArchiveKeepsEnvelopeV1AndAuthenticatesV2Metadata() {
+        val ordinary = fixture()
+        val manual = ordinary.sessions.last().copy(mode = MANUAL_SNAP_MODE, totalCount = 2,
+            rawBoxCount = 0, mergedBoxCount = 0, tileCount = 0, durationMs = 0)
+        val marker = ordinary.records.single().copy(id = 8, sessionId = manual.id,
+            confidence = 0f, isManual = true, trackId = -1, embeddingBlob = null)
+        val mixed = ordinary.copy(version = PortableInventorySnapshot.MANUAL_VERSION,
+            sessions = listOf(ordinary.sessions.first(), manual), records = ordinary.records + marker)
+        val bytes = ByteArrayOutputStream().also { output ->
+            PortableInventoryArchive.write(output, passphrase, mixed,
+                openPhoto = { ByteArrayInputStream(photos.getValue(it)) })
+        }.toByteArray()
+        assertEquals(1, ByteBuffer.wrap(bytes).getInt(4))
+        val staging = Staging()
+        val restored = PortableInventoryArchive.read(ByteArrayInputStream(bytes), passphrase, staging)
+        assertEquals(2, restored.version)
+        assertEquals(mixed.sessions, restored.sessions)
+        assertEquals(photos.keys, staging.staged.keys)
+        assertEquals("UNCERTAIN", restored.sessions.first().freshRestoreInsert().syncStatus)
+        assertEquals("HELD", restored.sessions.last().freshRestoreInsert().syncStatus)
+        assertEquals(MANUAL_SNAP_MODE, restored.sessions.last().freshRestoreInsert().mode)
+        assertNull(restored.sessions.last().freshRestoreInsert().syncConnectionId)
+        assertTrue(restored.records.last().isManual)
+        assertEquals(0f, restored.records.last().confidence, 0f)
+        fun reject(candidate: ByteArray, password: CharArray) {
+            val failed = Staging()
+            try {
+                PortableInventoryArchive.read(ByteArrayInputStream(candidate), password, failed)
+                fail("Invalid manual archive admitted")
+            } catch (_: IllegalArgumentException) { }
+            assertTrue(failed.discarded)
+            assertEquals(0, failed.calls)
+        }
+        reject(bytes, "wrong fixture passphrase".toCharArray())
+        reject(bytes.copyOf().also { it[36] = (it[36].toInt() xor 1).toByte() }, passphrase)
     }
 }

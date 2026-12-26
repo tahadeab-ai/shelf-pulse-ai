@@ -1,6 +1,7 @@
 package com.shelfpulse.ai.data.sync
 
 import com.shelfpulse.ai.domain.model.InventorySession
+import com.shelfpulse.ai.domain.model.MANUAL_SNAP_MODE
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -61,7 +62,7 @@ object PayloadFormatter {
         root.put("location", session.shelfLocation.ifBlank { "Default Location" })
 
         val notesBuilder = StringBuilder()
-        notesBuilder.append("ShelfPulse v2.3 Count: ").append(session.totalCount)
+        notesBuilder.append(if (session.mode == MANUAL_SNAP_MODE) "ShelfPulse Manual Count (no AI): " else "ShelfPulse v2.3 Count: ").append(session.totalCount)
         if (session.depthMultiplier > 1) {
             notesBuilder.append(" (").append(session.frontFacings).append(" Facings x ").append(session.depthMultiplier).append(" Depth)")
         }
@@ -96,7 +97,8 @@ object PayloadFormatter {
         itemsArray.put(itemObj)
 
         root.put("items", itemsArray)
-        root.put("remarks", "ShelfPulse v2.3 Scan (Session #${session.id} - ${session.shelfLocation})")
+        val scanLabel = if (session.mode == MANUAL_SNAP_MODE) "ShelfPulse Manual Count (no AI)" else "ShelfPulse v2.3 Scan"
+        root.put("remarks", "$scanLabel (Session #${session.id} - ${session.shelfLocation})")
 
         return root.toString(2)
     }

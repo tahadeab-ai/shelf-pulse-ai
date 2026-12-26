@@ -1,5 +1,7 @@
 package com.shelfpulse.ai.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -57,13 +59,16 @@ import java.util.concurrent.Executors
 fun SnapVerifyScreen(
     viewModel: SnapVerifyViewModel,
     modifier: Modifier = Modifier,
-    allowNewScan: Boolean = true
+    allowNewScan: Boolean = true,
+    cameraAllowed: Boolean = true,
+    onRequestCamera: (() -> Unit)? = null
 ) {
     val palette = currentAdaptivePalette()
     val context = LocalContext.current
     val appContext = context.applicationContext
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsState()
+    val manualOnly = viewModel.manualOnly
     val savingDrafts by viewModel.savingDrafts.collectAsState()
     val isSavingDraft = uiState.generation in savingDrafts
 
@@ -74,6 +79,13 @@ fun SnapVerifyScreen(
 
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     val cameraLifetime = remember { CameraScreenLifetime() }
+    // Permission changes retire stale asynchronous camera callbacks without
+    // retiring the screen lifetime or its independent system Photo Picker.
+    val cameraAdmission = remember(cameraAllowed) { Any() }
+    val latestCameraAdmission by rememberUpdatedState(cameraAdmission)
+    val latestCameraAllowed by rememberUpdatedState(cameraAllowed)
+    fun cameraPermitted(): Boolean = latestCameraAllowed &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     var imageCapture: ImageCapture? by remember { mutableStateOf(null) }
     var cameraControl: CameraControl? by remember { mutableStateOf(null) }
     var hasFlashUnit by remember { mutableStateOf(false) }
@@ -86,7 +98,7 @@ fun SnapVerifyScreen(
             android.widget.Toast.makeText(context, R.string.picker_selection_expired, android.widget.Toast.LENGTH_SHORT).show()
         }
         if (uri != null && allowNewScan && cameraLifetime.active && epoch != null &&
-            epoch == viewModel.captureModelEpoch()
+            epoch == viewModel.captureTicket()
         ) {
             val cappedBitmap = ImageImportHelper.loadCappedBitmap(context, uri, maxDimension = 2048)
             if (cappedBitmap != null && !viewModel.processImportedBitmap(cappedBitmap, epoch)) {
@@ -112,8 +124,8 @@ fun SnapVerifyScreen(
         }
     }
 
-    LaunchedEffect(uiState.capturedBitmap != null) {
-        if (uiState.capturedBitmap != null) {
+    LaunchedEffect(uiState.capturedBitmap != null, cameraAllowed) {
+        if (uiState.capturedBitmap != null || !cameraAllowed) {
             cameraLifetime.clearBinding()
             imageCapture = null
             cameraControl = null
@@ -138,7 +150,27 @@ fun SnapVerifyScreen(
             .fillMaxSize()
             .background(if (uiState.capturedBitmap == null) Slate900 else Color(palette.page.background))
     ) {
-        if (uiState.capturedBitmap == null && allowNewScan) {
+        if (uiState.capturedBitmap == null && allowNewScan && manualOnly && !cameraAllowed) {
+            // No camera provider or shutter is constructed on this path.
+            Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(stringResource(R.string.manual_photo_title), color = Slate100, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
+                Text(stringResource(R.string.manual_camera_optional), color = Slate300)
+                Spacer(Modifier.height(20.dp))
+                Button(onClick = { launchPhotoPicker() }) {
+                    Text(stringResource(R.string.btn_import_photo))
+                }
+                if (onRequestCamera != null) {
+                    TextButton(onClick = onRequestCamera) {
+                        Text(stringResource(R.string.manual_enable_camera))
+                    }
+                }
+            }
+        } else if (uiState.capturedBitmap == null && allowNewScan) {
             // Live Camera Preview for Capture (fixed camera-space controls)
             LegacyShelfPulseContent {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -149,7 +181,8 @@ fun SnapVerifyScreen(
                         }
                         val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                         cameraProviderFuture.addListener({
-                            if (!cameraLifetime.active || viewModel.uiState.value.capturedBitmap != null) return@addListener
+                            if (!cameraLifetime.active || viewModel.uiState.value.capturedBitmap != null ||
+                                (manualOnly && (latestCameraAdmission !== cameraAdmission || !cameraPermitted()))) return@addListener
                             val cameraProvider = cameraProviderFuture.get()
                             val preview = Preview.Builder().build().also {
                                 it.setSurfaceProvider(previewView.surfaceProvider)
@@ -225,7 +258,9 @@ fun SnapVerifyScreen(
                         Spacer(modifier = Modifier.size(44.dp))
                     }
 
-                    SegmentedModeToggle(
+                    if (manualOnly) Text(stringResource(R.string.manual_photo_title), color = Slate100,
+                        modifier = Modifier.background(Slate900.copy(alpha = 0.9f), RoundedCornerShape(8.dp)).padding(6.dp))
+                    else SegmentedModeToggle(
                         currentMode = uiState.scanMode,
                         onModeSelected = { if (allowNewScan) viewModel.setScanMode(it) },
                         enabled = allowNewScan
@@ -268,8 +303,9 @@ fun SnapVerifyScreen(
                         // Camera Shutter Button
                         IconButton(
                             onClick = {
+                                if (manualOnly && !cameraPermitted()) return@IconButton
                                 val capture = imageCapture ?: return@IconButton
-                                val epoch = viewModel.captureModelEpoch() ?: return@IconButton
+                                val epoch = viewModel.captureTicket() ?: return@IconButton
                                 capture.takePicture(
                                     cameraExecutor,
                                     object : ImageCapture.OnImageCapturedCallback() {
@@ -291,7 +327,8 @@ fun SnapVerifyScreen(
                                             if (finalBitmap != null) {
                                                 // Disposal and acceptance are both serialized on Main.
                                                 ContextCompat.getMainExecutor(context).execute {
-                                                    val accepted = cameraLifetime.acceptCapture(imageCapture === capture) {
+                                                    val accepted = cameraLifetime.acceptCapture(imageCapture === capture && (!manualOnly ||
+                                                        (latestCameraAdmission === cameraAdmission && cameraPermitted()))) {
                                                         viewModel.processCapturedBitmap(finalBitmap, epoch)
                                                     }
                                                     if (!accepted) finalBitmap.recycle()
@@ -349,7 +386,9 @@ fun SnapVerifyScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            SegmentedModeToggle(
+                            if (manualOnly) Text(stringResource(R.string.manual_photo_title),
+                                color = Color(palette.page.foreground), fontWeight = FontWeight.Bold)
+                            else SegmentedModeToggle(
                                 currentMode = uiState.scanMode,
                                 onModeSelected = { if (allowNewScan) viewModel.setScanMode(it) },
                                 enabled = allowNewScan,
@@ -358,6 +397,9 @@ fun SnapVerifyScreen(
 
                             LanguageSwitcherTopBarButton(useAdaptivePalette = true)
                         }
+
+                        if (manualOnly) Text(stringResource(R.string.manual_photo_instructions),
+                            color = Color(palette.page.foreground), fontSize = 12.sp)
 
                         // Row 2: Shelf Depth Multiplier Stepper & Live Units Badge
                         Row(
@@ -403,7 +445,7 @@ fun SnapVerifyScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = stringResource(R.string.txt_products_detected),
+                                            text = stringResource(if (manualOnly) R.string.manual_products_marked else R.string.txt_products_detected),
                                             color = Color(palette.success.foreground),
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Medium
@@ -470,8 +512,8 @@ fun SnapVerifyScreen(
                                 }
                             }
 
-                            // Live Confidence Threshold Slider (0.25 .. 0.75)
-                            Row(
+                            // Only an actual inference has a confidence threshold.
+                            if (!manualOnly) Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -702,9 +744,13 @@ fun SnapVerifyScreen(
 
                 }
 
-                if (uiState.committedEarlierSnapshot || uiState.saveFailed) {
+                if (uiState.committedEarlierSnapshot || uiState.saveFailed || uiState.saveOutcomeUncertain) {
                     Text(
-                        text = stringResource(if (uiState.saveFailed) R.string.review_save_failed else R.string.review_previous_snapshot_warning),
+                        text = stringResource(when {
+                            uiState.saveOutcomeUncertain -> R.string.manual_save_uncertain
+                            uiState.saveFailed -> R.string.review_save_failed
+                            else -> R.string.review_previous_snapshot_warning
+                        }),
                         color = Color(if (uiState.saveFailed) palette.danger.foreground else palette.warning.foreground),
                         modifier = Modifier.fillMaxWidth()
                             .background(Color(if (uiState.saveFailed) palette.danger.container else palette.warning.container))
@@ -806,13 +852,14 @@ fun SnapVerifyScreen(
                 containerColor = Slate800,
                 title = {
                     Text(
-                        text = stringResource(R.string.dialog_session_title),
+                        text = stringResource(if (manualOnly) R.string.manual_confirm_title else R.string.dialog_session_title),
                         color = Slate100,
                         fontWeight = FontWeight.Bold
                     )
                 },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (manualOnly) Text(stringResource(R.string.manual_confirm_body), color = Slate100)
                         if (uiState.linkedProductName != null || uiState.linkedBarcode != null) {
                             Surface(
                                 color = Slate900,
@@ -931,15 +978,15 @@ fun SnapVerifyScreen(
                 confirmButton = {
                     Button(
                         onClick = {
-                            val syncAdmission = SyncPreferences(context).captureAutoSave()
-                            val initialStatus = syncAdmission.status
+                            val syncAdmission = if (manualOnly) null else SyncPreferences(context).captureAutoSave()
+                            val initialStatus = syncAdmission?.status ?: "LOCAL_ONLY"
 
                             val accepted = viewModel.saveSession(
                                 shelfLocation = shelfInput,
                                 notes = notesInput,
                                 initialSyncStatus = initialStatus,
-                                syncConnectionId = syncAdmission.connectionId,
-                                syncRecipientLabel = syncAdmission.recipientLabel,
+                                syncConnectionId = syncAdmission?.connectionId,
+                                syncRecipientLabel = syncAdmission?.recipientLabel,
                                 context = appContext
                             ) {
                                 if (initialStatus == "QUEUED") {
@@ -970,6 +1017,7 @@ fun SnapVerifyScreen(
                 initialProductName = uiState.linkedProductName,
                 initialExpectedStock = uiState.linkedExpectedStock,
                 initialUnitPrice = uiState.linkedUnitPrice,
+                cameraAllowed = !manualOnly || cameraAllowed,
                 onDismiss = { showBarcodeSheet = false },
                 onConfirm = { barcode, productName, brand, stock, price ->
                     viewModel.linkSku(barcode, productName, brand, stock, price)
