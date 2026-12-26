@@ -308,4 +308,11 @@
     <string name="ota_retained_unavailable">تعذّر اختيار تحديث محفوظ بأمان. لم يُحذف أي ملف محمي. تحقق من التحديثات مجدداً أو استخدم إصدار Android الرسمي الأحدث والموقّع عند الحاجة.</string>
     <string name="ota_cache_limit_recovery">لا تزال ملفات تحديث محمية موجودة. ابحث عن تحديث محفوظ سابقاً وتحقق منه، أو أكمل التثبيت في Android ثم تحقق مجدداً. إذا لزم الأمر، نزّل APK Android مستقراً أحدث من إصدار GitHub الرسمي، وتحقق من SHA-256 وشهادة التوقيع، وثبّته فوق التطبيق دون حذفه أو مسح بياناته. افتح التطبيق وتحقق مجدداً، واحذف فقط الملفات التي يمكن للتطبيق حذفها بأمان. تواصل مع الدعم إذا بقيت الملفات المحمية.</string>
     <string name="ota_cleanup_failed">لم يكتمل تنظيف ملفات التحديث. احذف الملفات المؤقتة غير المحمية قبل بدء عملية أخرى.</string>
+    <string name="appearance_title">المظهر</string>
+    <string name="appearance_partial_scope">يغيّر هذا الخيار التنقل والإعدادات وشاشات بدء التشغيل والسجل وأدوات نتائج الالتقاط والتحقق وأدوات الفيديو المنفصلة عن الصورة وشاشات انتظار ومراجعة البث المتوقف. تبقى واجهة الكاميرا المباشرة وأدواتها فوق الصورة وعروض الصور وأدوات الفيديو فوق الصورة والحوارات السابقة داكنة.</string>
+    <string name="appearance_dark">داكن</string>
+    <string name="appearance_light">فاتح</string>
+    <string name="appearance_system">حسب النظام</string>
+    <string name="appearance_save_failed">تعذّر حفظ المظهر. حاول مجددًا.</string>
+    <string name="history_items_with_depth">%1$d عنصر (%2$d×%3$d)</string>
 </resources>
