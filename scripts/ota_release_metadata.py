@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+import zipfile
 
 if not __debug__:
     raise RuntimeError("Do not disable release verification assertions")
@@ -18,6 +20,11 @@ LEGACY_SHA = "082d7f740c645f6e1b8e04b88f1a724273cf5153f10b42c702a784eac7d93d20"
 LEGACY_SIGNER = "4c5e86453cc34fc7c921d7041c254546ca8bdfe825dc57b60e06b7608cf9e938"
 PERSISTENT_SIGNER = "70f97c9b4bfbde30c0b77cc584f4f05d7607db07c1541013002a142ef73d3039"
 MAX_APK = 134217728
+# Existing, reviewed models-v1.1.0 release pair (CI 51848233402).
+MODEL_SHA256 = {
+    "model.ncnn.param": "de23d8459a0e0b280b33a2ff4e68758f8daa3563960f355cdf6a362908ab53d1",
+    "model.ncnn.bin": "18e0f8d1fc7e4835796ad6c0c38da990adf109c6bd5f7b9f75a41012da9ad394",
+}
 SEMVER = re.compile(r"(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}\Z")
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -28,6 +35,25 @@ def digest(path):
     assert 0 < path.stat().st_size <= MAX_APK
     with path.open("rb") as src:
         return hashlib.file_digest(src, "sha256").hexdigest()
+
+def verify_model_directory(directory):
+    for name, expected in MODEL_SHA256.items():
+        path = directory / name
+        assert path.is_file() and not path.is_symlink(), f"Missing or invalid model asset: {name}"
+        assert digest(path) == expected, f"Model asset hash mismatch: {name}"
+
+
+def verify_model_apk(apk):
+    with zipfile.ZipFile(apk) as archive:
+        for name, expected in MODEL_SHA256.items():
+            member = f"assets/models/{name}"
+            entries = [entry for entry in archive.infolist() if entry.filename == member]
+            assert len(entries) == 1, f"Expected exactly one APK model asset: {name}"
+            info = entries[0]
+            assert 0 < info.file_size <= MAX_APK and not info.is_dir(), f"Invalid APK model asset: {name}"
+            with archive.open(info) as src:
+                assert hashlib.file_digest(src, "sha256").hexdigest() == expected, f"APK model hash mismatch: {name}"
+
 
 def signer(apksigner, path):
     result = run(apksigner, "verify", "--min-sdk-version", "26", "--print-certs", str(path))
@@ -61,6 +87,11 @@ def baseline(args):
     return code
 
 def main():
+    if sys.argv[1:2] == ["--verify-model-directory"]:
+        p = argparse.ArgumentParser()
+        p.add_argument("--verify-model-directory", type=Path, required=True)
+        verify_model_directory(p.parse_args().verify_model_directory)
+        return
     p = argparse.ArgumentParser()
     p.add_argument("--previous", type=Path, required=True)
     p.add_argument("--previous-tag", required=True)
@@ -77,8 +108,10 @@ def main():
         code, _ = identity(args.aapt, args.unsigned, reject_debuggable=True)
         assert code > old_version, "OTA version must increase"
         assert digest(args.unsigned)
+        verify_model_apk(args.unsigned)
     if args.candidate:
         assert args.output and args.candidate.name == APK
+        verify_model_apk(args.candidate)
         current, debug = signer(args.apksigner, args.candidate)
         assert current == PERSISTENT_SIGNER and not debug, "Candidate must use the approved persistent certificate"
         code, name = identity(args.aapt, args.candidate, reject_debuggable=True)
