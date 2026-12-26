@@ -1,0 +1,291 @@
+name: ShelfPulse Final-Source Bilingual README Gallery Candidate
+
+on:
+  push:
+    branches: [test/cloud-readme-final-integrated-appearance-gallery]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shelfpulse-readme-appearance-gallery-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  cpu-smoke:
+    if: github.repository == 'tahadeab-ai/shelf-pulse-ai'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Prove exact production parent and gallery-only paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = d6583fe1779528f8583ca0db4d86f0246b13ec84
+          test "$(git rev-parse 'HEAD^1^{tree}')" = e9f8e6728316b35b6b83c13d9efdf8c5c8f7430e
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD^ HEAD | sort)" = "$(printf '%s\n' \
+            .github/workflows/shelfpulse-readme-appearance-gallery.yml \
+            app/build.gradle.kts \
+            app/src/cloudStartupTest/java/com/shelfpulse/ai/READMEGalleryFixtureTest.kt \
+            cloud-test-fixtures/synthetic-short.mp4 | sort)"
+          git diff --exit-code HEAD^ HEAD -- app/src/main app/src/test scripts gradle .github/workflows/android-ci.yml
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          cache-read-only: true
+      - name: Prepare pinned native SDKs and verify model digests without fallback
+        shell: bash
+        run: |
+          bash scripts/fetch_native_deps.sh
+          test -f app/src/main/cpp/third_party/ncnn-android-vulkan/x86_64/lib/cmake/ncnn/ncnnConfig.cmake
+          test -d app/src/main/cpp/third_party/opencv-mobile-android/sdk/native/staticlibs/x86_64
+          model_dir=app/src/main/assets/models
+          mkdir -p "$model_dir"
+          release='https://github.com/${{ github.repository }}/releases/download/models-v1.1.0'
+          for asset in model.ncnn.param model.ncnn.bin; do
+            curl --proto '=https' --fail --silent --show-error --location --retry 2 \
+              "$release/$asset" --output "$model_dir/$asset"
+          done
+          (
+            cd "$model_dir"
+            sha256sum --check <<'SUMS'
+          de23d8459a0e0b280b33a2ff4e68758f8daa3563960f355cdf6a362908ab53d1  model.ncnn.param
+          18e0f8d1fc7e4835796ad6c0c38da990adf109c6bd5f7b9f75a41012da9ad394  model.ncnn.bin
+          SUMS
+          )
+      - name: Prepare headless Android emulator
+        shell: bash
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          if ! ldconfig -p | grep 'libpulse.so.0' >/dev/null; then
+            sources=/etc/apt/sources.list.d/ubuntu.sources
+            apt_ubuntu=(-o "Dir::Etc::sourcelist=$sources" -o 'Dir::Etc::sourceparts=-')
+            sudo apt-get "${apt_ubuntu[@]}" -q update
+            sudo apt-get "${apt_ubuntu[@]}" -qy --no-install-recommends install libpulse0
+          fi
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          : "${sdk:?Android SDK unavailable}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print | sort -V | tail -n 1)"
+          fi
+          test -x "$manager"
+          system_image='system-images;android-35;google_apis;x86_64'
+          if [[ ! -x "$sdk/emulator/emulator" ]] || ! "$sdk/emulator/emulator" -version; then
+            "$manager" --sdk_root="$sdk" --install emulator
+          fi
+          "$manager" --sdk_root="$sdk" --install "$system_image"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "${manager%/*}/avdmanager" create avd --force --name shelfpulse_cpu_smoke \
+            --package "$system_image" --path "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.avd" <<< no
+          test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
+          "$sdk/emulator/emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
+      - name: Assemble isolated debug APK and instrumentation APK
+        shell: bash
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -PshelfpulseStartupSmoke=true
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          tests=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          test -s "$apk"
+          test -s "$tests"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          "$sdk/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.shelfpulse.ai.emulator' versionCode='14' versionName='2.5.0'"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/shelfpulse-apk-paths.txt"
+          grep -Fxq 'lib/x86_64/lib_shelfpulse_native.so' "$RUNNER_TEMP/shelfpulse-apk-paths.txt"
+          if grep -q '^lib/arm64-v8a/' "$RUNNER_TEMP/shelfpulse-apk-paths.txt"; then
+            echo 'Unexpected release ABI in isolated emulator fixture.'
+            exit 1
+          fi
+          # Check the exact model bytes packaged into the APK, not just the download.
+          for asset in model.ncnn.param model.ncnn.bin; do
+            built_hash="$(unzip -p "$apk" "assets/models/$asset" | sha256sum)"
+            source_hash="$(sha256sum "app/src/main/assets/models/$asset")"
+            test "${built_hash%% *}" = "${source_hash%% *}"
+          done
+          sha256sum "$apk" "$tests"
+      - name: Capture real Arabic and English selected Light and Dark galleries
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          emulator="$sdk/emulator/emulator"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
+          "$emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
+          adb_bin="$sdk/platform-tools/adb"
+          emulator_log="$RUNNER_TEMP/shelfpulse-emulator.log"
+          serial=emulator-5554
+          adb() { "$adb_bin" -s "$serial" "$@"; }
+          "$adb_bin" start-server
+          "$emulator" -accel-check
+          camera_args=(-camera-back emulated -camera-front none)
+          "$emulator" -avd shelfpulse_cpu_smoke -port 5554 -no-window -no-audio \
+            -no-boot-anim -no-snapshot -gpu swiftshader -accel on "${camera_args[@]}" > "$emulator_log" 2>&1 &
+          pid=$!
+          trap 'status=$?; if (( status != 0 )); then tail -n 45 "$emulator_log"; fi; kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 75); do
+            kill -0 "$pid"
+            if [[ "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          ensure_offline() {
+            for attempt in $(seq 1 12); do
+              if timeout 5 "$adb_bin" -s "$serial" shell cmd connectivity airplane-mode enable &&
+                 timeout 5 "$adb_bin" -s "$serial" shell cmd wifi set-wifi-enabled disabled &&
+                 timeout 5 "$adb_bin" -s "$serial" shell settings put global mobile_data 0 &&
+                 timeout 5 "$adb_bin" -s "$serial" shell svc data disable; then
+                airplane="$(timeout 5 "$adb_bin" -s "$serial" shell settings get global airplane_mode_on | tr -d '\r')"
+                wifi_status="$(timeout 5 "$adb_bin" -s "$serial" shell cmd wifi status | tr -d '\r')"
+                mobile_data="$(timeout 5 "$adb_bin" -s "$serial" shell settings get global mobile_data | tr -d '\r')"
+                if [[ "$airplane" == 1 && "$mobile_data" == 0 ]] && grep -Fxq 'Wifi is disabled' <<< "$wifi_status"; then
+                  echo 'Fixture airplane mode enabled; Wi-Fi service and mobile data disabled'
+                  return 0
+                fi
+              fi
+              sleep 2
+            done
+            echo 'Fixture could not verify airplane mode, disabled Wi-Fi and disabled mobile data' >&2
+            return 1
+          }
+          ensure_offline
+          adb shell wm size 400x800
+          adb shell wm density 160
+          adb shell settings put system font_scale 1.0
+          adb shell settings put system accelerometer_rotation 0
+          adb shell settings put system user_rotation 0
+          adb shell cmd uimode night yes
+          app=com.shelfpulse.ai.emulator
+          adb install --no-streaming app/build/outputs/apk/debug/app-debug.apk
+          adb shell input keyevent 82
+          adb install --no-streaming app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          gallery="$RUNNER_TEMP/readme-appearance-gallery"
+          mkdir -p "$gallery"
+          fixture=cloud-test-fixtures/synthetic-short.mp4
+          printf '%s  %s\n' 5e1001e10e4d9307f8c85caea94f8e861eeccbbcc2be542560d37fdb4a45a649 "$fixture" | sha256sum -c -
+          for language in en ar; do
+          for appearance in dark light; do
+            adb shell am force-stop "$app"
+            adb shell pm clear "$app" | tr -d '\r' | grep -Fx 'Success'
+            ensure_offline
+            adb shell pm grant "$app" android.permission.CAMERA
+            adb shell input keyevent 82
+            adb shell "run-as $app sh -c 'mkdir -p cache'"
+            adb shell -T "run-as $app sh -c 'cat > cache/synthetic-short.mp4'" < "$fixture"
+            test "$(adb shell "run-as $app wc -c cache/synthetic-short.mp4" | tr -d '\r' | awk '{print $1}')" = "$(wc -c < "$fixture")"
+            adb logcat -c
+            report="$RUNNER_TEMP/gallery-$language-$appearance-report.txt"
+            status=0
+            timeout 400 "$adb_bin" -s "$serial" shell am instrument -w -r \
+              -e startupLocale "$language" \
+              -e appearance "$appearance" \
+              -e class com.shelfpulse.ai.READMEGalleryFixtureTest#captureActualBilingualAppearanceGallery \
+              "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report" || status=$?
+            proof="$RUNNER_TEMP/gallery-$language-$appearance-proof.txt"
+            adb logcat -d -v brief -s ShelfPulseGalleryQA:I > "$proof" || true
+            cat "$proof"
+            test "$status" = 0
+            grep -Fxq 'OK (1 test)' "$report"
+            grep -Fxq 'INSTRUMENTATION_CODE: -1' "$report"
+            if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Short Msg:' "$report"; then exit 1; fi
+            test "$(grep -c "gallery=$language appearance=$appearance all_actual_screens_verified$" "$proof")" = 1
+            routes=(snap video history ota)
+            if [[ "$language-$appearance" == en-dark || "$language-$appearance" == ar-light ]]; then routes+=(live-retired); fi
+            for route in "${routes[@]}"; do
+              test "$(grep -c "gallery=$language appearance=$appearance route=$route actual_capture_verified$" "$proof")" = 1
+              file="$language-$appearance-$route.png"
+              "$adb_bin" -s "$serial" exec-out run-as "$app" cat "cache/readme-gallery/$file" > "$gallery/$file"
+              test -s "$gallery/$file"
+            done
+            "$adb_bin" -s "$serial" exec-out run-as "$app" cat "cache/readme-gallery/$language-$appearance-evidence.json" > "$gallery/$language-$appearance-evidence.json"
+            test -s "$gallery/$language-$appearance-evidence.json"
+          done
+          done
+      - name: Validate exact PNGs and emit provenance manifest
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, pathlib, struct
+          gallery = pathlib.Path(os.environ["RUNNER_TEMP"]) / "readme-appearance-gallery"
+          routes = ("snap", "video", "history", "ota")
+          expected = {f"{lang}-{mode}-{route}.png" for lang in ("en", "ar") for mode in ("dark", "light") for route in routes} | {"en-dark-live-retired.png", "ar-light-live-retired.png"}
+          assert {p.name for p in gallery.iterdir()} == expected | {f"{lang}-{mode}-evidence.json" for lang in ("en", "ar") for mode in ("dark", "light")}
+          clip_sha = "5e1001e10e4d9307f8c85caea94f8e861eeccbbcc2be542560d37fdb4a45a649"
+          def digest(path):
+              return hashlib.sha256(path.read_bytes()).hexdigest()
+          screenshots = []
+          for lang, mode in [(lang, mode) for lang in ("en", "ar") for mode in ("dark", "light")]:
+              evidence_file = gallery / f"{lang}-{mode}-evidence.json"
+              assert 0 < evidence_file.stat().st_size <= 16384
+              evidence = json.loads(evidence_file.read_text())
+              assert evidence["schemaVersion"] == 1 and evidence["locale"] == lang and evidence["selectedAppTheme"] == mode
+              assert evidence["applicationId"] == "com.shelfpulse.ai.emulator"
+              assert evidence["versionCode"] == 14 and evidence["versionName"] == "2.5.0"
+              assert (evidence["api"], evidence["abi"], evidence["width"], evidence["height"]) == (35, "x86_64", 400, 800)
+              assert evidence["modelInputSha256"] == clip_sha
+              case_routes = routes + (("live-retired",) if (lang, mode) in (("en", "dark"), ("ar", "light")) else ())
+              assert sorted(x["route"] for x in evidence["screens"]) == sorted(case_routes)
+              for item in evidence["screens"]:
+                  route = item["route"]
+                  assert item["filename"] == f"{lang}-{mode}-{route}.png"
+                  assert (item["locale"], item["layout"], item["selectedAppTheme"]) == (lang, "RTL" if lang == "ar" else "LTR", mode)
+                  assert item["foreground"] is True and item["systemNight"] is True and item["modelReady"] is True
+                  assert item["appearancePersisted"] is True and item["systemBarContrastVerified"] is True
+                  assert item["surfaceScope"] == {"snap":"result-controls-adapt; viewport-fixed-dark","video":"compact-dedicated-controls-adapt; viewport-fixed-dark","history":"history-list-adapts","ota":"legacy-fixed-dark-modal","live-retired":"retired-review-adapts; active-camera-HUD-fixed-dark"}[route]
+                  assert item["actualSelectedNavigation"] is (route != "ota")
+                  proof = item["proof"]
+                  if route == "snap": assert proof["photoStatus"] == "READY" and proof["notAccuracyBenchmark"] is True
+                  if route == "video": assert proof["videoStatus"] == "COMPLETE" and proof["processedFrames"] == proof["totalFrames"] > 0
+                  if route == "live-retired": assert proof["retiredOwner"] is True and proof["activeTracker"] is False and proof["statusSwatchVerified"] is True and proof["notActiveCamera"] is True and proof["notAccuracyBenchmark"] is True
+                  if route == "history": assert proof["inventorySessions"] == 1 and proof["explicitSave"] is True and proof["delivery"] == "LOCAL_ONLY"
+                  if route == "ota": assert proof["historyBeforeDialog"] is True and proof["updaterPhase"] == "IDLE" and proof["autoCheck"] is False and proof["noDownloadOrInstall"] is True
+                  png = gallery / item["filename"]
+                  raw = png.read_bytes()
+                  assert 24 < len(raw) <= 4 * 1024 * 1024
+                  assert raw[:8] == b"\x89PNG\r\n\x1a\n" and raw[12:16] == b"IHDR"
+                  assert struct.unpack(">II", raw[16:24]) == (400, 800)
+                  screenshots.append(dict(item, sizeBytes=len(raw), sha256=hashlib.sha256(raw).hexdigest()))
+          assert len(screenshots) == 18 and len({x["sha256"] for x in screenshots}) == 18
+          manifest = {
+              "schemaVersion": 1,
+              "productionSourceSha": "d6583fe1779528f8583ca0db4d86f0246b13ec84",
+              "productionSourceTree": "e9f8e6728316b35b6b83c13d9efdf8c5c8f7430e",
+              "fixtureCommit": os.environ["GITHUB_SHA"],
+              "workflowRunId": os.environ["GITHUB_RUN_ID"],
+              "workflowRunAttempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "debugEmulatorApkSha256": digest(pathlib.Path("app/build/outputs/apk/debug/app-debug.apk")),
+              "instrumentationApkSha256": digest(pathlib.Path("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")),
+              "applicationId": "com.shelfpulse.ai.emulator",
+              "versionCode": 14, "versionName": "2.5.0", "api": 35, "abi": "x86_64",
+              "width": 400, "height": 800, "densityDpi": 160, "fontScale": 1,
+              "modelParamSha256": "de23d8459a0e0b280b33a2ff4e68758f8daa3563960f355cdf6a362908ab53d1",
+              "modelBinSha256": "18e0f8d1fc7e4835796ad6c0c38da990adf109c6bd5f7b9f75a41012da9ad394",
+              "syntheticClipSha256": clip_sha,
+              "appearanceScope": "Selected Dark/Light only on migrated shell, Snap result, compact Video controls and History; legacy OTA dialog and image viewport stay dark. Two representative retired Live pages only; active camera HUD stays dark.",
+              "limitations": ["Real debug x86 emulator screenshots, not signed ARM64 production APK or physical device.", "Snap and Video use actual synthetic input through production ViewModel seams, not Android picker proof.", "Retired Live examples only, not live camera/HUD; legacy OTA stays dark, no full app-wide Light claim.", "No accuracy, speed, actual OTA network/download/install or physical UI reliability claim.", "Visually inspect all actual PNGs and require final-source gate before README publication."],
+              "screenshots": screenshots
+          }
+          (gallery / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          print("Verified 18 exact-route actual PNGs and provenance; visual review still required.")
+          PY
+      - name: Retain reviewed-input appearance gallery candidate (no README publication)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: shelfpulse-real-appearance-gallery-candidate
+          path: ${{ runner.temp }}/readme-appearance-gallery/
+          if-no-files-found: error
+          retention-days: 3
