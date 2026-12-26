@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -377,15 +378,24 @@ fun VideoAuditScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            LinearProgressIndicator(
-                                progress = { progress.coerceIn(0f, 1f) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp)),
-                                color = Color(panel.primaryAction.background),
-                                trackColor = Color(panel.controlOutline)
-                            )
+                            // Keep the unfilled track distinct from both the fill and its
+                            // surrounding surface. The outline defines the full progress extent;
+                            // the numeric sample label remains the non-color progress cue.
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .border(1.dp, Color(panel.controlOutline), RoundedCornerShape(4.dp))
+                                    .padding(1.dp)
+                            ) {
+                                LinearProgressIndicator(
+                                    progress = { progress.coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp)),
+                                    color = Color(panel.primaryAction.background),
+                                    trackColor = Color(panel.raisedSurface.background)
+                                )
+                            }
                             Text(
                                 text = stringResource(R.string.video_audit_sample_progress, uiState.currentFrame, uiState.totalFrames),
                                 color = Color(panel.mutedText),

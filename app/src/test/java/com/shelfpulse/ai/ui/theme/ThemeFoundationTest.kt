@@ -77,6 +77,18 @@ class ThemeFoundationTest {
         }
     }
 
+    @Test fun videoProgressFillTrackOutlineAndNumericLabelMeetContrastTargets() {
+        listOf(ShelfPulseThemeFoundation.dark, ShelfPulseThemeFoundation.light).forEach { p ->
+            // The raised track is intentionally subtle against the surrounding surface.
+            // Its explicit outline provides the accessible boundary.
+            assertContrast(p.primaryAction.background, p.raisedSurface.background, 3.0)
+            assertContrast(p.controlOutline, p.raisedSurface.background, 3.0)
+            assertContrast(p.controlOutline, p.surface.background, 3.0)
+            assertContrast(p.primaryAction.background, p.surface.background, 3.0)
+            assertContrast(p.mutedText, p.surface.background, 4.5)
+        }
+    }
+
     @Test fun darkShellRetainsExactLegacySchemeAndLightSystemResolve() {
         assertSame(LegacyDarkColorScheme, shellColorScheme(ShelfPulseThemeMode.DARK, false))
         assertSame(LegacyDarkColorScheme, shellColorScheme(ShelfPulseThemeMode.DARK, true))
