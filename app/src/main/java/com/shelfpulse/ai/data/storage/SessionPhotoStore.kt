@@ -6,6 +6,10 @@ import android.graphics.BitmapFactory
 import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.util.UUID
 
 object SessionPhotoStore {
     private const val TAG = "SessionPhotoStore"
@@ -38,6 +42,61 @@ object SessionPhotoStore {
             Log.e(TAG, "Failed to save session photo for session $sessionId", e)
             null
         }
+    }
+
+    /**
+     * Manual evidence is required. Stage checked image bytes before the Room
+     * transaction; never overwrite an existing session photo. Caller holds
+     * the inventory snapshot fence until commit or cleanup.
+     */
+    internal fun stageManualPhoto(context: Context, bitmap: Bitmap): File {
+        val dir = File(context.filesDir, DIR_NAME)
+        if (!dir.exists() && !dir.mkdir()) throw IOException("Cannot create evidence directory")
+        if (!Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) throw IOException("Invalid evidence directory")
+        val staged = File(dir, "manual-stage-${UUID.randomUUID()}.jpg")
+        if (!staged.createNewFile()) throw IOException("Cannot reserve evidence file")
+        var complete = false
+        try {
+            val scaled = scaleBitmapDown(bitmap, MAX_SIDE_PX)
+            try {
+                FileOutputStream(staged).use { out ->
+                    if (!scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)) {
+                        throw IOException("Evidence encoding failed")
+                    }
+                    out.flush()
+                    out.fd.sync()
+                }
+                val decoded = BitmapFactory.decodeFile(staged.absolutePath)
+                    ?: throw IOException("Evidence verification failed")
+                try {
+                    if (decoded.width != scaled.width || decoded.height != scaled.height ||
+                        staged.length() <= 0L) throw IOException("Invalid evidence image")
+                } finally {
+                    decoded.recycle()
+                }
+            } finally {
+                if (scaled !== bitmap) scaled.recycle()
+            }
+            complete = true
+            return staged
+        } finally {
+            if (!complete) staged.delete()
+        }
+    }
+
+    internal fun promoteManualPhoto(staged: File, sessionId: Long): File {
+        require(sessionId > 0)
+        val finalFile = File(requireNotNull(staged.parentFile), "session_${sessionId}.jpg")
+        // No REPLACE_EXISTING: never destroy earlier or uncertain evidence.
+        Files.move(staged.toPath(), finalFile.toPath())
+        return finalFile
+    }
+
+    internal fun syncManualPhotoDirectory(photo: File) {
+        val directory = android.system.Os.open(requireNotNull(photo.parentFile).absolutePath,
+            android.system.OsConstants.O_RDONLY or android.system.OsConstants.O_DIRECTORY, 0)
+        try { android.system.Os.fsync(directory) }
+        finally { android.system.Os.close(directory) }
     }
 
     fun loadPhoto(photoPath: String?): Bitmap? {

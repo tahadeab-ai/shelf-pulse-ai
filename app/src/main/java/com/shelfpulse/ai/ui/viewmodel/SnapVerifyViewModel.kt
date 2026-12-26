@@ -7,6 +7,7 @@ import androidx.annotation.MainThread
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.shelfpulse.ai.data.repository.InventoryRepository
+import com.shelfpulse.ai.data.repository.ManualEvidenceCommitUncertainException
 import com.shelfpulse.ai.data.repository.processCatalogWriteFence
 import com.shelfpulse.ai.data.repository.processInventorySnapshotFence
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
@@ -56,6 +57,7 @@ data class SnapVerifyUiState(
     val lastSavedSessionId: Long? = null,
     val committedEarlierSnapshot: Boolean = false,
     val saveFailed: Boolean = false,
+    val saveOutcomeUncertain: Boolean = false,
     val liveConfFilter: Float = DEFAULT_PHOTO_DISPLAY_CONFIDENCE,
     val showLabels: Boolean = false,
     val selectedBoxIndex: Int? = null,
@@ -90,7 +92,7 @@ data class SnapVerifyUiState(
             detections.none { it.isExcluded || it.isManualMarker } &&
             detections.any { it.score >= SINGLE_PHOTO_NATIVE_CONFIDENCE && it.score < liveConfFilter }
 
-    val canCommitReview: Boolean get() = canSaveResult && lastSavedSessionId == null
+    val canCommitReview: Boolean get() = canSaveResult && lastSavedSessionId == null && !saveOutcomeUncertain
 
     val frontFacings: Int
         get() = visibleCount
@@ -220,7 +222,7 @@ class SnapVerifyViewModel(
             scanStatus = PhotoScanStatus.MANUAL_REVIEW, detections = emptyList(),
             telemetry = Telemetry(targetResolution = 0, tileCount = 0),
             selectedBoxIndex = null, isSaved = false, lastSavedSessionId = null,
-            committedEarlierSnapshot = false, saveFailed = false
+            committedEarlierSnapshot = false, saveFailed = false, saveOutcomeUncertain = false
         )
         return true
     }
@@ -246,7 +248,7 @@ class SnapVerifyViewModel(
                 isSaved = false,
                 lastSavedSessionId = null,
                 committedEarlierSnapshot = false,
-                saveFailed = false
+                saveFailed = false, saveOutcomeUncertain = false
             )
         }
 
@@ -389,7 +391,9 @@ class SnapVerifyViewModel(
                             // The logical backup snapshot cannot observe the
                             // committed session before its optional photo link settles.
                             processInventorySnapshotFence.withStableInventory {
-                                val sessionId = repository.saveSession(session, records)
+                                val sessionId = if (state.isManualReview) {
+                                    repository.saveManualSessionWithPhoto(session, records, requireNotNull(appContext), requireNotNull(capturedBmp))
+                                } else repository.saveSession(session, records)
                                 runCatching {
                                     if (!state.linkedBarcode.isNullOrBlank() && !state.linkedProductName.isNullOrBlank()) {
                                         repository.upsertProductFromReview(
@@ -408,7 +412,7 @@ class SnapVerifyViewModel(
                                 }
 
                                 // Save photo to private internal storage and link to session
-                                if (appContext != null && capturedBmp != null) {
+                                if (!state.isManualReview && appContext != null && capturedBmp != null) {
                                     runCatching {
                                         val savedPath = SessionPhotoStore.savePhoto(appContext, sessionId, capturedBmp)
                                         if (savedPath != null) {
@@ -429,14 +433,16 @@ class SnapVerifyViewModel(
                     } catch (failure: Exception) {
                         Log.e("SnapVerifyViewModel", "Inventory save failed: ${failure.javaClass.simpleName}")
                         _uiState.update { current ->
-                            if (current.generation == state.generation) current.copy(saveFailed = true)
+                            if (current.generation == state.generation) current.copy(
+                                saveFailed = failure !is ManualEvidenceCommitUncertainException,
+                                saveOutcomeUncertain = failure is ManualEvidenceCommitUncertainException)
                             else current
                         }
                         return@withContext
                     }
                     val cleared = clearedState(state)
                     if (completeSavedDraft(_uiState, state, cleared)) {
-                        pickerAdmission.afterSavedDraftCleared(state.generation, cleared.generation)
+                        pickerAdmission.afterSavedDraftCleared(state.generation, cleared.generation, manualOnly)
                     } else {
                         // The database committed an earlier version of this review.
                         // Preserve edits, but do not allow the same capture/audit

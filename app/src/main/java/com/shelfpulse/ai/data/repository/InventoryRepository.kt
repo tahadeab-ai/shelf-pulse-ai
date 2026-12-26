@@ -5,6 +5,10 @@ import com.shelfpulse.ai.data.backup.readBoundedRestorePhotoReferences
 import com.shelfpulse.ai.data.db.ShelfPulseDatabase
 import com.shelfpulse.ai.data.storage.OwnedSessionPhotoFiles
 import java.io.File
+import android.content.Context
+import android.graphics.Bitmap
+import com.shelfpulse.ai.data.storage.SessionPhotoStore
+import com.shelfpulse.ai.domain.model.MANUAL_SNAP_MODE
 
 import com.shelfpulse.ai.data.db.SessionDeletionOutcome
 import com.shelfpulse.ai.data.db.InventoryDao
@@ -20,6 +24,8 @@ import com.shelfpulse.ai.domain.model.ShelfScanRecord
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+
+internal class ManualEvidenceCommitUncertainException : IllegalStateException("Manual evidence commit could not be confirmed")
 
 class InventoryRepository(
     private val dao: InventoryDao,
@@ -93,6 +99,71 @@ class InventoryRepository(
         }
 
         return dao.saveFullSession(sessionEntity, recordEntities)
+    }
+
+    /** Caller holds processInventorySnapshotFence. Required evidence is staged
+     * before rows are inserted; promoted bytes are linked within the same Room
+     * transaction as session/records. DB rollback leaves no visible count.
+     */
+    internal suspend fun saveManualSessionWithPhoto(
+        session: InventorySession, records: List<ShelfScanRecord>, context: Context, bitmap: Bitmap
+    ): Long {
+        require(session.id == 0L && session.mode == MANUAL_SNAP_MODE && session.photoPath == null &&
+            session.syncStatus == "LOCAL_ONLY" && records.all { it.isManual })
+        val database = requireNotNull(photoCleanupDatabase)
+        val root = requireNotNull(privateFilesDir)
+        check(root.canonicalFile == context.filesDir.canonicalFile)
+        val staged = SessionPhotoStore.stageManualPhoto(context, bitmap)
+        var promoted: File? = null
+        var promotedId: Long? = null
+        var committed = false
+        try {
+            val id = database.withTransaction {
+                val newId = saveSession(session, records)
+                val photo = SessionPhotoStore.promoteManualPhoto(staged, newId)
+                promoted = photo
+                promotedId = newId
+                SessionPhotoStore.syncManualPhotoDirectory(photo)
+                dao.updatePhotoPath(newId, photo.absolutePath)
+                check(dao.getSessionById(newId)?.photoPath == photo.absolutePath)
+                newId
+            }
+            committed = true
+            return id
+        } catch (failure: Exception) {
+            val photo = promoted
+            val id = promotedId
+            // A transport/transaction-ending error is not evidence of rollback.
+            // Confirm the exact row before either reporting success or allowing
+            // the operator to retry. Never automatically insert a second row.
+            if (photo != null && id != null) {
+                val row = try { dao.getSessionById(id) }
+                    catch (_: Exception) { throw ManualEvidenceCommitUncertainException() }
+                if (row?.photoPath == photo.absolutePath) {
+                    committed = true
+                    return id
+                }
+                if (row != null) throw ManualEvidenceCommitUncertainException()
+            }
+            throw failure
+        } finally {
+            if (!committed) {
+                staged.delete()
+                // If the DB outcome is uncertain, retain bytes until reference
+                // reconciliation. Never remove a referenced or foreign file.
+                promoted?.let { photo ->
+                    try {
+                        database.withTransaction {
+                            OwnedSessionPhotoFiles.removeIfUnreferenced(root, photo.absolutePath, promotedId) {
+                                database.portableInventoryDao().countPhotoReferences(it) > 0
+                            }
+                        }
+                    } catch (_: Exception) {
+                        android.util.Log.w("InventoryReview", "Manual evidence cleanup incomplete")
+                    }
+                }
+            }
+        }
     }
 
     suspend fun getRecordsForSession(sessionId: Long): List<ShelfScanRecord> {

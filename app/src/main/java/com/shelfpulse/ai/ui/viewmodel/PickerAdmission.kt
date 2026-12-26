@@ -22,13 +22,15 @@ internal class PickerAdmission {
     }
 
     /** Exact saved-draft cleanup alone must not revoke a picker launched while saving.
-     * Keep its original model epoch, so a reload still invalidates the selection.
+     * Keep the original native model epoch; manual tickets instead track the draft generation.
      * Call only after successful compare-and-set of the saved snapshot on Main.
      */
-    fun afterSavedDraftCleared(savedGeneration: Long, clearedGeneration: Long) {
+    fun afterSavedDraftCleared(savedGeneration: Long, clearedGeneration: Long, manualOnly: Boolean = false) {
         val ticket = pending ?: return
         if (ticket.generation == savedGeneration && clearedGeneration == savedGeneration + 1) {
-            pending = ticket.copy(generation = clearedGeneration)
+            if (!manualOnly || ticket.epoch == savedGeneration) {
+                pending = ticket.copy(epoch = if (manualOnly) clearedGeneration else ticket.epoch, generation = clearedGeneration)
+            }
         }
     }
 
