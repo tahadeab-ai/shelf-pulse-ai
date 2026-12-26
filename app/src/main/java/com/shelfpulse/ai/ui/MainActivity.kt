@@ -18,7 +18,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -36,10 +40,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.shelfpulse.ai.ui.screens.*
-import com.shelfpulse.ai.ui.theme.Emerald500
-import com.shelfpulse.ai.ui.theme.ShelfPulseTheme
-import com.shelfpulse.ai.ui.theme.Slate800
-import com.shelfpulse.ai.ui.theme.Slate900
+import com.shelfpulse.ai.ui.theme.ShelfPulseShellTheme
+import com.shelfpulse.ai.ui.theme.ShelfPulseThemeStorage
+import com.shelfpulse.ai.ui.theme.LegacyShelfPulseContent
+import com.shelfpulse.ai.ui.theme.LocalShelfPulseShellDark
+import com.shelfpulse.ai.ui.theme.currentAdaptivePalette
+import com.shelfpulse.ai.ui.components.AppearanceSettingsDialog
 import com.shelfpulse.ai.ui.viewmodel.HistoryViewModel
 import com.shelfpulse.ai.ui.viewmodel.PortableBackupViewModel
 import com.shelfpulse.ai.ui.viewmodel.LiveScanViewModel
@@ -70,6 +76,16 @@ internal fun reconcileLiveScreenAdmission(
 
 class MainActivity : AppCompatActivity() {
 
+    @Suppress("DEPRECATION")
+    private fun applyAppearanceBars(color: Int, dark: Boolean) {
+        window.statusBarColor = color
+        window.navigationBarColor = color
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -96,14 +112,42 @@ class MainActivity : AppCompatActivity() {
             liveViewModel.invalidateModelTracking()
         }
 
+        val appearanceStorage = ShelfPulseThemeStorage(app)
         setContent {
-            ShelfPulseTheme {
+            var appearanceMode by remember { mutableStateOf(appearanceStorage.read()) }
+            var appearanceSaving by remember { mutableStateOf(false) }
+            var appearanceError by remember { mutableStateOf(false) }
+            val appearanceScope = rememberCoroutineScope()
+            ShelfPulseShellTheme(appearanceMode) {
                 var selectedTab by rememberSaveable { mutableStateOf(NavigationTab.SNAP_VERIFY) }
                 var showBackup by rememberSaveable { mutableStateOf(false) }
                 var showUpdates by rememberSaveable { mutableStateOf(false) }
-                UpdateDialog(app.appUpdater, this@MainActivity, showUpdates) { showUpdates = false }
+                var showAppearance by rememberSaveable { mutableStateOf(false) }
+                val shellDark = LocalShelfPulseShellDark.current
+                val adaptivePalette = currentAdaptivePalette()
+                val barColor = MaterialTheme.colorScheme.background.toArgb()
+                // The shell owns system-bar areas; legacy scan contents sit inside
+                // their existing dark surface rather than inheriting a light palette.
+                SideEffect { applyAppearanceBars(barColor, shellDark) }
+                LegacyShelfPulseContent {
+                    UpdateDialog(app.appUpdater, this@MainActivity, showUpdates) { showUpdates = false }
+                    PortableBackupDialog(backupViewModel, showBackup) { showBackup = false }
+                }
+                if (showAppearance) AppearanceSettingsDialog(appearanceMode, appearanceSaving, appearanceError,
+                    onSelect = { selected ->
+                        if (!appearanceSaving && selected != appearanceMode) {
+                            appearanceSaving = true
+                            appearanceError = false
+                            appearanceScope.launch {
+                                try {
+                                    if (appearanceStorage.save(selected)) appearanceMode = selected
+                                    else appearanceError = true
+                                } finally { appearanceSaving = false }
+                            }
+                        }
+                    },
+                    onDismiss = { if (!appearanceSaving) { showAppearance = false; appearanceError = false } })
                 val updateStatus by app.appUpdater.state.collectAsState()
-                PortableBackupDialog(backupViewModel, showBackup) { showBackup = false }
                 val liveScreenToken = remember { Any() }
                 val engineReady by app.nativeEngine.modelReady.collectAsState()
                 val trackedEpoch by app.nativeEngine.trackedEpochChanges.collectAsState()
@@ -249,7 +293,7 @@ class MainActivity : AppCompatActivity() {
                         },
                         bottomBar = {
                             NavigationBar(
-                                containerColor = Slate900,
+                                containerColor = MaterialTheme.colorScheme.background,
                                 tonalElevation = 8.dp
                             ) {
                                 NavigationTab.values().forEach { tab ->
@@ -271,8 +315,8 @@ class MainActivity : AppCompatActivity() {
                                         },
                                         label = { Text(stringResource(tab.titleRes)) },
                                         colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = Slate900,
-                                            indicatorColor = Emerald500
+                                            selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                            indicatorColor = MaterialTheme.colorScheme.primary
                                         )
                                     )
                                 }
@@ -287,7 +331,9 @@ class MainActivity : AppCompatActivity() {
                                 else -> false
                             }
                             when {
-                                selectedTab == NavigationTab.HISTORY -> HistoryScreen(historyViewModel, onBackup = { showBackup = true }, onUpdates = { showUpdates = true })
+                                selectedTab == NavigationTab.HISTORY -> HistoryScreen(historyViewModel,
+                                    onBackup = { showBackup = true }, onUpdates = { showUpdates = true },
+                                    onAppearance = { showAppearance = true })
                                 retainedReview -> Column(Modifier.fillMaxSize()) {
                                     Row(
                                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -311,11 +357,11 @@ class MainActivity : AppCompatActivity() {
                                         }
                                     }
                                     Box(Modifier.weight(1f)) {
-                                        when (selectedTab) {
-                                            NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(snapViewModel, allowNewScan = false)
-                                            NavigationTab.LIVE_SCAN -> RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner, canRecover = false)
-                                            else -> VideoAuditScreen(videoAuditViewModel, allowNewScan = false)
-                                        }
+                                        if (selectedTab == NavigationTab.SNAP_VERIFY) {
+                                            SnapVerifyScreen(snapViewModel, allowNewScan = false)
+                                        } else if (selectedTab == NavigationTab.LIVE_SCAN) {
+                                            RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner, canRecover = false)
+                                        } else VideoAuditScreen(videoAuditViewModel, allowNewScan = false)
                                     }
                                 }
                                 !hasCameraPermission -> CameraPermissionFallback(onGrant = {
@@ -347,18 +393,24 @@ class MainActivity : AppCompatActivity() {
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Text(stringResource(if (activeVideoEpoch != null)
-                                        R.string.live_video_tracker_busy else R.string.live_video_tracker_released))
+                                        R.string.live_video_tracker_busy else R.string.live_video_tracker_released),
+                                        color = Color(adaptivePalette.warning.foreground),
+                                        modifier = Modifier.background(Color(adaptivePalette.warning.container)).padding(8.dp))
                                     Button(
                                         enabled = activeVideoEpoch == null && liveWaitingForVideo && !recoveringLiveOwner,
-                                        onClick = { liveViewModel.retryInitialLiveOwner() }
+                                        onClick = { liveViewModel.retryInitialLiveOwner() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(adaptivePalette.primaryAction.background),
+                                            contentColor = Color(adaptivePalette.primaryAction.foreground),
+                                            disabledContainerColor = Color(adaptivePalette.raisedSurface.background),
+                                            disabledContentColor = Color(adaptivePalette.mutedText))
                                     ) { Text(stringResource(R.string.live_video_tracker_retry)) }
                                 }
                                 selectedTab == NavigationTab.LIVE_SCAN && !liveHasClaimedOwner -> Box(
                                     Modifier.fillMaxSize(), contentAlignment = Alignment.Center
                                 ) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        CircularProgressIndicator()
-                                        Text(stringResource(R.string.live_tracker_preparing))
+                                        CircularProgressIndicator(color = Color(adaptivePalette.primaryAction.background))
+                                        Text(stringResource(R.string.live_tracker_preparing), color = Color(adaptivePalette.page.foreground))
                                     }
                                 }
                                 selectedTab == NavigationTab.LIVE_SCAN && (!liveOwnsTracker || liveDetachedReview) ->
@@ -368,7 +420,7 @@ class MainActivity : AppCompatActivity() {
                                 // Disposing the old screen closes its binding and
                                 // analyzer. A queued frame cannot borrow the replacement epoch.
                                 selectedTab == NavigationTab.LIVE_SCAN -> key(trackedEpoch) {
-                                    LiveScanScreen(liveViewModel)
+                                    LegacyScanSurface { LiveScanScreen(liveViewModel) }
                                 }
                                 else -> VideoAuditScreen(videoAuditViewModel)
                             }
@@ -380,12 +432,21 @@ class MainActivity : AppCompatActivity() {
     }
 }
 
+/** Fixed dark body until each legacy screen is independently migrated. */
+@Composable
+private fun LegacyScanSurface(content: @Composable () -> Unit) {
+    LegacyShelfPulseContent {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground, content = content)
+    }
+}
+
 @Composable
 private fun CameraPermissionFallback(onGrant: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Slate900)
+            .background(MaterialTheme.colorScheme.background)
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -396,7 +457,7 @@ private fun CameraPermissionFallback(onGrant: () -> Unit) {
             Icon(
                 imageVector = Icons.Default.CameraAlt,
                 contentDescription = null,
-                tint = Emerald500,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(64.dp)
             )
             Text(
@@ -406,9 +467,9 @@ private fun CameraPermissionFallback(onGrant: () -> Unit) {
             )
             Button(
                 onClick = onGrant,
-                colors = ButtonDefaults.buttonColors(containerColor = Emerald500)
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
             ) {
-                Text(text = stringResource(R.string.btn_grant_permission), color = Slate900)
+                Text(text = stringResource(R.string.btn_grant_permission), color = MaterialTheme.colorScheme.onPrimary)
             }
         }
     }
