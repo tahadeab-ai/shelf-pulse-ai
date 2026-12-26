@@ -36,8 +36,8 @@ class UpdateFileProvider : FileProvider()
 internal class AppUpdater(private val context: Context) {
     enum class Phase { IDLE, CHECKING, CURRENT, AVAILABLE, DOWNLOADING, READY, VERIFYING,
         PERMISSION, INSTALL_READY, INSTALLER_OPENED, INSTALLER_UNAVAILABLE, PROTECTED, CLEANUP_FAILED,
-        CANCELLED, WIFI_REQUIRED, NO_FEED, INVALID, FAILED }
-    data class Status(val phase: Phase, val release: ReleaseContract.Release? = null, val progress: Int = 0, val cached: Boolean = false, val handedOff: Boolean = false)
+        CANCELLED, WIFI_REQUIRED, NO_FEED, INVALID, FAILED, RETAINED_UNAVAILABLE }
+    data class Status(val phase: Phase, val release: ReleaseContract.Release? = null, val progress: Int = 0, val cached: Boolean = false, val handedOff: Boolean = false, val retainedSelection: Boolean = false)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val dir get() = File(context.cacheDir, "verified-updates")
@@ -63,9 +63,11 @@ internal class AppUpdater(private val context: Context) {
     private var job: Job? = null
     private var autoJob = false
     private var ready: File? = null
+    private var retainedSelection = false
     private fun status(phase: Phase, release: ReleaseContract.Release? = null, progress: Int = 0) =
         Status(if (cleanupBlocked) Phase.CLEANUP_FAILED else phase, release, progress,
-            ready != null, ready?.let { ReleaseContract.isHandoff(it.name) } == true)
+            ready != null, ready?.let { ReleaseContract.isHandoff(it.name) } == true,
+            ready != null && retainedSelection)
 
     private fun active(activity: Activity): Boolean =
         activity in foreground && !activity.isFinishing && !activity.isDestroyed &&
@@ -217,12 +219,17 @@ internal class AppUpdater(private val context: Context) {
     private fun record(name: String): ReleaseContract.Handoff? =
         ReleaseContract.handoff(handoffs.getString(name, null))
 
-    private suspend fun verifyFile(file: File, r: ReleaseContract.Release) {
-        require(file.isFile && !Files.isSymbolicLink(file.toPath()) && file.length() == r.sizeBytes)
+    private suspend fun verifyFileBytes(file: File, size: Long, digest: String) {
+        require(size in 1..ReleaseContract.MAX_APK &&
+            Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) && file.length() == size)
         val coroutine = currentCoroutineContext()
         file.inputStream().use { ReleaseContract.copyExact(it,
             object : OutputStream() { override fun write(b: Int) {}; override fun write(b: ByteArray, off: Int, len: Int) {} },
-            r.sizeBytes, r.sha256, { coroutine.ensureActive() }) }
+            size, digest, { coroutine.ensureActive() }) }
+    }
+
+    private suspend fun verifyFile(file: File, r: ReleaseContract.Release) {
+        verifyFileBytes(file, r.sizeBytes, r.sha256)
         require(ReleaseContract.canInstall(r, installed(), archive(file)))
     }
 
@@ -235,6 +242,7 @@ internal class AppUpdater(private val context: Context) {
         if (cleanupBlocked || job?.isCompleted == false || !ReleaseContract.isHandoff(file.name)) return
         verifiedOwner = null
         ready = null
+        retainedSelection = false
         checkInternal(false)
     }
 
@@ -244,8 +252,53 @@ internal class AppUpdater(private val context: Context) {
         // permission to remove any ledger record or unrelated/protected path.
         verifiedOwner = null
         ready = null
-        mutable.value = status(Phase.AVAILABLE, release)
+        val wasRetained = retainedSelection
+        retainedSelection = false
+        mutable.value = if (wasRetained) status(Phase.RETAINED_UNAVAILABLE) else status(Phase.AVAILABLE, release)
         return true
+    }
+
+    /** Explicit user retry of a previously verified, locally retained APK.
+     * The ledger is only a digest/code locator: verify bytes and signed identity
+     * afresh, no network, no installer handoff, and no changes to cache/ledger.
+     */
+    fun retryRetainedUpdate() {
+        if (ready != null || cleanupBlocked || job?.isCompleted == false) return
+        verifiedOwner = null
+        retainedSelection = false
+        val prior = mutable.value.release?.takeIf { it.apkUrl.isNotBlank() }
+        begin(Phase.VERIFYING, prior) {
+            val recovered = try {
+                withContext(Dispatchers.IO) {
+                    val current = installed()
+                    require(current.applicationId == ReleaseContract.APP)
+                    val entries = if (dir.exists()) requireNotNull(dir.listFiles()) else emptyArray<File>()
+                    require(entries.size <= ReleaseContract.MAX_RETAINED_SCAN)
+                    val known = entries.mapNotNull { file ->
+                        if (!ReleaseContract.isHandoff(file.name)) null
+                        else record(file.name)?.let { file.name to it }
+                    }
+                    val selected = ReleaseContract.latestRetained(known, current.versionCode)
+                        ?: return@withContext null
+                    val file = File(dir, selected.first)
+                    require(Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                    val size = file.length()
+                    // Do not ask Android to parse an unverified retained archive.
+                    verifyFileBytes(file, size, selected.second.sha256)
+                    val local = ReleaseContract.localRetainedRelease(selected.second, current,
+                        archive(file), size) ?: return@withContext null
+                    file to local
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+            if (recovered == null) {
+                mutable.value = status(Phase.RETAINED_UNAVAILABLE, prior)
+            } else {
+                ready = recovered.first
+                retainedSelection = true
+                mutable.value = status(Phase.READY, recovered.second, 100)
+            }
+        }
     }
 
     private fun checkInternal(automatic: Boolean) {
@@ -273,6 +326,7 @@ internal class AppUpdater(private val context: Context) {
                     found.singleOrNull()?.also { verifyFile(it, release) }
                 }
                 ready = matching
+                retainedSelection = false
                 mutable.value = status(if (matching != null) Phase.READY else Phase.AVAILABLE, release)
             }
         }
@@ -281,8 +335,8 @@ internal class AppUpdater(private val context: Context) {
     fun download() {
         val s = mutable.value
         val release = s.release ?: return
-        if (s.phase !in listOf(Phase.AVAILABLE, Phase.CANCELLED, Phase.WIFI_REQUIRED, Phase.FAILED) ||
-            ready != null || cleanupBlocked) return
+        if (s.phase !in listOf(Phase.AVAILABLE, Phase.CANCELLED, Phase.WIFI_REQUIRED, Phase.FAILED, Phase.RETAINED_UNAVAILABLE) ||
+            release.apkUrl.isBlank() || ready != null || cleanupBlocked) return
         begin(Phase.DOWNLOADING, release) {
             var part: File? = null
             var completed: File? = null
@@ -324,6 +378,7 @@ internal class AppUpdater(private val context: Context) {
                     apk
                 }
                 ready = result
+                retainedSelection = false
                 mutable.value = status(Phase.READY, release, 100)
             } finally {
                 // withContext can discard a successful result on cancellation.

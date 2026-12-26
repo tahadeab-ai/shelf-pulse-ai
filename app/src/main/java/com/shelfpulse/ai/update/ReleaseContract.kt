@@ -171,6 +171,33 @@ internal object ReleaseContract {
         if (code !in 1..Int.MAX_VALUE.toLong() || code.toString() != parts[0]) return null
         return Handoff(code, parts[1])
     }
+    const val MAX_RETAINED_SCAN = 32
+    /** A single newest known path, never guess between copies with the same code.
+     * The selected record and file still require full independent verification. */
+    fun latestRetained(entries: List<Pair<String, Handoff>>, installedCode: Long): Pair<String, Handoff>? {
+        if (entries.size > MAX_RETAINED_SCAN || installedCode < 0 ||
+            entries.any { !isHandoff(it.first) || handoff(it.second.encoded()) != it.second } ||
+            entries.map { it.first }.distinct().size != entries.size) return null
+        val eligible = entries.filter { it.second.version > installedCode }
+        val highest = eligible.maxOfOrNull { it.second.version } ?: return null
+        return eligible.singleOrNull { it.second.version == highest }
+    }
+
+    /** A local-only descriptor derived from authenticated ledger bytes and the
+     * exact installed/archive identity. Deliberately no tag, URL or changelog:
+     * this is not a fresh feed, and the caller must stream-check the ledger
+     * digest before selecting it for the separate user verification action. */
+    fun localRetainedRelease(marker: Handoff, installed: ApkIdentity, archive: ApkIdentity,
+        size: Long): Release? {
+        if (handoff(marker.encoded()) != marker || size !in 1..MAX_APK || installed.debuggable) return null
+        val name = archive.versionName ?: return null
+        if (!version.matches(name)) return null
+        val signer = installed.signerDigests.singleOrNull() ?: return null
+        if (!hash.matches(signer)) return null
+        val local = Release(marker.version, name, "", "", marker.sha256, size, signer, "")
+        return local.takeIf { canInstall(it, installed, archive) }
+    }
+
     // A renamed handoff file stays protected even if the ledger write failed
     // or the process died before completing it. Only a verified newer/equal
     // installed version can make a valid recorded handoff obsolete.
