@@ -302,6 +302,9 @@
     <string name="ota_installer_unavailable">No unique trusted Android package installer was found. No file access was granted.</string>
     <string name="ota_handoff_protected">A copy handed to Android is retained until its installed version is confirmed. Return and verify the same file to retry.</string>
     <string name="ota_check_keep_handoff">Check for a newer update (keep the handed-off copy)</string>
-    <string name="ota_cache_limit_recovery">Protected update files remain. Complete installation in Android, then check again. If needed, obtain a newer stable Android APK from the official GitHub release, verify its SHA-256 and signing certificate, and install over this app without uninstalling or clearing data. Reopen, check again, and discard only files the app can safely remove. Contact support if protected files still remain.</string>
+    <string name="ota_retry_retained">Find and verify a previously retained update</string>
+    <string name="ota_retained_selected">Previously retained verified update selected. It may not be the latest release. Verify for installation again before opening Android installer.</string>
+    <string name="ota_retained_unavailable">No retained update could be safely selected. No protected file was removed. Check for updates again or use the official newer signed Android release if needed.</string>
+    <string name="ota_cache_limit_recovery">Protected update files remain. Find and verify a previously retained update, or complete installation in Android, then check again. If needed, obtain a newer stable Android APK from the official GitHub release, verify its SHA-256 and signing certificate, and install over this app without uninstalling or clearing data. Reopen, check again, and discard only files the app can safely remove. Contact support if protected files still remain.</string>
     <string name="ota_cleanup_failed">Update cleanup is incomplete. Discard unprotected cached files before starting another operation.</string>
 </resources>
