@@ -744,9 +744,13 @@ fun SnapVerifyScreen(
 
                 }
 
-                if (uiState.committedEarlierSnapshot || uiState.saveFailed) {
+                if (uiState.committedEarlierSnapshot || uiState.saveFailed || uiState.saveOutcomeUncertain) {
                     Text(
-                        text = stringResource(if (uiState.saveFailed) R.string.review_save_failed else R.string.review_previous_snapshot_warning),
+                        text = stringResource(when {
+                            uiState.saveOutcomeUncertain -> R.string.manual_save_uncertain
+                            uiState.saveFailed -> R.string.review_save_failed
+                            else -> R.string.review_previous_snapshot_warning
+                        }),
                         color = Color(if (uiState.saveFailed) palette.danger.foreground else palette.warning.foreground),
                         modifier = Modifier.fillMaxWidth()
                             .background(Color(if (uiState.saveFailed) palette.danger.container else palette.warning.container))

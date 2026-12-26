@@ -8,6 +8,7 @@ import java.nio.file.Path
 /** Caller holds the process inventory fence and a Room reference transaction. */
 internal object OwnedSessionPhotoFiles {
     private val photoName = Regex("session_[1-9][0-9]*\\.jpg")
+    private val manualStage = Regex("manual-stage-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.jpg")
     private val restoreOperation = Regex("restore-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
     private fun root(filesDir: File): Path {
@@ -56,6 +57,10 @@ internal object OwnedSessionPhotoFiles {
                 // writing its normal photo and attaching photoPath. Keep the
                 // only candidate bytes whenever that local identity still exists.
                 val name = entry.fileName.toString()
+                if (manualStage.matches(name) && Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
+                    if (!isReferenced(entry.toAbsolutePath().toString())) Files.deleteIfExists(entry)
+                    continue
+                }
                 if (!isPhotoName(name) || !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) continue
                 val id = requireNotNull(name.removePrefix("session_").removeSuffix(".jpg").toLongOrNull())
                 if (isSessionPresent(id)) continue
