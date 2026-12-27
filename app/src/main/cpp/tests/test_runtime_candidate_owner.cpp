@@ -6,6 +6,13 @@
 #include <memory>
 #include <stdexcept>
 
+#if defined(SHELFPULSE_EXPECT_EXCEPTIONS) && !defined(__cpp_exceptions) && !defined(__EXCEPTIONS)
+#error "Exception-enabled candidate fixture requires compiler exception support"
+#endif
+#if defined(SHELFPULSE_EXPECT_NO_EXCEPTIONS) && (defined(__cpp_exceptions) || defined(__EXCEPTIONS))
+#error "No-exceptions candidate fixture unexpectedly has compiler exception support"
+#endif
+
 namespace {
 
 struct Lifetime {
@@ -87,6 +94,7 @@ void failed_load_reclaims_partial_candidate_without_creating_tracker() {
     assert(life.detector_destructions == 2 && life.tracker_destructions == 1);
 }
 
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS)
 void exceptions_never_publish_partial_pair() {
     for (int failure_stage : {0, 1, 2}) {
         Lifetime life;
@@ -122,6 +130,8 @@ void exceptions_never_publish_partial_pair() {
     }
 }
 
+#endif
+
 void missing_factory_result_is_fail_closed() {
     for (bool missing_detector : {true, false}) {
         Lifetime life;
@@ -156,7 +166,11 @@ void missing_factory_result_is_fail_closed() {
 int main() {
     success_retires_old_pair_and_publishes_complete_candidate();
     failed_load_reclaims_partial_candidate_without_creating_tracker();
-    exceptions_never_publish_partial_pair();
     missing_factory_result_is_fail_closed();
-    std::cout << "Native candidate ownership: success, false, exceptions and null factories passed\n";
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS)
+    exceptions_never_publish_partial_pair();
+    std::cout << "Native candidate ownership: exception-enabled success, false, exceptions and null factories passed\n";
+#else
+    std::cout << "Native candidate ownership: no-exceptions success, false and null factories passed\n";
+#endif
 }

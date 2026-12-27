@@ -11,7 +11,9 @@ namespace shelfpulse {
  * pair first (no simultaneous models), keep partially loaded candidates
  * private, and publish only after both are ready.
  *
- * Failure, including a throwing factory/loader, leaves both slots empty.
+ * Returned failure leaves both slots empty. In exception-enabled builds,
+ * ordinary factory/loader unwinding also destroys private candidates.
+ * No-exceptions builds cannot recover from fatal native allocation/abort.
  * This is fail-closed publication, not restoration of a prior active model.
  */
 template <typename Detector, typename Tracker, typename MakeDetector,

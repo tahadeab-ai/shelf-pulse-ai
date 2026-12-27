@@ -87,7 +87,8 @@ static jfloatArray pack_detections_to_jfloat_array(
 }
 
 // JNI string acquisition can fail with a pending Java exception (e.g. OOM).
-// Release only acquired strings, including on a C++ exception. Never clear
+// Release only acquired strings on normal return (and unwind where C++
+// exceptions are enabled). Never clear
 // the pending Java exception: the existing Kotlin boundary owns that outcome.
 class ScopedUtfChars final {
 public:
@@ -116,7 +117,7 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeInit(
     jstring bin_path,
     jboolean use_gpu) {
 
-    try {
+    const auto initialize = [&]() -> jboolean {
         std::lock_guard<std::mutex> lock(g_engine_mutex);
         const bool loaded = shelfpulse::replace_runtime_fail_closed(
             g_detector, g_tracker,
@@ -135,12 +136,20 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeInit(
              loaded ? "SUCCESS" : "FAILED",
              (g_detector && g_detector->is_gpu_active()) ? "TRUE" : "FALSE");
         return loaded ? JNI_TRUE : JNI_FALSE;
+    };
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS)
+    try {
+        return initialize();
     } catch (...) {
-        // Never let a C++ exception escape through JNI. Partial candidates
-        // have already been reclaimed by the owner helper under the lock.
+        // Only exception-enabled builds can unwind through the owner helper.
         LOGE("Native engine initialization failed with a C++ exception");
         return JNI_FALSE;
     }
+#else
+    // Android NCNN currently builds with -fno-exceptions. Returned failures
+    // still discard candidates; fatal native allocation/abort is not recoverable here.
+    return initialize();
+#endif
 }
 
 JNIEXPORT jboolean JNICALL
