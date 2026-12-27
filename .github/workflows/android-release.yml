@@ -17,6 +17,54 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Require model-free source assets (no model download or fallback)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Scope all conventional Android source-set assets. Abort on
+          # unknown content, symbolic links or filesystem errors; never
+          # delete or read unknown candidate files.
+          cat > "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py" <<'PY'
+          import hashlib
+          from pathlib import Path
+          import stat
+
+          root = Path("app/src")
+          marker = root / "main/assets/models/.gitkeep"
+          model_dir = marker.parent
+
+          def require(condition, message):
+              if not condition:
+                  raise ValueError(message)
+
+          require(stat.S_ISDIR(root.lstat().st_mode), "Invalid source root")
+          for source in root.iterdir():
+              mode = source.lstat().st_mode
+              require(not stat.S_ISLNK(mode), "Symbolic link in source sets")
+              if not stat.S_ISDIR(mode):
+                  continue
+              assets = source / "assets"
+              try:
+                  mode = assets.lstat().st_mode
+              except FileNotFoundError:
+                  continue
+              require(stat.S_ISDIR(mode), "Invalid source-set asset directory")
+              for child in assets.iterdir():
+                  mode = child.lstat().st_mode
+                  require(child == model_dir and stat.S_ISDIR(mode),
+                          "Unexpected source-set asset; CI requires no model files")
+                  for leaf in child.iterdir():
+                      st = leaf.lstat()
+                      require(leaf == marker and stat.S_ISREG(st.st_mode) and st.st_size == 157,
+                              "Unexpected model asset; CI does not access candidate bytes")
+                      content = leaf.read_bytes()
+                      git_blob = hashlib.sha1(b"blob " + str(len(content)).encode("ascii") + b"\x00" + content).hexdigest()
+                      require(git_blob == "b718a3686e1ebb9b263a43427e756be3a504608a",
+                              "Changed empty-model-directory marker requires review")
+          print("SHELFPULSE_CI_NO_MODEL_ASSETS")
+          PY
+          python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
+
       - name: Set up JDK 17
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
@@ -57,11 +105,50 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          # Do not restore old Gradle caches from runs that packaged disputed models.
+          cache-disabled: true
 
-      - name: Run Unit Tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+      - name: Run full-source debug unit tests without model assets
+        run: ./gradlew testDebugUnitTest -PmodelFree=false -PotaUnsigned=true --no-build-cache --stacktrace
 
-      # Compile the release variant without fetching or verifying model assets.
-      # This variant uses debug signing and must never be published as an update.
-      - name: Build Release Variant (compile only; no publication)
-        run: ./gradlew assembleRelease --stacktrace
+      - name: Compile full-source unsigned ARM64 APK (not a runnable or distribution candidate)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
+          ./gradlew assembleRelease -PmodelFree=false -PotaUnsigned=true --no-build-cache --stacktrace
+          python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          export CI_ANDROID_BUILD_TOOLS="$sdk"
+          # Reuse the audited archive-only verifier; its code-15 manual
+          # identity gate is not applicable to the full-source compile.
+          PYTHONPATH=scripts python -B - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+          from manual_prerelease_metadata import (
+              verify_archive, verify_collision_resources, UNSIGNED_APKSIGNER_STDERR,
+          )
+          from ota_release_metadata import identity
+
+          apk = Path("app/build/outputs/apk/release/app-release-unsigned.apk")
+          outputs = list(apk.parent.glob("*.apk"))
+          if outputs != [apk]:
+              raise ValueError("Expected exactly one unsigned compile-only APK")
+          tools = Path(os.environ["CI_ANDROID_BUILD_TOOLS"])
+          aapt = str(tools / "aapt")
+          collisions = verify_archive(apk, unsigned=True)
+          verify_collision_resources(apk, aapt, collisions)
+          identity(aapt, apk, reject_debuggable=True)  # package, SDK and arm64-v8a
+          subprocess.run([str(tools / "zipalign"), "-c", "-P", "16", "4", str(apk)], check=True)
+          verdict = subprocess.run(
+              [str(tools / "apksigner"), "verify", "--min-sdk-version", "26", str(apk)],
+              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+          )
+          if (verdict.returncode != 1 or verdict.stdout != b""
+                  or verdict.stderr != UNSIGNED_APKSIGNER_STDERR):
+              raise ValueError("APK did not conclusively verify as unsigned")
+          print("SHELFPULSE_CI_UNSIGNED_FULL_SOURCE_NO_MODELS_COMPILE_ONLY")
+          PY
+          # No artifact upload, install, release metadata, signing, or publication.
