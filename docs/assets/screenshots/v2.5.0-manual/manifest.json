@@ -1,0 +1,77 @@
+{
+  "source": "1d4f9b31428e6597deceaf70c0c0f7bee6874c32",
+  "tree": "0735324fc36848737b064aeedd6ff3d5b084f438",
+  "mode": "model-free manual photo audit; debug API35 x86_64 emulator; synthetic rectangle photo; no external share; actual UI capture",
+  "screenshots": [
+    {
+      "filename": "en-light-import.png",
+      "sha256": "5bccd79b0d4de0d8a65cde4eedcdacd5eda7491822b36296b25964c1c520d7bf",
+      "bytes": 27666,
+      "width": 480,
+      "height": 960
+    },
+    {
+      "filename": "en-light-review.png",
+      "sha256": "364b64b650c556da618de2805a7665819d3d0c826440d31470c75dfd22912fb1",
+      "bytes": 40750,
+      "width": 480,
+      "height": 960
+    },
+    {
+      "filename": "en-light-confirm.png",
+      "sha256": "403d89863b8bbf5df46624158334b91ab4777cdd7d7c8fa07f804d8a40cbe1e4",
+      "bytes": 57098,
+      "width": 480,
+      "height": 960
+    },
+    {
+      "filename": "en-light-history.png",
+      "sha256": "ec3a6e0185b75218c8e0d4adae813dcf690841123a4b2ad8b830f4b7381e4a4c",
+      "bytes": 63370,
+      "width": 480,
+      "height": 960
+    },
+    {
+      "filename": "en-light-export.png",
+      "sha256": "c5fcbf89b87fb32afe8103d08bf156949ae2b561f7693c7dc9083692e42cc93a",
+      "bytes": 75461,
+      "width": 480,
+      "height": 960
+    },
+    {
+      "filename": "ar-dark-import.png",
+      "sha256": "632c3565fb032508997a2b5fbaa8736baae0b532006a38e45963c2a5a6152103",
+      "bytes": 25871,
+      "width": 480,
+      "height": 960
+    },
+    {
+      "filename": "ar-dark-review.png",
+      "sha256": "a27eebaed0e76ca0e18c0ce8b8e84f5caf4f98c2976305c9943084641cc307a2",
+      "bytes": 38990,
+      "width": 480,
+      "height": 960
+    },
+    {
+      "filename": "ar-dark-confirm.png",
+      "sha256": "9546a53faf1725c506eff7b6bf2206815dd6822bb7ae5250be82c726eb8df49a",
+      "bytes": 54267,
+      "width": 480,
+      "height": 960
+    },
+    {
+      "filename": "ar-dark-history.png",
+      "sha256": "c91319d4eab3615bfb1b9740eaeaa590e4759bc9c740607192f703cfc2225243",
+      "bytes": 53756,
+      "width": 480,
+      "height": 960
+    },
+    {
+      "filename": "ar-dark-export.png",
+      "sha256": "35f141ab054531ad45b340d339fd9dcc8ed72423677696d1880d480cb88352dc",
+      "bytes": 71019,
+      "width": 480,
+      "height": 960
+    }
+  ]
+}

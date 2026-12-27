@@ -15,6 +15,8 @@
 > **App source.** The Android app and native engine are licensed under [Apache-2.0](LICENSE).
 >
 > **Model weights.** [Redistribution terms](docs/MODEL_CARD.md) for the exported NCNN weights remain unverified. The app license does not grant permission to redistribute the weights, including in an APK.
+>
+> **Model-free manual alternative (merged source, not issued).** The separately built `-PmodelFree=true` variant imports or captures a photo for manually confirmed facing counts, local history, reports and encrypted backup without running or downloading a detector. Live Scan and Video Audit are unavailable. See [manual prerelease boundaries](docs/MANUAL_PRERELEASE.md).
 
 | Metric (source `d6583fe`, API-35 x86_64 emulator) | Result | Scope |
 | --- | ---: | --- |
@@ -22,11 +24,21 @@
 | Maple syrup crop (8 manual facings) | 10 detected (+2) | Single 640px CPU, 2842.90 ms native |
 | Historical SM-N970U report (not reverified) | ~23.5 ms / 149–835 ms | Live 320px / SAHI 640px — see [Benchmarks](docs/BENCHMARKS.md) |
 
+### Historical weighted-build gallery
+
 | Snap & Verify (EN Light) | Video Audit (AR Dark) | History (EN Dark) | Retired Live review (AR Light) |
 | --- | --- | --- | --- |
 | <img src="docs/assets/screenshots/v2.5.0/en-light-snap.png" alt="English light Snap result, zero products on synthetic frame" width="180"/> | <img src="docs/assets/screenshots/v2.5.0/ar-dark-video.png" alt="Arabic dark Video Audit, four synthetic samples processed" width="180"/> | <img src="docs/assets/screenshots/v2.5.0/en-dark-history.png" alt="English dark History, one explicitly saved synthetic local session" width="180"/> | <img src="docs/assets/screenshots/v2.5.0/ar-light-live-retired.png" alt="Arabic light retired Live review, no active camera or tracker" width="180"/> |
 
 > Unmodified captures from a debug API-35 x86_64 emulator (`400 × 800`, [run 51954627549](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/51954627549), commit [d6583fe](https://github.com/tahadeab-ai/shelf-pulse-ai/commit/d6583fe1779528f8583ca0db4d86f0246b13ec84)) using synthetic inputs — not accuracy evidence or a physical-device release screenshot. [Full 18-image gallery](docs/assets/screenshots/v2.5.0/) · [Manifest](docs/assets/screenshots/v2.5.0/manifest.json) · [Appearance scope](docs/APPEARANCE.md).
+
+### Manual-only model-free gallery (merged source, not an issued APK)
+
+| Manual review (EN Light) | Count confirmation (AR Dark) | Local inventory (EN Light) | Export format menu (AR Dark) |
+| --- | --- | --- | --- |
+| <img src="docs/assets/screenshots/v2.5.0-manual/en-light-review.png" alt="English manual review with two manually added markers on synthetic rectangles" width="180"/> | <img src="docs/assets/screenshots/v2.5.0-manual/ar-dark-confirm.png" alt="Arabic explicit manual count confirmation, two estimated units at depth one" width="180"/> | <img src="docs/assets/screenshots/v2.5.0-manual/en-light-history.png" alt="English local inventory history with one manual session and two items" width="180"/> | <img src="docs/assets/screenshots/v2.5.0-manual/ar-dark-export.png" alt="Arabic export options menu; no share destination selected" width="180"/> |
+
+> Ten unmodified screenshots captured on an offline debug API-35 x86_64 emulator (480 × 960), from exact merged application source [1d4f9b3](https://github.com/tahadeab-ai/shelf-pulse-ai/commit/1d4f9b31428e6597deceaf70c0c0f7bee6874c32) with test-only x86 fixture in [run 52046541314](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/52046541314). The synthetic rectangle image was selected in the real photo picker, and two markers were added via the real Activity ViewModel before explicit UI confirmation and local save. Report serialization and the export-options UI were checked; no external sharing or detector inference occurred. English Light adapts the shell, review controls and History; import/image and legacy modal surfaces remain dark. Arabic RTL is visible; the unspecified-shelf fallback remains English. This is functional UI evidence, not model accuracy, a signed release, or physical-device verification. [Full 10-image gallery](docs/assets/screenshots/v2.5.0-manual/) · [Capture manifest](docs/assets/screenshots/v2.5.0-manual/manifest.json).
 
 ---
 
@@ -156,6 +168,8 @@ Android cloud backup and device-to-device transfer are disabled. Use **History �
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | Emulator smoke tests, source credits, and historical SM-N970U tables |
 | [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) | Generic Webhook, InvenTree, and ERPNext specs & payloads |
 | [docs/MODEL_CARD.md](docs/MODEL_CARD.md) | Model provenance, metrics, and redistribution terms |
+| [docs/MODEL_FREE_INTERIM.md](docs/MODEL_FREE_INTERIM.md) | Manual-only photo audit and limitations |
+| [docs/MANUAL_PRERELEASE.md](docs/MANUAL_PRERELEASE.md) | Manual packaging evidence, migration and publication gates |
 | [docs/OTA_UPDATES.md](docs/OTA_UPDATES.md) | OTA update manifest and verification flow |
 | [docs/APPEARANCE.md](docs/APPEARANCE.md) | Theme & localization coverage |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Contribution and test expectations |
