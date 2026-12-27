@@ -40,6 +40,13 @@ class NcnnPairIntegrityVerifierTest {
         fail("Unexpected integrity admission")
     }
 
+    private fun assertRevoked(staged: NcnnPairIntegrityVerifier.VerifiedPairBytes) {
+        rejected<IllegalStateException> { staged.manifest }
+        rejected<IllegalStateException> { staged.paramPath }
+        rejected<IllegalStateException> { staged.binPath }
+        rejected<IllegalStateException> { staged.manifestPath }
+    }
+
     private open class TrackingInput(bytes: ByteArray) : ByteArrayInputStream(bytes) {
         var wasClosed = false
         var bytesRead = 0
@@ -63,6 +70,7 @@ class NcnnPairIntegrityVerifierTest {
         val staged = NcnnPairIntegrityVerifier.stage(root, parsed, { p }, { b })
         val directory = staged.paramPath.parent
         try {
+            assertEquals(parsed, staged.manifest)
             assertEquals(root, directory.parent)
             assertTrue(directory.fileName.toString().startsWith("ncnn-candidate-"))
             assertArrayEquals(param, Files.readAllBytes(staged.paramPath))
@@ -74,8 +82,10 @@ class NcnnPairIntegrityVerifierTest {
             staged.close()
         }
         assertEquals(listOf("candidate.param"), children(root))
-        rejected<IllegalStateException> { staged.paramPath }
+        assertRevoked(staged)
         staged.close() // terminal disposal is idempotent
+        assertRevoked(staged)
+        assertArrayEquals(byteArrayOf(99), Files.readAllBytes(existing))
     }
 
     @Test fun strictManifestRejectsDuplicateUnknownAndMalformedFields() {
@@ -297,21 +307,40 @@ class NcnnPairIntegrityVerifierTest {
         assertEquals(listOf("existing-model"), children(root))
     }
 
-    @Test fun cleanupRefusesUnknownEntriesInsteadOfDeletingThem() {
+    @Test fun failedCloseRevokesHandleAndAllowsOnlyOwnedCleanupRetry() {
         val root = root()
+        val sentinel = root.resolve("existing-model")
+        Files.write(sentinel, byteArrayOf(91))
         val staged = NcnnPairIntegrityVerifier.stage(root, manifest(),
             { ByteArrayInputStream(param) }, { ByteArrayInputStream(bin) })
-        val extra = staged.paramPath.parent.resolve("unrelated")
+        // Capture fixture paths while the verified handle is still open.
+        // They are used only to inspect and remove the test obstruction.
+        val directory = staged.paramPath.parent
+        val extra = directory.resolve("unrelated")
         Files.write(extra, byteArrayOf(44))
         try {
             rejected<IllegalStateException> { staged.close() }
-            assertTrue(Files.exists(extra))
-            assertTrue(Files.exists(staged.paramPath))
+            assertRevoked(staged)
+            assertArrayEquals(byteArrayOf(44), Files.readAllBytes(extra))
+            assertArrayEquals(param, Files.readAllBytes(directory.resolve("candidate.param")))
+            assertArrayEquals(bin, Files.readAllBytes(directory.resolve("candidate.bin")))
+            assertArrayEquals(manifest().canonicalBytes(), Files.readAllBytes(directory.resolve("integrity-manifest.json")))
+
+            // A refused cleanup is retryable, but never reopens the handle.
+            rejected<IllegalStateException> { staged.close() }
+            assertRevoked(staged)
+            assertArrayEquals(byteArrayOf(44), Files.readAllBytes(extra))
+            assertArrayEquals(byteArrayOf(91), Files.readAllBytes(sentinel))
         } finally {
             Files.deleteIfExists(extra)
             staged.close()
         }
-        assertTrue(children(root).isEmpty())
+        assertRevoked(staged)
+        assertTrue(Files.notExists(directory, LinkOption.NOFOLLOW_LINKS))
+        assertEquals(listOf("existing-model"), children(root))
+        assertArrayEquals(byteArrayOf(91), Files.readAllBytes(sentinel))
+        staged.close()
+        assertRevoked(staged)
     }
 
     @Test fun zeroProgressProviderReadsFailClosedWithoutLooping() {
