@@ -2,24 +2,41 @@ package com.shelfpulse.ai.nativebridge
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.shelfpulse.ai.BuildConfig
 import com.shelfpulse.ai.domain.model.DetectionResult
 import com.shelfpulse.ai.domain.model.Telemetry
 import java.nio.ByteBuffer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-class ShelfPulseNativeEngine {
+class ShelfPulseNativeEngine internal constructor(
+    nativeRequested: Boolean,
+    loadNative: () -> Unit
+) {
+    // A manual-only binary must not load the NCNN library, even accidentally
+    // through an engine constructor used by an otherwise inactive AI screen.
+    // The build flag cannot be overridden by an internal caller.
+    private val nativeEnabled = nativeRequested && !BuildConfig.MODEL_FREE
+
+    constructor() : this(true, { nativeLibraryInitialization })
+
+    init {
+        if (nativeEnabled) loadNative()
+    }
 
     companion object {
         private const val TAG = "ShelfPulseNative"
 
-        init {
+        // Keep weighted builds' process-wide one-time initialization behavior.
+        // Manual-only construction never evaluates this lazy initializer.
+        private val nativeLibraryInitialization: Unit by lazy {
             try {
                 System.loadLibrary("_shelfpulse_native")
                 Log.i(TAG, "Successfully loaded lib_shelfpulse_native.so")
             } catch (e: UnsatisfiedLinkError) {
                 Log.e(TAG, "Failed to load lib_shelfpulse_native.so", e)
             }
+            Unit
         }
     }
 
@@ -96,6 +113,7 @@ class ShelfPulseNativeEngine {
 
     fun initialize(paramPath: String, binPath: String, useGpu: Boolean): Boolean =
         epochFence.transition(replacesTracker = true, operation = {
+            if (!nativeEnabled) return@transition false
             try {
                 nativeInit(paramPath, binPath, useGpu)
             } catch (t: Throwable) {
@@ -106,6 +124,7 @@ class ShelfPulseNativeEngine {
 
     fun setBackend(useGpu: Boolean): Boolean =
         epochFence.transition(replacesTracker = false, operation = {
+            if (!nativeEnabled) return@transition false
             try {
                 nativeSetBackend(useGpu)
             } catch (t: Throwable) {
@@ -121,7 +140,8 @@ class ShelfPulseNativeEngine {
         enableTracking: Boolean = false,
         targetSize: Int = 640
     ): Pair<List<DetectionResult>, Telemetry>? =
-        parseCompleteOutput(nativeDetectBitmap(bitmap, confThresh, nmsThresh, enableTracking, targetSize))
+        if (nativeEnabled) parseCompleteOutput(nativeDetectBitmap(bitmap, confThresh, nmsThresh, enableTracking, targetSize))
+        else null
 
     fun detectBitmapTiled(
         bitmap: Bitmap,
@@ -130,7 +150,8 @@ class ShelfPulseNativeEngine {
         overlapRatio: Float = 0.20f,
         gridSize: Int = 2
     ): Pair<List<DetectionResult>, Telemetry>? =
-        parseCompleteOutput(nativeDetectBitmapTiled(bitmap, confThresh, nmsThresh, overlapRatio, gridSize))
+        if (nativeEnabled) parseCompleteOutput(nativeDetectBitmapTiled(bitmap, confThresh, nmsThresh, overlapRatio, gridSize))
+        else null
 
     fun detectRgba(
         rgbaBuffer: ByteBuffer,
@@ -143,6 +164,7 @@ class ShelfPulseNativeEngine {
         enableTracking: Boolean = true,
         targetSize: Int = 320
     ): Pair<List<DetectionResult>, Telemetry>? {
+        if (!nativeEnabled) return null
         val rawArray = nativeDetectRgba(
             rgbaBuffer,
             width, height,
@@ -172,6 +194,9 @@ class ShelfPulseNativeEngine {
         nmsThresh: Float = 0.45f,
         enableTracking: Boolean = true
     ): Pair<List<DetectionResult>, Telemetry> {
+        // The legacy YUV API has a non-null result type. Reject unavailable
+        // inference explicitly instead of returning a valid-looking zero count.
+        check(nativeEnabled) { "AI inference unavailable in manual-only mode" }
         val rawArray = nativeDetectYuv(
             yBuffer, uBuffer, vBuffer,
             width, height,
@@ -186,7 +211,7 @@ class ShelfPulseNativeEngine {
 
     internal fun modelEpochForLiveOwner(owner: Long): Long? = epochFence.epochForOwner(owner)
 
-    private fun resetTrackerForOwner(): Boolean = try {
+    private fun resetTrackerForOwner(): Boolean = if (!nativeEnabled) false else try {
         nativeResetTracker()
         true
     } catch (t: Throwable) {
@@ -215,6 +240,7 @@ class ShelfPulseNativeEngine {
     internal fun retireVideoTracker(epoch: Long) = epochFence.retireVideoTracker(epoch)
 
     fun resetTracker() {
+        if (!nativeEnabled) return
         try {
             nativeResetTracker()
         } catch (t: Throwable) {
@@ -224,6 +250,7 @@ class ShelfPulseNativeEngine {
 
     fun release() {
         epochFence.transition(replacesTracker = true, operation = {
+            if (!nativeEnabled) return@transition false
             try {
                 nativeRelease()
             } catch (t: Throwable) {
