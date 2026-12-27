@@ -57,7 +57,10 @@ internal object NcnnPairIntegrityVerifier {
     /**
      * Only verified-bytes staging; no runnable/qualified flag. The caller must
      * close this disposable owner after use. Never promote it as an active
-     * pair, or read from it after close. No model parser is invoked here.
+     * pair, or read from it after any close attempt. Previously obtained
+     * paths are not revocable filesystem capabilities; callers must stop using
+     * them before disposal. Failed cleanup can be retried by close().
+     * No model parser is invoked here.
      */
     sealed interface VerifiedPairBytes : AutoCloseable {
         val manifest: Manifest
@@ -67,27 +70,36 @@ internal object NcnnPairIntegrityVerifier {
     }
 
     private class StagedPair(
-        override val manifest: Manifest,
+        private val verifiedManifest: Manifest,
         private val directory: Path
     ) : VerifiedPairBytes {
-        private var closed = false
+        private enum class State { OPEN, CLEANUP_PENDING, CLOSED }
+        private var state = State.OPEN
+
+        override val manifest: Manifest get() = synchronized(this) {
+            check(state == State.OPEN) { "Candidate staging is no longer readable" }
+            verifiedManifest
+        }
         override val paramPath: Path get() = synchronized(this) {
-            check(!closed) { "Candidate staging has been closed" }
+            check(state == State.OPEN) { "Candidate staging is no longer readable" }
             directory.resolve(PARAM_LEAF)
         }
         override val binPath: Path get() = synchronized(this) {
-            check(!closed) { "Candidate staging has been closed" }
+            check(state == State.OPEN) { "Candidate staging is no longer readable" }
             directory.resolve(BIN_LEAF)
         }
         override val manifestPath: Path get() = synchronized(this) {
-            check(!closed) { "Candidate staging has been closed" }
+            check(state == State.OPEN) { "Candidate staging is no longer readable" }
             directory.resolve(MANIFEST_LEAF)
         }
 
         @Synchronized override fun close() {
-            if (closed) return
+            if (state == State.CLOSED) return
+            // Disposal irrevocably revokes access even if cleanup refuses an
+            // unexpected entry or fails after deleting only part of the pair.
+            state = State.CLEANUP_PENDING
             discard(directory)
-            closed = true
+            state = State.CLOSED
         }
     }
 
