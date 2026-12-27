@@ -272,27 +272,29 @@ object ExportManager {
         bitmap: Bitmap?,
         session: InventorySession,
         records: List<ShelfScanRecord>
-    ): Uri {
+    ): Uri = createAnnotatedImageShare(context, bitmap, session, records).value
+
+    internal fun createAnnotatedImageShare(
+        context: Context,
+        bitmap: Bitmap?,
+        session: InventorySession,
+        records: List<ShelfScanRecord>
+    ): AnnotatedShareCache.Owned<Uri> {
         // A JPEG export must never substitute a CSV (or claim visual proof).
         val baseBmp = bitmap ?: SessionPhotoStore.loadPhoto(session.photoPath)
             ?: throw MissingProofPhotoException()
         try {
             val workingBitmap = createAnnotatedBitmap(baseBmp, session, records)
             try {
-                val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
-                // Unique file avoids deleting or replacing another in-flight share.
-                val file = File.createTempFile("shelfpulse_session_${session.id}_proof_", ".jpg", exportsDir)
-                try {
-                    FileOutputStream(file).use { out ->
+                return AnnotatedShareCache.create(context.cacheDir, session.id,
+                    encode = { out ->
                         if (!workingBitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)) {
                             throw IOException("JPEG encoding failed")
                         }
-                    }
-                    return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                } catch (e: Exception) {
-                    file.delete()
-                    throw e
-                }
+                    },
+                    publish = { file ->
+                        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                    })
             } finally {
                 workingBitmap.recycle()
             }

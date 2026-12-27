@@ -1,0 +1,399 @@
+name: Android manual prerelease packaging (no release publication)
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_source:
+        description: Exact separately reviewed main commit SHA
+        required: true
+        type: string
+      sign_candidate:
+        description: Separate owner authorization to use the persistent signing identity
+        required: true
+        default: false
+        type: boolean
+      unsigned_transfer_authorized:
+        description: Separate owner consent for public-repository downloadable intermediate unsigned APK transfer
+        required: true
+        default: false
+        type: boolean
+      candidate_artifact_authorized:
+        description: Separate owner consent for public-repository downloadable signed candidate
+        required: true
+        default: false
+        type: boolean
+      reserved_code_14:
+        description: Owner confirms code 14 is unissued and exclusively reserved in the durable issuance record
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shelfpulse-manual-prerelease-code14
+  cancel-in-progress: false
+
+jobs:
+  build-unsigned:
+    name: Build and verify (no persistent signing secrets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      artifact_id: ${{ steps.transfer.outputs.artifact-id }}
+      artifact_digest: ${{ steps.transfer.outputs.artifact-digest }}
+      apk_sha: ${{ steps.stage.outputs.apk_sha }}
+      apk_size: ${{ steps.stage.outputs.apk_size }}
+    steps:
+      - name: Refuse non-main, source mismatch and unauthorized run
+        env:
+          EXPECTED: ${{ inputs.expected_source }}
+          SIGN: ${{ inputs.sign_candidate }}
+          UNSIGNED_TRANSFER: ${{ inputs.unsigned_transfer_authorized }}
+          ARTIFACT: ${{ inputs.candidate_artifact_authorized }}
+          RESERVED: ${{ inputs.reserved_code_14 }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = tahadeab-ai/shelf-pulse-ai
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_ACTOR" = tahadeab-ai
+          test "$GITHUB_ACTOR_ID" = 298242713
+          test "$GITHUB_TRIGGERING_ACTOR" = tahadeab-ai
+          test "$GITHUB_REF" = refs/heads/main
+          test "$EXPECTED" = "$GITHUB_SHA"
+          if [ "$SIGN" = true ]; then
+            test "$UNSIGNED_TRANSFER" = true && test "$ARTIFACT" = true && test "$RESERVED" = true
+            test "$GITHUB_RUN_ATTEMPT" = 1
+          else
+            test "$UNSIGNED_TRANSFER" = false && test "$ARTIFACT" = false && test "$RESERVED" = false
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          cache-read-only: true
+      - name: Verify source, fetch native dependencies only, and test
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(find app/src/main/assets -type f ! -name .gitkeep -print)"
+          bash scripts/fetch_native_deps.sh
+          python -B scripts/test_manual_prerelease_metadata.py
+          bash gradlew test lint assembleRelease -PmodelFree=true -PotaUnsigned=true --stacktrace
+          test -z "$(find app/src/main/assets -type f ! -name .gitkeep -print)"
+          test -f app/build/outputs/apk/release/app-release-unsigned.apk
+      - name: Verify actual unsigned model-free APK (does not upload)
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          python -B scripts/manual_prerelease_metadata.py --unsigned "$apk" \
+            --aapt "$sdk/aapt" --apksigner "$sdk/apksigner" --zipalign "$sdk/zipalign"
+          sha256sum "$apk" > "$RUNNER_TEMP/manual-unsigned.sha256"
+      # Public-repository artifacts are externally retained. The ordinary
+      # unsigned-only dispatch stops before BOTH of these steps.
+      - name: Stage one exact unsigned APK only with separate transfer consent
+        id: stage
+        if: inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_14 == true
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sha256sum -c "$RUNNER_TEMP/manual-unsigned.sha256"
+          umask 077
+          stage="$RUNNER_TEMP/manual-unsigned-transfer"
+          mkdir -m 700 "$stage"
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -f "$apk" && test ! -L "$apk"
+          install -m 600 "$apk" "$stage/manual-unsigned.apk"
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          python -B scripts/manual_prerelease_metadata.py --unsigned "$stage/manual-unsigned.apk" \
+            --aapt "$sdk/aapt" --apksigner "$sdk/apksigner" --zipalign "$sdk/zipalign"
+          expected="$(cut -d ' ' -f 1 "$RUNNER_TEMP/manual-unsigned.sha256")"
+          digest="$(sha256sum "$stage/manual-unsigned.apk" | cut -d ' ' -f 1)"
+          size="$(stat -c '%s' "$stage/manual-unsigned.apk")"
+          test "$digest" = "$expected"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ && "$size" =~ ^[0-9]+$ ]]
+          test "$size" -gt 0 && test "$size" -le 134217728
+          printf 'apk_sha=%s\napk_size=%s\n' "$digest" "$size" >> "$GITHUB_OUTPUT"
+      - name: Retain intermediate unsigned transfer only with explicit consent
+        id: transfer
+        if: inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_14 == true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: manual-unsigned-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/manual-unsigned-transfer/manual-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: false
+
+  sign:
+    name: Sign on a fresh hosted runner (separate owner authorization only)
+    needs: build-unsigned
+    if: needs.build-unsigned.result == 'success' && inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_14 == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Independently reject incorrect source, actor, attempt or authorization
+        env:
+          EXPECTED: ${{ inputs.expected_source }}
+          SIGN: ${{ inputs.sign_candidate }}
+          UNSIGNED_TRANSFER: ${{ inputs.unsigned_transfer_authorized }}
+          ARTIFACT: ${{ inputs.candidate_artifact_authorized }}
+          RESERVED: ${{ inputs.reserved_code_14 }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = tahadeab-ai/shelf-pulse-ai
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_ACTOR" = tahadeab-ai
+          test "$GITHUB_ACTOR_ID" = 298242713
+          test "$GITHUB_TRIGGERING_ACTOR" = tahadeab-ai
+          test "$GITHUB_REF" = refs/heads/main
+          test "$EXPECTED" = "$GITHUB_SHA"
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$SIGN" = true && test "$UNSIGNED_TRANSFER" = true && test "$ARTIFACT" = true && test "$RESERVED" = true
+      # Checkout only the reviewed verifier modules; no build scripts, native
+      # dependency downloads, Gradle execution or cross-job caches in this job.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/manual_prerelease_metadata.py
+            /scripts/ota_release_metadata.py
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Fetch exact immutable artifact as bounded data, never as executable code
+        env:
+          ARTIFACT_READ_TOKEN: ${{ github.token }}
+          TRANSFER_ID: ${{ needs.build-unsigned.outputs.artifact_id }}
+          TRANSFER_DIGEST: ${{ needs.build-unsigned.outputs.artifact_digest }}
+          APK_SHA: ${{ needs.build-unsigned.outputs.apk_sha }}
+          APK_SIZE: ${{ needs.build-unsigned.outputs.apk_size }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          umask 077
+          python -B - <<'PY'
+          import hashlib, json, os, pathlib, re, stat, urllib.error, urllib.parse, urllib.request, zipfile
+
+          # Treat all previous-job outputs and archive metadata as untrusted
+          # inputs. They bind transport identity, not a guarantee of code safety.
+          MAX_APK = 134217728
+          MAX_ARCHIVE = MAX_APK + 1048576
+          env = os.environ
+          def require(ok, reason):
+              if not ok:
+                  raise RuntimeError(reason)
+          def positive(raw, maximum):
+              require(re.fullmatch(r"[1-9][0-9]{0,18}", raw) is not None, "Invalid numeric artifact field")
+              value = int(raw)
+              require(value <= maximum, "Artifact numeric field out of bounds")
+              return value
+          def sha(raw):
+              require(re.fullmatch(r"[0-9a-f]{64}", raw) is not None, "Invalid SHA-256 field")
+              return raw
+          artifact_id = positive(env["TRANSFER_ID"], 2**63 - 1)
+          apk_size = positive(env["APK_SIZE"], MAX_APK)
+          apk_sha = sha(env["APK_SHA"])
+          archive_sha = sha(env["TRANSFER_DIGEST"])
+          run_id = positive(env["GITHUB_RUN_ID"], 2**63 - 1)
+          repo_id = positive(env["GITHUB_REPOSITORY_ID"], 2**63 - 1)
+          source = env["GITHUB_SHA"]
+          require(re.fullmatch(r"[0-9a-f]{40}", source) is not None, "Invalid source")
+          require(env["GITHUB_RUN_ATTEMPT"] == "1", "Signing reruns forbidden")
+          expected_name = f"manual-unsigned-{source}-{run_id}-1"
+          api = f"https://api.github.com/repos/tahadeab-ai/shelf-pulse-ai/actions/artifacts/{artifact_id}"
+          headers = {
+              "Authorization": "Bearer " + env["ARTIFACT_READ_TOKEN"],
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "ShelfPulse-artifact-verification",
+          }
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect())
+          with opener.open(urllib.request.Request(api, headers=headers), timeout=30) as response:
+              require(response.status == 200, "Artifact metadata unavailable")
+              encoded = response.read(1048577)
+          require(len(encoded) <= 1048576, "Artifact metadata too large")
+          metadata = json.loads(encoded)
+          run = metadata["workflow_run"]
+          require(metadata["id"] == artifact_id and metadata["name"] == expected_name
+                  and metadata["expired"] is False and metadata["digest"] == "sha256:" + archive_sha,
+                  "Artifact identity/digest mismatch")
+          require(run["id"] == run_id and run["repository_id"] == repo_id
+                  and run["head_repository_id"] == repo_id and run["head_branch"] == "main"
+                  and run["head_sha"] == source, "Artifact run/repository/source mismatch")
+          archive_size = metadata["size_in_bytes"]
+          require(type(archive_size) is int and 0 < archive_size <= MAX_ARCHIVE,
+                  "Artifact archive size out of bounds")
+
+          # The authenticated request must end at GitHub's one-time redirect.
+          # Never attach the GitHub token to object storage, and never log the
+          # signed download URL or its query string.
+          try:
+              with opener.open(urllib.request.Request(api + "/zip", headers=headers), timeout=30):
+                  raise RuntimeError("Expected GitHub artifact redirect")
+          except urllib.error.HTTPError as error:
+              require(error.code == 302, "Artifact download redirect unavailable")
+              location = error.headers.get("Location")
+              error.close()
+          require(bool(location), "Artifact redirect missing")
+          storage = urllib.parse.urlsplit(location)
+          host = storage.hostname or ""
+          require(storage.scheme == "https" and storage.port in (None, 443)
+                  and not storage.username and not storage.password and not storage.fragment
+                  and (host.endswith(".blob.core.windows.net") or host.endswith(".actions.githubusercontent.com")),
+                  "Unrecognized artifact storage origin")
+          root = pathlib.Path(env["RUNNER_TEMP"]) / "manual-signing-input"
+          root.mkdir(mode=0o700)
+          archive = root / "transfer.zip"
+          count = 0
+          digest = hashlib.sha256()
+          try:
+              # Same no-redirect opener, entirely new request without auth.
+              with opener.open(urllib.request.Request(location, headers={"User-Agent": "ShelfPulse-artifact-verification"}),
+                               timeout=60) as response, archive.open("xb") as target:
+                  require(response.status == 200, "Artifact storage response unavailable")
+                  while chunk := response.read(1048576):
+                      count += len(chunk)
+                      require(count <= archive_size, "Artifact archive exceeded declared size")
+                      digest.update(chunk)
+                      target.write(chunk)
+          except Exception:
+              raise RuntimeError("Unsigned artifact storage download failed validation") from None
+          require(count == archive_size and digest.hexdigest() == archive_sha, "Artifact archive integrity mismatch")
+
+          # Do not use extractall or trust archive paths. Copy the one allowed
+          # regular file to a fixed, privately created path, with byte bounds.
+          apk = root / "manual-unsigned.apk"
+          with zipfile.ZipFile(archive) as zipped:
+              entries = zipped.infolist()
+              require(len(entries) == 1, "Artifact must contain exactly one file")
+              member = entries[0]
+              mode = member.external_attr >> 16
+              require(member.filename == "manual-unsigned.apk" and not member.is_dir()
+                      and stat.S_IFMT(mode) in (0, stat.S_IFREG)
+                      and not (member.external_attr & 0x10) and not (member.flag_bits & 1)
+                      and member.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                      and member.file_size == apk_size and 0 < member.compress_size <= archive_size,
+                      "Artifact member rejected")
+              count = 0
+              digest = hashlib.sha256()
+              with zipped.open(member) as data, apk.open("xb") as target:
+                  while chunk := data.read(1048576):
+                      count += len(chunk)
+                      require(count <= apk_size, "Artifact member exceeded declared size")
+                      digest.update(chunk)
+                      target.write(chunk)
+              require(count == apk_size and digest.hexdigest() == apk_sha, "Unsigned APK integrity mismatch")
+          archive.unlink()
+          (root / "manual-unsigned.sha256").write_text(apk_sha + "  " + str(apk) + "\n")
+          print("Exact unsigned transfer verified (archive and APK digest, one file, same run/source)")
+          PY
+      - name: Independently verify unsigned APK before any key exposure
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code -- scripts/manual_prerelease_metadata.py scripts/ota_release_metadata.py
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          test -x "$sdk/aapt" && test -x "$sdk/aapt2" && test -x "$sdk/apksigner" && test -x "$sdk/zipalign"
+          sha256sum -c "$RUNNER_TEMP/manual-signing-input/manual-unsigned.sha256"
+          python -B scripts/manual_prerelease_metadata.py --unsigned "$RUNNER_TEMP/manual-signing-input/manual-unsigned.apk" \
+            --aapt "$sdk/aapt" --apksigner "$sdk/apksigner" --zipalign "$sdk/zipalign"
+      - name: Recheck immutable v2.4.0 latest baseline and exact live main before signing
+        env:
+          EXPECTED: ${{ inputs.expected_source }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTOR" = tahadeab-ai
+          test "$GITHUB_ACTOR_ID" = 298242713
+          test "$GITHUB_TRIGGERING_ACTOR" = tahadeab-ai
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          sha256sum -c "$RUNNER_TEMP/manual-signing-input/manual-unsigned.sha256"
+          # Read release metadata, never fetch the historical APK or model files.
+          curl --proto '=https' --fail --silent --show-error --max-time 30 --max-filesize 1048576 \
+            https://api.github.com/repos/tahadeab-ai/shelf-pulse-ai/git/ref/heads/main -o "$RUNNER_TEMP/manual-main.json"
+          curl --proto '=https' --fail --silent --show-error --max-time 30 --max-filesize 1048576 \
+            https://api.github.com/repos/tahadeab-ai/shelf-pulse-ai/releases/latest -o "$RUNNER_TEMP/manual-latest.json"
+          tag_status="$(curl --proto '=https' --silent --show-error --max-time 30 --max-filesize 1048576 -o "$RUNNER_TEMP/manual-tag.json" -w '%{http_code}' https://api.github.com/repos/tahadeab-ai/shelf-pulse-ai/git/ref/tags/v2.5.0-manual-rc1)"
+          test "$tag_status" = 404
+          python - <<'PY'
+          import json, os, pathlib
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          m = json.loads((root / "manual-main.json").read_text())
+          assert m["object"]["sha"] == os.environ["EXPECTED"] == os.environ["GITHUB_SHA"]
+          r = json.loads((root / "manual-latest.json").read_text())
+          assert r["tag_name"] == "v2.4.0" and not r["draft"] and not r["prerelease"]
+          a = [asset for asset in r["assets"] if asset["name"] == "ShelfPulse-AI-arm64-v8a.apk"]
+          assert len(a) == 1 and a[0]["digest"] == "sha256:082d7f740c645f6e1b8e04b88f1a724273cf5153f10b42c702a784eac7d93d20"
+          assert a[0]["size"] == 20756547
+          PY
+      - name: Sign only after separate owner dispatch approval
+        if: inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_14 == true
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SHELFPULSE_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.SHELFPULSE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SHELFPULSE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SHELFPULSE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test -n "$KEYSTORE_BASE64" && test -n "$STORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sha256sum -c "$RUNNER_TEMP/manual-signing-input/manual-unsigned.sha256"
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/manual-signing-key.XXXXXXXX")"
+          trap 'rm -f -- "$key"' EXIT
+          trap 'exit 1' HUP INT TERM
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
+          unset KEYSTORE_BASE64
+          actual="$(keytool -exportcert -storetype PKCS12 -keystore "$key" -storepass:env STORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum)"
+          test "${actual%% *}" = 70f97c9b4bfbde30c0b77cc584f4f05d7607db07c1541013002a142ef73d3039
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -m 700 "$RUNNER_TEMP/manual-signed-output"
+          "$sdk/apksigner" sign --ks-type PKCS12 --ks "$key" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out "$RUNNER_TEMP/manual-signed-output/ShelfPulse-Manual-2.5.0-arm64-v8a.apk" \
+            "$RUNNER_TEMP/manual-signing-input/manual-unsigned.apk"
+          unset STORE_PASSWORD KEY_PASSWORD KEY_ALIAS
+      - name: Independently validate signed candidate and manual-only metadata
+        if: inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_14 == true
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          python -B scripts/manual_prerelease_metadata.py \
+            --candidate "$RUNNER_TEMP/manual-signed-output/ShelfPulse-Manual-2.5.0-arm64-v8a.apk" \
+            --aapt "$sdk/aapt" --apksigner "$sdk/apksigner" --zipalign "$sdk/zipalign" \
+            --source "$GITHUB_SHA" --output "$RUNNER_TEMP/manual-signed-output/manual-release.json"
+          (cd "$RUNNER_TEMP/manual-signed-output" && sha256sum ShelfPulse-Manual-2.5.0-arm64-v8a.apk manual-release.json > SHA256SUMS.txt)
+      - name: Retain separately authorized candidate only (not GitHub Release)
+        if: inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_14 == true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: manual-signed-prerelease-candidate-not-published
+          path: |
+            ${{ runner.temp }}/manual-signed-output/ShelfPulse-Manual-2.5.0-arm64-v8a.apk
+            ${{ runner.temp }}/manual-signed-output/manual-release.json
+            ${{ runner.temp }}/manual-signed-output/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: false

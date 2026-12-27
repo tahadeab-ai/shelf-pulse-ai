@@ -9,6 +9,8 @@ import com.shelfpulse.ai.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.shelfpulse.ai.data.db.SessionDeletionOutcome
+import com.shelfpulse.ai.data.export.AnnotatedShareCache
+import com.shelfpulse.ai.data.export.AnnotatedShareCacheFullException
 import com.shelfpulse.ai.data.export.ExportManager
 import com.shelfpulse.ai.data.export.MissingProofPhotoException
 import com.shelfpulse.ai.data.repository.InventoryRepository
@@ -21,6 +23,7 @@ import com.shelfpulse.ai.data.sync.SyncBinding
 import com.shelfpulse.ai.data.sync.SyncStorageIssue
 import com.shelfpulse.ai.domain.model.InventorySession
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -88,16 +91,23 @@ class HistoryViewModel(
         snapshotBitmap: Bitmap? = null
     ) {
         viewModelScope.launch(Dispatchers.IO) {
+            var annotatedShare: AnnotatedShareCache.Owned<Uri>? = null
             val uri: Uri = try {
                 val records = repository.getRecordsForSession(session.id)
                 when (format) {
                     ExportFormat.CSV -> ExportManager.exportCsv(context, session, records)
                     ExportFormat.JSON -> ExportManager.exportJson(context, session, records)
-                    ExportFormat.ANNOTATED_IMAGE -> ExportManager.exportAnnotatedImage(context, snapshotBitmap, session, records)
+                    ExportFormat.ANNOTATED_IMAGE -> ExportManager.createAnnotatedImageShare(context, snapshotBitmap, session, records)
+                        .also { annotatedShare = it }.value
                     ExportFormat.PDF -> ExportManager.exportPdfReport(context, session, records, snapshotBitmap)
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
+            } catch (_: AnnotatedShareCacheFullException) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, context.getString(R.string.export_annotated_cache_full), Toast.LENGTH_LONG).show()
+                }
+                return@launch
             } catch (_: MissingProofPhotoException) {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(context, context.getString(R.string.export_missing_proof_photo), Toast.LENGTH_LONG).show()
@@ -126,7 +136,14 @@ class HistoryViewModel(
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                     context.startActivity(Intent.createChooser(shareIntent, "Share Inventory Report"))
-                } catch (e: Exception) {
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // A definite launch failure never granted a receiver this file.
+                    // A successful/ambiguous chooser is left alone, even on cancellation.
+                    annotatedShare?.let { share ->
+                        withContext(NonCancellable + Dispatchers.IO) { share.reclaimAfterLaunchFailure() }
+                    }
                     Toast.makeText(context, context.getString(R.string.export_failed_generic), Toast.LENGTH_LONG).show()
                 }
             }
