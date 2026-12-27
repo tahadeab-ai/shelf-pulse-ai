@@ -1,0 +1,132 @@
+name: ShelfPulse native boundary in weighted and manual modes
+
+on:
+  push:
+    branches: [test/cloud-manual-native-no-load-20261227]
+
+permissions:
+  contents: read
+
+jobs:
+  native-boundary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact test-only child
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify exact parent tree and only test workflow delta
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = tahadeab-ai/shelf-pulse-ai
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/test/cloud-manual-native-no-load-20261227
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = 646395333a8ef63bf935213b0d473384b7ac5c3d
+          test "$(git rev-parse 'HEAD^1^{tree}')" = d744322fa8e54652c6aa3f6b74fb9a8281af6415
+          test "$(git diff --name-only HEAD^1 HEAD)" = .github/workflows/cloud-manual-native-no-load-20261227.yml
+          test "$(git hash-object app/src/main/java/com/shelfpulse/ai/nativebridge/ShelfPulseNativeEngine.kt)" = de03d47f79e0478d1187a12c1649b08bd8489a30
+          test "$(git hash-object app/src/test/java/com/shelfpulse/ai/nativebridge/NativeManualBuildBoundaryTest.kt)" = 339e0bd4be6c3f1ef9f4844fb8ef3524c95e17aa
+          echo EXACT_MANUAL_NATIVE_BOUNDARY_SOURCE_VERIFIED
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          cache-read-only: true
+
+      - name: Fetch pinned native development SDKs only
+        shell: bash
+        run: |
+          set -euo pipefail
+          for assets in app/src/main/assets app/src/modelFree/assets; do
+            if [[ -e "$assets" ]]; then
+              test -d "$assets"
+              files="$(find "$assets" \( -type f -o -type l \) ! -name .gitkeep -print)"
+              test -z "$files"
+            fi
+          done
+          bash scripts/fetch_native_deps.sh
+          for assets in app/src/main/assets app/src/modelFree/assets; do
+            if [[ -e "$assets" ]]; then
+              test -d "$assets"
+              files="$(find "$assets" \( -type f -o -type l \) ! -name .gitkeep -print)"
+              test -z "$files"
+            fi
+          done
+
+      - name: Validate weighted and manual unit test evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          namespace=com.shelfpulse.ai.nativebridge
+          result_dir=app/build/test-results/testDebugUnitTest
+
+          validate() {
+            python -B - "$1" <<'PY'
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          mode = sys.argv[1]
+          assert mode in {"true", "false"}
+          ns = "com.shelfpulse.ai.nativebridge"
+          expected = {
+              f"{ns}.NativeManualBuildBoundaryTest": {
+                  "constructionHonorsBuildFlagEvenWhenNativeWasRequested",
+                  "disabledEngineNeverLoadsOrAdmitsNativeInference",
+              },
+          }
+          if mode == "false":
+              expected[f"{ns}.ModelEpochFenceTest"] = 16
+
+          config = Path("app/build/generated/source/buildConfig/debug/com/shelfpulse/ai/BuildConfig.java")
+          assert config.is_file(), "Generated BuildConfig missing"
+          assert re.search(r"\bpublic\s+static\s+final\s+boolean\s+MODEL_FREE\s*=\s*" + mode + r"\s*;", config.read_text()), "Unexpected generated MODEL_FREE"
+
+          root = Path("app/build/test-results/testDebugUnitTest")
+          xmls = list(root.glob("TEST-*.xml"))
+          assert {p.name for p in xmls} == {f"TEST-{name}.xml" for name in expected}, "Unexpected or missing test suite XML"
+          for name, cases in expected.items():
+              suite = ET.parse(root / f"TEST-{name}.xml").getroot()
+              assert suite.tag == "testsuite" and suite.attrib.get("name") == name
+              observed = suite.findall("testcase")
+              count = len(cases) if isinstance(cases, set) else cases
+              assert int(suite.attrib["tests"]) == count == len(observed), "Unexpected test count"
+              assert all(int(suite.attrib.get(key, "0")) == 0 for key in ("failures", "errors", "skipped")), "Failed or skipped tests"
+              assert all(c.attrib.get("classname") == name and all(c.find(tag) is None for tag in ("failure", "error", "skipped")) for c in observed)
+              names = {c.attrib.get("name") for c in observed}
+              assert len(names) == count
+              if isinstance(cases, set):
+                  assert names == cases, "Missing required named boundary tests"
+          print(f"SHELFPULSE_NATIVE_BOUNDARY_MODEL_FREE_{mode.upper()}_PASS tests={sum(len(v) if isinstance(v, set) else v for v in expected.values())}", flush=True)
+          PY
+          }
+
+          # Weighted compile without any model assets. The boundary fixture
+          # injects a loader sentinel, and the epoch suite needs no weights.
+          bash gradlew :app:testDebugUnitTest --tests "$namespace.NativeManualBuildBoundaryTest" --tests "$namespace.ModelEpochFenceTest" -PmodelFree=false --stacktrace
+          validate false
+
+          # Remove only the two known previous result files. The manual run
+          # must generate its own fresh XML and BuildConfig; no stale success.
+          rm -- "$result_dir/TEST-$namespace.NativeManualBuildBoundaryTest.xml" "$result_dir/TEST-$namespace.ModelEpochFenceTest.xml"
+          bash gradlew :app:testDebugUnitTest --tests "$namespace.NativeManualBuildBoundaryTest" -PmodelFree=true --stacktrace
+          validate true
+          for assets in app/src/main/assets app/src/modelFree/assets; do
+            if [[ -e "$assets" ]]; then
+              test -d "$assets"
+              files="$(find "$assets" \( -type f -o -type l \) ! -name .gitkeep -print)"
+              test -z "$files"
+            fi
+          done
+          echo SHELFPULSE_BOTH_VARIANTS_NATIVE_BOUNDARY_VERIFIED_NO_MODEL_WEIGHTS
