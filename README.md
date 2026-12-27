@@ -1,6 +1,6 @@
 # ShelfPulse AI
 
-**In 30 Seconds:** Android retail inventory counting with **100% offline on-device inference** using **YOLO11 NCNN (C++17)**, native **SAHI tiling**, **ByteTrack**, embedded **zxing-cpp** barcode decoding, bilingual **Arabic/English (RTL/LTR)** UI, human-in-the-loop review, encrypted local backup (`.spia`), and optional ERP/webhook sync that requires connectivity. Weighted development source: **`v2.5.0 (14)`** (not eligible for distribution); prospective model-free source: **`v2.5.1 (15)`** (not a release or reservation); latest published release: [`v2.4.0`](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/latest).
+**In 30 Seconds:** Android retail inventory counting with **100% offline on-device inference** using **YOLO11 NCNN (C++17)**, native **SAHI tiling**, **ByteTrack**, embedded **zxing-cpp** barcode decoding, bilingual **Arabic/English (RTL/LTR)** UI, human-in-the-loop review, encrypted local backup (`.spia`), and optional ERP/webhook sync that requires connectivity. Weighted development source: **`v2.5.0 (14)`** (not eligible for distribution); published model-free prerelease: [`v2.5.1-manual-rc1 (15)`](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/tag/v2.5.1-manual-rc1); stable Latest remains [`v2.4.0`](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/latest).
 
 [![Android Release Preflight](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-release.yml/badge.svg)](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-release.yml)
 [![Android CI](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-ci.yml/badge.svg)](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-ci.yml)
@@ -16,7 +16,7 @@
 >
 > **Model weights.** [Redistribution terms](docs/MODEL_CARD.md) for the exported NCNN weights remain unverified. The app license does not grant permission to redistribute the weights, including in an APK.
 >
-> **Model-free manual alternative (merged source, not issued).** The separately built `-PmodelFree=true` variant imports or captures a photo for manually confirmed facing counts, local history, reports and encrypted backup without running or downloading a detector. Live Scan and Video Audit are unavailable. See [manual prerelease boundaries](docs/MANUAL_PRERELEASE.md).
+> **Published model-free manual prerelease.** The separately built `-PmodelFree=true` variant imports or captures a photo for manually confirmed facing counts, local history, reports and encrypted backup without running or downloading a detector. Live Scan and Video Audit are unavailable. [Release notes and checksums](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/tag/v2.5.1-manual-rc1) · [manual prerelease verification and boundaries](docs/MANUAL_PRERELEASE.md). **Before uninstalling v2.4.0:** preserve and verify needed reports outside the app; the new persistent signer cannot update the old debug-signed installation in place.
 
 | Metric (source `d6583fe`, API-35 x86_64 emulator) | Result | Scope |
 | --- | ---: | --- |
@@ -32,7 +32,7 @@
 
 > Unmodified captures from a debug API-35 x86_64 emulator (`400 × 800`, [run 51954627549](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/51954627549), commit [d6583fe](https://github.com/tahadeab-ai/shelf-pulse-ai/commit/d6583fe1779528f8583ca0db4d86f0246b13ec84)) using synthetic inputs — not accuracy evidence or a physical-device release screenshot. [Full 18-image gallery](docs/assets/screenshots/v2.5.0/) · [Manifest](docs/assets/screenshots/v2.5.0/manifest.json) · [Appearance scope](docs/APPEARANCE.md).
 
-### Manual-only model-free gallery (merged source, not an issued APK)
+### Historical manual-only gallery (v2.5.0 source screenshots; not the signed code 15 APK)
 
 | Manual review (EN Light) | Count confirmation (AR Dark) | Local inventory (EN Light) | Export format menu (AR Dark) |
 | --- | --- | --- | --- |
@@ -73,9 +73,13 @@
 
 ## Quickstart & Releases
 
-### Install Published Release APK
-1. Download the published APK and checksums from [GitHub Releases](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/latest) (latest published: `v2.4.0`; weighted development: `v2.5.0 (14)` (not eligible for distribution); prospective manual-only source: `v2.5.1 (15)` (not a release or reservation)).
-2. Verify the download SHA-256 checksum and signing certificate before installing. A different signing certificate cannot update an existing install in place — see [Encrypted Backup & Migration](#encrypted-backup--migration).
+### Install the manual-only prerelease
+
+- **Android 8+ / ARM64**: [Download ShelfPulse Manual 2.5.1 APK](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/download/v2.5.1-manual-rc1/ShelfPulse-Manual-2.5.1-arm64-v8a.apk) · [Release notes and verification files](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/tag/v2.5.1-manual-rc1).
+- SHA-256: `668dfd9e6ca3c5b3229ec711d7ff775327e4c117fc0e1de0732d785eee36bb41`. Verify the APK checksum and persistent signing certificate before installing.
+- Actual signed APK functional checks passed independently in [Arabic](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/52091721262/job/161071840205) and [English](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/52092619478/job/161074726581) on an offline API-35 x86_64 emulator with ARM64 translation. Real photo picker, two screen taps, explicit count confirmation, local inventory/history after process restart, and export menu were verified. No detector inference, external sharing or physical Samsung-device test occurred.
+- **Do not uninstall v2.4.0 just to try this APK.** Preserve all needed reports externally and accept the migration limitations first: [Encrypted Backup & Migration](#encrypted-backup--migration).
+- This is a prerelease for manual photo audit, not a stable AI release or automatic OTA update. [Stable Latest v2.4.0](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/latest) is unchanged; the current weighted development profile is not eligible for distribution.
 
 ### Train Custom SKU Models (Google Colab)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/tahadeab-ai/shelf-pulse-ai/blob/main/notebooks/train_yolo11_sku110k_colab.ipynb)
