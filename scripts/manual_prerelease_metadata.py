@@ -13,10 +13,10 @@ import zipfile
 from ota_release_metadata import APP, REPO, PERSISTENT_SIGNER, MAX_APK, MODEL_SHA256
 from ota_release_metadata import identity, signer, digest
 
-TAG = "v2.5.0-manual-rc1"
-VERSION_NAME = "2.5.0"
-VERSION_CODE = 14
-APK_NAME = "ShelfPulse-Manual-2.5.0-arm64-v8a.apk"
+TAG = "v2.5.1-manual-rc1"
+VERSION_NAME = "2.5.1"
+VERSION_CODE = 15
+APK_NAME = "ShelfPulse-Manual-2.5.1-arm64-v8a.apk"
 METADATA_NAME = "manual-release.json"  # Intentionally not the stable OTA release.json.
 MODE = "manual-photo-audit-no-model"
 PERMITTED_ASSET_FILES = {"assets/dexopt/baseline.prof", "assets/dexopt/baseline.profm"}

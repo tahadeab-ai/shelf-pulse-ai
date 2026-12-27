@@ -16,8 +16,10 @@ android {
         applicationId = "com.shelfpulse.ai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "2.5.0"
+        // Manual successor is a distinct proposed release profile. Weighted
+        // development remains at its historical, non-issuable code 14.
+        versionCode = if (modelFreeBuild) 15 else 14
+        versionName = if (modelFreeBuild) "2.5.1" else "2.5.0"
         buildConfigField("boolean", "MODEL_FREE", modelFreeBuild.toString())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

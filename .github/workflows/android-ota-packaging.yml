@@ -40,6 +40,10 @@ jobs:
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
+      - name: Refuse distribution of the current weighted profile
+        run: |
+          echo "Weighted distribution blocked: current model redistribution rights are unverified; code 14 is consumed and code 15 is the prospective manual profile. Prepare a new independently qualified model and higher-code reviewed release profile." >&2
+          exit 1
       - name: Refuse non-main or unapproved source
         env:
           EXPECTED: ${{ inputs.expected_source }}
@@ -102,6 +106,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Refuse signing of the current weighted profile, including a sign-only rerun
+        run: |
+          echo "Weighted signing blocked by the model rights and version-code issuance gate." >&2
+          exit 1
       # A sign-job-only rerun has its own actor. Recheck before handling signing inputs.
       - name: Refuse unauthorized signing actor or source
         env:
