@@ -323,6 +323,7 @@
     <string name="manual_model_unavailable">هذا الإصدار المؤقت لا يحتوي على نموذج ذكاء اصطناعي. المسح المباشر وجرد الفيديو غير متاحين. استخدم مراجعة الصور يدوياً.</string>
     <string name="manual_history_label">مراجعة الصورة يدوياً • بدون استدلال</string>
     <string name="manual_camera_optional">استورد صورة دون إذن الكاميرا، أو اسمح بالكاميرا فقط إذا أردت التقاط صورة جديدة.</string>
+    <string name="snap_camera_unavailable_import">الكاميرا غير متاحة. استورد صورة بدلاً من ذلك، أو أعد فتح هذه الشاشة للمحاولة.</string>
     <string name="manual_enable_camera">تفعيل الكاميرا</string>
     <string name="manual_save_uncertain">تعذّر التحقق من نتيجة الحفظ. راجع سجل الجرد قبل بدء مراجعة جديدة؛ لا تكرر هذا العد.</string>
 </resources>

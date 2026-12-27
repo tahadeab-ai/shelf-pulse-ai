@@ -322,6 +322,7 @@
     <string name="manual_model_unavailable">This interim build has no AI model. Live Scan and Video Audit are unavailable. Use manual photo review.</string>
     <string name="manual_history_label">Manual photo review • No AI inference</string>
     <string name="manual_camera_optional">Import a photo without camera access, or allow the camera only if you want to take a new photo.</string>
+    <string name="snap_camera_unavailable_import">Camera unavailable. Import a photo instead, or reopen this screen to retry.</string>
     <string name="manual_enable_camera">Enable camera</string>
     <string name="manual_save_uncertain">The save outcome could not be verified. Check inventory history before starting a new review; do not repeat this count.</string>
 </resources>

@@ -54,6 +54,12 @@ import com.shelfpulse.ai.ui.viewmodel.ScanMode
 import com.shelfpulse.ai.ui.viewmodel.SnapVerifyViewModel
 import java.util.concurrent.Executors
 
+private data class BoundSnapCamera(
+    val capture: ImageCapture,
+    val control: CameraControl,
+    val hasFlash: Boolean
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SnapVerifyScreen(
@@ -81,14 +87,17 @@ fun SnapVerifyScreen(
     val cameraLifetime = remember { CameraScreenLifetime() }
     // Permission changes retire stale asynchronous camera callbacks without
     // retiring the screen lifetime or its independent system Photo Picker.
-    val cameraAdmission = remember(cameraAllowed) { Any() }
+    val cameraAdmission = remember(cameraAllowed, allowNewScan) { Any() }
     val latestCameraAdmission by rememberUpdatedState(cameraAdmission)
     val latestCameraAllowed by rememberUpdatedState(cameraAllowed)
+    val latestAllowNewScan by rememberUpdatedState(allowNewScan)
     fun cameraPermitted(): Boolean = latestCameraAllowed &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     var imageCapture: ImageCapture? by remember { mutableStateOf(null) }
     var cameraControl: CameraControl? by remember { mutableStateOf(null) }
     var hasFlashUnit by remember { mutableStateOf(false) }
+    // Provider/binding failures only; takePicture callback errors retain their existing handling.
+    var cameraError by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -124,11 +133,12 @@ fun SnapVerifyScreen(
         }
     }
 
-    LaunchedEffect(uiState.capturedBitmap != null, cameraAllowed) {
-        if (uiState.capturedBitmap != null || !cameraAllowed) {
+    LaunchedEffect(uiState.capturedBitmap != null, cameraAllowed, allowNewScan) {
+        if (uiState.capturedBitmap != null || !cameraAllowed || !allowNewScan) {
             cameraLifetime.clearBinding()
             imageCapture = null
             cameraControl = null
+            hasFlashUnit = false
         }
     }
 
@@ -179,50 +189,94 @@ fun SnapVerifyScreen(
                         val previewView = PreviewView(ctx).apply {
                             scaleType = PreviewView.ScaleType.FIT_CENTER
                         }
-                        val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                        cameraProviderFuture.addListener({
-                            if (!cameraLifetime.active || viewModel.uiState.value.capturedBitmap != null ||
-                                (manualOnly && (latestCameraAdmission !== cameraAdmission || !cameraPermitted()))) return@addListener
-                            val cameraProvider = cameraProviderFuture.get()
-                            val preview = Preview.Builder().build().also {
-                                it.setSurfaceProvider(previewView.surfaceProvider)
+                        fun permitted(): Boolean = latestAllowNewScan &&
+                            viewModel.uiState.value.capturedBitmap == null &&
+                            latestCameraAdmission === cameraAdmission && cameraPermitted()
+                        if (cameraLifetime.active && permitted()) {
+                            // Retire only this screen's old use cases. The new
+                            // request owns a pending token before provider setup.
+                            var detach: (() -> Unit)? = null
+                            val token = cameraLifetime.beginBinding { detach?.invoke() }
+                            if (token != null) {
+                                imageCapture = null
+                                cameraControl = null
+                                hasFlashUnit = false
+                                cameraError = false
+                                val unavailable = {
+                                    imageCapture = null
+                                    cameraControl = null
+                                    hasFlashUnit = false
+                                    cameraError = true
+                                    android.util.Log.w("SnapVerify", "Camera preview unavailable")
+                                    Unit
+                                }
+                                try {
+                                    val future = ProcessCameraProvider.getInstance(ctx)
+                                    future.addListener({
+                                        cameraLifetime.completeBinding(
+                                            token = token,
+                                            permitted = ::permitted,
+                                            bind = {
+                                                val provider = future.get()
+                                                val preview = Preview.Builder().build().also {
+                                                    it.setSurfaceProvider(previewView.surfaceProvider)
+                                                }
+                                                val capture = ImageCapture.Builder()
+                                                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                                                    .setFlashMode(
+                                                        when (viewModel.uiState.value.flashMode) {
+                                                            ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_AUTO
+                                                            ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_ON
+                                                            else -> ImageCapture.FLASH_MODE_OFF
+                                                        }
+                                                    )
+                                                    .build()
+                                                if (!cameraLifetime.admitBinding(token, ::permitted)) {
+                                                    null
+                                                } else {
+                                                    // Record exactly the use cases we own before binding.
+                                                    // Never unbind another screen's active camera.
+                                                    detach = {
+                                                        try {
+                                                            provider.unbind(preview, capture)
+                                                        } catch (_: Exception) {
+                                                            android.util.Log.w("SnapVerify", "Owned camera detach failed")
+                                                        }
+                                                    }
+                                                    val camera = provider.bindToLifecycle(
+                                                        lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA,
+                                                        preview, capture
+                                                    )
+                                                    BoundSnapCamera(capture, camera.cameraControl, camera.cameraInfo.hasFlashUnit())
+                                                }
+                                            },
+                                            publish = { bound ->
+                                                imageCapture = bound.capture
+                                                cameraControl = bound.control
+                                                hasFlashUnit = bound.hasFlash
+                                                cameraError = false
+                                            },
+                                            onUnavailable = unavailable
+                                        )
+                                    }, ContextCompat.getMainExecutor(ctx))
+                                } catch (failure: Exception) {
+                                    if (failure is InterruptedException) Thread.currentThread().interrupt()
+                                    cameraLifetime.failBinding(token, ::permitted, unavailable)
+                                }
                             }
-
-                            val capture = ImageCapture.Builder()
-                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-                                .setFlashMode(
-                                    when (viewModel.uiState.value.flashMode) {
-                                        ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_AUTO
-                                        ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_ON
-                                        else -> ImageCapture.FLASH_MODE_OFF
-                                    }
-                                )
-                                .build()
-                            cameraLifetime.beginBinding {
-                                runCatching { cameraProvider.unbind(preview, capture) }
-                            } ?: return@addListener
-                            imageCapture = capture
-
-                            val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
-                            try {
-                                cameraProvider.unbindAll()
-                                val camera = cameraProvider.bindToLifecycle(
-                                    lifecycleOwner,
-                                    cameraSelector,
-                                    preview,
-                                    capture
-                                )
-                                cameraControl = camera.cameraControl
-                                hasFlashUnit = camera.cameraInfo.hasFlashUnit()
-                            } catch (exc: Exception) {
-                                cameraLifetime.clearBinding()
-                                android.util.Log.e("SnapVerify", "Camera bind failed", exc)
-                            }
-                        }, ContextCompat.getMainExecutor(ctx))
+                        }
                         previewView
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+
+                if (cameraError) {
+                    Text(
+                        stringResource(R.string.snap_camera_unavailable_import), color = Slate100,
+                        modifier = Modifier.align(Alignment.Center).padding(24.dp)
+                            .background(Slate900.copy(alpha = 0.9f), RoundedCornerShape(8.dp)).padding(16.dp)
+                    )
+                }
 
                 // Top Controls: Flash Toggle + Mode Selector
                 Row(
@@ -300,10 +354,14 @@ fun SnapVerifyScreen(
                             )
                         }
 
-                        // Camera Shutter Button
+                        // Camera Shutter Button. The live permission is read
+                        // only when composing ready controls, never polled.
+                        val captureReady = imageCapture != null && !cameraError && cameraAllowed &&
+                            allowNewScan && cameraPermitted()
                         IconButton(
+                            enabled = captureReady,
                             onClick = {
-                                if (manualOnly && !cameraPermitted()) return@IconButton
+                                if (!cameraPermitted()) return@IconButton
                                 val capture = imageCapture ?: return@IconButton
                                 val epoch = viewModel.captureTicket() ?: return@IconButton
                                 capture.takePicture(
@@ -327,8 +385,8 @@ fun SnapVerifyScreen(
                                             if (finalBitmap != null) {
                                                 // Disposal and acceptance are both serialized on Main.
                                                 ContextCompat.getMainExecutor(context).execute {
-                                                    val accepted = cameraLifetime.acceptCapture(imageCapture === capture && (!manualOnly ||
-                                                        (latestCameraAdmission === cameraAdmission && cameraPermitted()))) {
+                                                    val accepted = cameraLifetime.acceptCapture(imageCapture === capture && latestAllowNewScan &&
+                                                        latestCameraAdmission === cameraAdmission && cameraPermitted()) {
                                                         viewModel.processCapturedBitmap(finalBitmap, epoch)
                                                     }
                                                     if (!accepted) finalBitmap.recycle()
@@ -346,12 +404,12 @@ fun SnapVerifyScreen(
                                 .size(80.dp)
                                 .clip(CircleShape)
                                 .background(Slate900.copy(alpha = 0.7f))
-                                .border(4.dp, Emerald500, CircleShape)
+                                .border(4.dp, if (captureReady) Emerald500 else Slate600, CircleShape)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Camera,
                                 contentDescription = stringResource(R.string.btn_capture),
-                                tint = Emerald400,
+                                tint = if (captureReady) Emerald400 else Slate400,
                                 modifier = Modifier.size(40.dp)
                             )
                         }
