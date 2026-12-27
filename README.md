@@ -90,9 +90,9 @@ Run `notebooks/train_yolo11_sku110k_colab.ipynb` to train YOLO11 on SKU-110K and
 ```bash
 git clone https://github.com/tahadeab-ai/shelf-pulse-ai.git
 cd shelf-pulse-ai
-gh workflow run android-release.yml
+gh workflow run android-ci.yml
 ```
-Preflight runs native C++ ByteTrack tests and Android unit tests, then compiles the release variant without fetching model weights.
+Android CI runs the existing native C++ ByteTrack, rotation and RGBA preprocessing regressions, all full-source JVM tests, Android lint, and an unsigned ARM64 release-variant compile with `MODEL_FREE=false`. It never downloads model weights (including historical-release and fallback models), restores prior Gradle packaging caches, installs the APK or uploads an APK artifact, including on manual workflow dispatch. Source-set assets are checked before and after compilation; the audited archive verifier rejects bundled model files, unexpected assets, invalid identity/ABI or signed output. This compile-only APK is not a runnable, distributable or manual-only candidate, and these tests do not demonstrate model inference or accuracy. The separate manual-only packaging/signing workflow remains subject to its own exact source, version, rights, and authorization gates.
 
 ---
 
