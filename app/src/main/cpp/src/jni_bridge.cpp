@@ -11,6 +11,7 @@
 #include "yolo11_ncnn.h"
 #include "bytetrack_wrapper.h"
 #include "rgba_preprocess.h"
+#include "runtime_candidate_owner.h"
 
 #define TAG "ShelfPulseNative"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -85,6 +86,27 @@ static jfloatArray pack_detections_to_jfloat_array(
     return result;
 }
 
+// JNI string acquisition can fail with a pending Java exception (e.g. OOM).
+// Release only acquired strings on normal return (and unwind where C++
+// exceptions are enabled). Never clear
+// the pending Java exception: the existing Kotlin boundary owns that outcome.
+class ScopedUtfChars final {
+public:
+    ScopedUtfChars(JNIEnv* env, jstring value)
+        : env_(env), value_(value), chars_(value ? env->GetStringUTFChars(value, nullptr) : nullptr) {}
+    ~ScopedUtfChars() {
+        if (chars_) env_->ReleaseStringUTFChars(value_, chars_);
+    }
+    ScopedUtfChars(const ScopedUtfChars&) = delete;
+    ScopedUtfChars& operator=(const ScopedUtfChars&) = delete;
+    const char* get() const { return chars_; }
+
+private:
+    JNIEnv* env_;
+    jstring value_;
+    const char* chars_;
+};
+
 extern "C" {
 
 JNIEXPORT jboolean JNICALL
@@ -95,23 +117,39 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeInit(
     jstring bin_path,
     jboolean use_gpu) {
 
-    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    const auto initialize = [&]() -> jboolean {
+        std::lock_guard<std::mutex> lock(g_engine_mutex);
+        const bool loaded = shelfpulse::replace_runtime_fail_closed(
+            g_detector, g_tracker,
+            [] { return std::make_unique<shelfpulse::Yolo11Ncnn>(); },
+            [&](shelfpulse::Yolo11Ncnn& candidate) {
+                if (!param_path || !bin_path || env->ExceptionCheck()) return false;
+                ScopedUtfChars param(env, param_path);
+                if (!param.get() || env->ExceptionCheck()) return false;
+                ScopedUtfChars bin(env, bin_path);
+                if (!bin.get() || env->ExceptionCheck()) return false;
+                return candidate.load_model(param.get(), bin.get(), use_gpu == JNI_TRUE);
+            },
+            [] { return std::make_unique<shelfpulse::ByteTrackWrapper>(30, 60); });
 
-    const char* c_param = env->GetStringUTFChars(param_path, nullptr);
-    const char* c_bin = env->GetStringUTFChars(bin_path, nullptr);
-
-    g_detector = std::make_unique<shelfpulse::Yolo11Ncnn>();
-    g_tracker = std::make_unique<shelfpulse::ByteTrackWrapper>(30, 60);
-
-    bool loaded = g_detector->load_model(c_param, c_bin, use_gpu);
-
-    env->ReleaseStringUTFChars(param_path, c_param);
-    env->ReleaseStringUTFChars(bin_path, c_bin);
-
-    LOGI("Native engine init result: %s (GPU: %s)",
-         loaded ? "SUCCESS" : "FAILED",
-         (g_detector && g_detector->is_gpu_active()) ? "TRUE" : "FALSE");
-    return static_cast<jboolean>(loaded);
+        LOGI("Native engine init result: %s (GPU: %s)",
+             loaded ? "SUCCESS" : "FAILED",
+             (g_detector && g_detector->is_gpu_active()) ? "TRUE" : "FALSE");
+        return loaded ? JNI_TRUE : JNI_FALSE;
+    };
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS)
+    try {
+        return initialize();
+    } catch (...) {
+        // Only exception-enabled builds can unwind through the owner helper.
+        LOGE("Native engine initialization failed with a C++ exception");
+        return JNI_FALSE;
+    }
+#else
+    // Android NCNN currently builds with -fno-exceptions. Returned failures
+    // still discard candidates; fatal native allocation/abort is not recoverable here.
+    return initialize();
+#endif
 }
 
 JNIEXPORT jboolean JNICALL
