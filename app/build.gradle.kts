@@ -5,9 +5,14 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Test-only x86_64 path, unchanged from prior verified emulator harness.
+val shelfPulseStartupSmoke = providers.gradleProperty("shelfpulseStartupSmoke").map { it == "true" }.orElse(false)
 val modelFreeBuild = providers.gradleProperty("modelFree").orNull == "true"
 
 android {
+    if (shelfPulseStartupSmoke.get()) {
+        sourceSets.getByName("androidTest").java.srcDir("src/cloudStartupTest/java")
+    }
     namespace = "com.shelfpulse.ai"
     compileSdk = 35
     ndkVersion = "30.0.16248370"
@@ -23,10 +28,6 @@ android {
         buildConfigField("boolean", "MODEL_FREE", modelFreeBuild.toString())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        ndk {
-            abiFilters.add("arm64-v8a")
-        }
 
         externalNativeBuild {
             cmake {
@@ -47,6 +48,7 @@ android {
 
     buildTypes {
         release {
+            ndk.abiFilters.add("arm64-v8a")
             isMinifyEnabled = true
             isShrinkResources = true
             // Normal CI remains debug-signed; gated packaging creates an unsigned input.
@@ -58,6 +60,9 @@ android {
             )
         }
         debug {
+            val smoke = shelfPulseStartupSmoke.get()
+            ndk.abiFilters.add(if (smoke) "x86_64" else "arm64-v8a")
+            if (smoke) applicationIdSuffix = ".emulator"
             isDebuggable = true
         }
     }
@@ -97,6 +102,11 @@ android {
 }
 
 dependencies {
+    if (shelfPulseStartupSmoke.get()) {
+        androidTestImplementation("androidx.test.ext:junit:1.2.1")
+        androidTestImplementation("androidx.test:runner:1.6.2")
+        androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+    }
     // Core & Lifecycle
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
