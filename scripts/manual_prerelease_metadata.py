@@ -35,6 +35,12 @@ PINNED_RESOURCE_COLLISIONS = {
 }
 MODEL_EXT = re.compile(r"\.(?:ncnn|onnx|tflite|gguf|ggml|safetensors|pt|pth|weights|param|bin)$", re.I)
 SIGNATURE_FILE = re.compile(r"^META-INF/[^/]+\.(?:SF|RSA|DSA|EC)$", re.I)
+APK_SIGNING_BLOCK_MAGIC = b"APK Sig Block 42"
+# Android 15 apksig (used by the pinned Build Tools 35.0.0 workflow):
+# ApkSignerTool prints its final verdict and V1SchemeVerifier reports a missing
+# JAR manifest for this unsigned APK. No generic nonzero status is sufficient.
+# https://android.googlesource.com/platform/tools/apksig/+/refs/tags/android-15.0.0_r1/
+UNSIGNED_APKSIGNER_STDERR = b"DOES NOT VERIFY\nERROR: Missing META-INF/MANIFEST.MF\n"
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 
 
@@ -47,6 +53,15 @@ def verify_archive(apk, unsigned=False):
     require(apk.is_file() and not apk.is_symlink(), "Expected ordinary APK file")
     require(0 < apk.stat().st_size <= MAX_APK, "APK size out of bounds")
     with zipfile.ZipFile(apk) as archive:
+        if unsigned:
+            # Android v2/v3 signatures live outside ZIP members, immediately
+            # before the central directory. Reject even a malformed signing
+            # block with this footer; do not rely on a v1 absence report alone.
+            require(archive.start_dir >= len(APK_SIGNING_BLOCK_MAGIC), "Invalid central directory")
+            with apk.open("rb") as src:
+                src.seek(archive.start_dir - len(APK_SIGNING_BLOCK_MAGIC))
+                require(src.read(len(APK_SIGNING_BLOCK_MAGIC)) != APK_SIGNING_BLOCK_MAGIC,
+                        "APK signing block in unsigned input")
         seen = set()
         groups = collections.defaultdict(list)
         names = set()
@@ -136,7 +151,21 @@ def verify_unsigned(apk, aapt, apksigner, zipalign):
     subprocess.run([zipalign, "-c", "-P", "16", "4", str(apk)], check=True)
     result = subprocess.run([apksigner, "verify", "--min-sdk-version", "26", str(apk)],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    require(result.returncode != 0, "Unsigned input unexpectedly verifies as signed")
+    if result.returncode == 0:
+        raise ValueError("Unsigned input unexpectedly verifies as signed")
+    # Only the exact known unsigned verdict from the pinned Android verifier
+    # is accepted. JVM failures, signals, malformed signatures, warnings and
+    # extra/ambiguous output must fail closed, even when exit status is 1.
+    if (result.returncode != 1 or result.stdout != b""
+            or result.stderr != UNSIGNED_APKSIGNER_STDERR):
+        def diagnostic(data):
+            # Escape control characters and bound output on CI; never turn
+            # arbitrary diagnostic text into a new workflow command.
+            return repr(data[:2048]) + (" [truncated]" if len(data) > 2048 else "")
+        raise ValueError(
+            f"apksigner did not conclusively report an unsigned APK (exit {result.returncode}; "
+            f"stdout={diagnostic(result.stdout)}; stderr={diagnostic(result.stderr)})"
+        )
     print("MANUAL_PRE_RELEASE_UNSIGNED_VERIFIED", digest(apk), apk.stat().st_size)
 
 

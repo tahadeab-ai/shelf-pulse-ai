@@ -2,10 +2,12 @@
 """Deterministic tests for the manual prerelease verifier (no Android keys or APK delivery)."""
 import hashlib
 import json
+import struct
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 import manual_prerelease_metadata as m
@@ -107,6 +109,23 @@ class ManualPrereleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Signature file"):
             m.verify_archive(self.apk, unsigned=True)
 
+    def test_unsigned_rejects_apk_signing_block_outside_zip_members(self):
+        self.create()
+        original = self.apk.read_bytes()
+        eocd = original.rfind(b"PK\x05\x06")
+        self.assertGreaterEqual(eocd, 0)
+        start = struct.unpack_from("<I", original, eocd + 16)[0]
+        footer = m.APK_SIGNING_BLOCK_MAGIC
+        # Insert a deliberately malformed signature-block footer and adjust
+        # the central-directory offset. ZIP members remain fully readable.
+        altered = bytearray(original[:start] + footer + original[start:])
+        struct.pack_into("<I", altered, eocd + len(footer) + 16, start + len(footer))
+        self.apk.write_bytes(altered)
+        with zipfile.ZipFile(self.apk) as archive:
+            self.assertIsNone(archive.testzip())
+        with self.assertRaisesRegex(ValueError, "APK signing block"):
+            m.verify_archive(self.apk, unsigned=True)
+
     def test_signed_metadata_excludes_stable_ota_channel(self):
         self.create()
         with patch.object(m, "identity", return_value=(14, "2.5.0")), \
@@ -141,6 +160,57 @@ class ManualPrereleaseTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     m.verify_signed(self.apk, "aapt", "apksigner", "zipalign", "1" * 40, out)
                 self.assertFalse(out.exists())
+
+
+class UnsignedApksignerVerdictTests(unittest.TestCase):
+    # Standalone verdict tests exercise the real verifier entry point and
+    # simulate only the external process and previously verified APK identity.
+    def verify(self, result, error=None):
+        apk = Mock()
+        apk.stat.return_value.st_size = 123
+        align = subprocess.CompletedProcess(["zipalign"], 0)
+        with patch.object(m, "verify_archive", return_value=set()), \
+             patch.object(m, "verify_identity"), \
+             patch.object(m, "digest", return_value="fixture-sha"), \
+             patch.object(m.subprocess, "run", side_effect=[align, result]) as run, \
+             patch("builtins.print") as output:
+            if error is None:
+                m.verify_unsigned(apk, "aapt", "apksigner", "zipalign")
+                output.assert_called_once_with("MANUAL_PRE_RELEASE_UNSIGNED_VERIFIED", "fixture-sha", 123)
+            else:
+                with self.assertRaisesRegex(ValueError, error):
+                    m.verify_unsigned(apk, "aapt", "apksigner", "zipalign")
+                output.assert_not_called()
+            self.assertEqual(run.call_args.args[0][:4],
+                             ["apksigner", "verify", "--min-sdk-version", "26"])
+
+    def test_exact_expected_unsigned_verdict(self):
+        self.verify(subprocess.CompletedProcess(
+            ["apksigner"], 1, b"", b"DOES NOT VERIFY\nERROR: Missing META-INF/MANIFEST.MF\n"
+        ))
+
+    def test_successful_signed_apk_is_rejected(self):
+        self.verify(subprocess.CompletedProcess(["apksigner"], 0, b"", b""),
+                    "unexpectedly verifies as signed")
+
+    def test_unexpected_nonzero_and_ambiguous_diagnostics_fail_closed(self):
+        expected = b"DOES NOT VERIFY\nERROR: Missing META-INF/MANIFEST.MF\n"
+        cases = [
+            (1, b"", b"Error: Could not find or load main class com.android.apksigner.ApkSignerTool",
+             "Could not find or load main class"),
+            (-9, b"", expected, r"exit -9"),
+            (137, b"", b"Killed", "Killed"),
+            (2, b"", expected, r"exit 2"),
+            (1, b"", b"", "exit 1"),
+            (1, b"", b"DOES NOT VERIFY\nERROR: APK Signature Scheme v2 signer #1: malformed\n",
+             "malformed"),
+            (1, b"WARNING: unexpected\n", expected, "WARNING: unexpected"),
+            (1, b"", expected + b"Exception in thread main\n", "Exception in thread"),
+            (1, b"", b"x" * 4096, "truncated"),
+        ]
+        for status, stdout, stderr, diagnostic in cases:
+            with self.subTest(status=status, stdout=stdout, stderr=stderr[:40]):
+                self.verify(subprocess.CompletedProcess(["apksigner"], status, stdout, stderr), diagnostic)
 
 
 if __name__ == "__main__":
