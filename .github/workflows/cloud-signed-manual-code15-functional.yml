@@ -1,0 +1,246 @@
+name: ShelfPulse exact signed manual code 15 functional proof (no upload)
+
+on:
+  push:
+    branches: [test/cloud-signed-manual-code15-diagnostic-20261227]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: shelfpulse-exact-signed-manual-code15-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  signed-actual:
+    if: github.repository == 'tahadeab-ai/shelf-pulse-ai'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        locale: [en, ar]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Prove exact product source and test-only paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/test/cloud-signed-manual-code15-diagnostic-20261227
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 168b9bbae817f2ccb98595d9341225073b7bb3b6"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 6351de446353bedf2037699300654c9d2d32ad9f
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD^ HEAD | sort)" = "$(printf '%s\n' \
+            .github/workflows/cloud-signed-manual-code15-functional.yml \
+            cloud-test-fixtures/signed_manual_code15.py | sort)"
+          git diff --exit-code HEAD^ HEAD -- app gradle scripts
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Fetch only exact previously issued three-file candidate as bounded data
+        env:
+          ARTIFACT_READ_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python -B - <<'PY'
+          import hashlib, io, json, os, pathlib, stat, urllib.error, urllib.parse, urllib.request, zipfile
+
+          repo="tahadeab-ai/shelf-pulse-ai"
+          src="168b9bbae817f2ccb98595d9341225073b7bb3b6"
+          run_id=52090025755
+          artifact_id=17968617049
+          archive_sha="d404372da0a5d4e052fbe6d2653f562339dca030764feea662e785a835b8ed4f"
+          archive_size=7599885
+          files={
+              "ShelfPulse-Manual-2.5.1-arm64-v8a.apk":(16387472,"668dfd9e6ca3c5b3229ec711d7ff775327e4c117fc0e1de0732d785eee36bb41"),
+              "manual-release.json":(707,"7f9c4efdf3fb9d46ac1dad89f5f8d9df309dd1f71fe5e628db603d75b68b29d1"),
+              "SHA256SUMS.txt":(190,"a51f9a32db7dc33b71a76b2c68e69057246b4e72ab419d7869e4d1d4f5af966b"),
+          }
+          def require(ok,reason):
+              if not ok: raise RuntimeError(reason)
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,hdrs,newurl): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          headers={"Authorization":"Bearer "+os.environ["ARTIFACT_READ_TOKEN"],"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","User-Agent":"ShelfPulse-signed-candidate-verification"}
+          api=f"https://api.github.com/repos/{repo}"
+          def get_json(path):
+              with opener.open(urllib.request.Request(api+path,headers=headers),timeout=30) as response:
+                  require(response.status==200,"GitHub API response unavailable")
+                  raw=response.read(1048577)
+              require(len(raw)<=1048576,"API response too large")
+              return json.loads(raw)
+          run=get_json(f"/actions/runs/{run_id}")
+          repo_id=int(os.environ["GITHUB_REPOSITORY_ID"])
+          require(run["id"]==run_id and run["head_sha"]==src and run["head_branch"]=="main" and run["run_attempt"]==1
+                  and run["event"]=="workflow_dispatch" and run["status"]=="completed" and run["conclusion"]=="success"
+                  and run["repository"]["id"]==repo_id and run["head_repository"]["id"]==repo_id
+                  and run["workflow_id"]==469804575 and run["actor"]["id"]==298242713
+                  and run["triggering_actor"]["id"]==298242713,"Unexpected prior signing run")
+          info=get_json(f"/actions/artifacts/{artifact_id}")
+          r=info["workflow_run"]
+          require(info["id"]==artifact_id and info["name"]=="manual-signed-prerelease-candidate-not-published"
+                  and info["expired"] is False and info["size_in_bytes"]==archive_size
+                  and info["digest"]=="sha256:"+archive_sha and r["id"]==run_id
+                  and r["repository_id"]==repo_id and r["head_repository_id"]==repo_id
+                  and r["head_branch"]=="main" and r["head_sha"]==src,"Unexpected signed artifact")
+          try:
+              with opener.open(urllib.request.Request(api+f"/actions/artifacts/{artifact_id}/zip",headers=headers),timeout=30):
+                  raise RuntimeError("Expected GitHub artifact redirect")
+          except urllib.error.HTTPError as e:
+              require(e.code==302,"Artifact redirect unavailable")
+              location=e.headers.get("Location")
+              e.close()
+          require(bool(location),"Missing artifact redirect")
+          u=urllib.parse.urlsplit(location);host=u.hostname or ""
+          require(u.scheme=="https" and u.port in (None,443) and not u.username and not u.password and not u.fragment
+                  and (host.endswith(".blob.core.windows.net") or host.endswith(".actions.githubusercontent.com")),
+                  "Unrecognized artifact storage origin")
+          # Entirely new request, no API auth on object storage.
+          try:
+              with opener.open(urllib.request.Request(location,headers={"User-Agent":"ShelfPulse-signed-candidate-verification"}),timeout=60) as response:
+                  require(response.status==200,"Artifact storage unavailable")
+                  data=response.read(archive_size+1)
+          except Exception:
+              raise RuntimeError("Signed artifact storage download failed") from None
+          require(len(data)==archive_size and hashlib.sha256(data).hexdigest()==archive_sha,"Signed artifact archive mismatch")
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"signed-manual-readonly"
+          root.mkdir(mode=0o700)
+          with zipfile.ZipFile(io.BytesIO(data)) as z:
+              entries=z.infolist()
+              require(len(entries)==3 and set(i.filename for i in entries)==set(files),"Unapproved artifact entries")
+              for i in entries:
+                  mode=i.external_attr>>16;size,sha=files[i.filename]
+                  require(not i.is_dir() and stat.S_IFMT(mode) in (0,stat.S_IFREG) and not(i.external_attr&16)
+                          and not(i.flag_bits&1) and i.compress_type in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED)
+                          and i.file_size==size and 0<i.compress_size<=archive_size,"Unsafe artifact member")
+                  with z.open(i) as source:
+                      raw=source.read(size+1)
+                  require(len(raw)==size and hashlib.sha256(raw).hexdigest()==sha,"Artifact member mismatch")
+                  with (root/i.filename).open("xb") as out:out.write(raw)
+              require(z.testzip() is None,"Artifact CRC mismatch")
+          print("SIGNED_MANUAL_EXACT_PRIOR_ARTIFACT_VERIFIED",artifact_id,archive_sha)
+          PY
+      - name: Verify exact signed APK independently with pinned installed Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          test -x "$sdk/aapt" && test -x "$sdk/aapt2" && test -x "$sdk/apksigner" && test -x "$sdk/zipalign"
+          root="$RUNNER_TEMP/signed-manual-readonly"
+          apk="$root/ShelfPulse-Manual-2.5.1-arm64-v8a.apk"
+          (cd "$root" && sha256sum -c SHA256SUMS.txt)
+          mkdir "$RUNNER_TEMP/signed-manual-receipt-check"
+          python -B scripts/manual_prerelease_metadata.py --candidate "$apk" \
+            --aapt "$sdk/aapt" --apksigner "$sdk/apksigner" --zipalign "$sdk/zipalign" \
+            --source 168b9bbae817f2ccb98595d9341225073b7bb3b6 \
+            --output "$RUNNER_TEMP/signed-manual-receipt-check/manual-release.json"
+          cmp "$root/manual-release.json" "$RUNNER_TEMP/signed-manual-receipt-check/manual-release.json"
+          "$sdk/apksigner" verify --min-sdk-version 26 --max-sdk-version 35 --verbose --print-certs "$apk"
+          cert="$RUNNER_TEMP/manual-signer.txt"
+          "$sdk/apksigner" verify --min-sdk-version 26 --max-sdk-version 35 --print-certs "$apk" > "$cert"
+          test "$(grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest:' "$cert")" = 1
+          grep -Fxq 'Signer #1 certificate SHA-256 digest: 70f97c9b4bfbde30c0b77cc584f4f05d7607db07c1541013002a142ef73d3039' "$cert"
+          "$sdk/aapt" dump badging "$apk" > "$RUNNER_TEMP/manual15-badging.txt"
+          grep -Eq "^package: name='com\.shelfpulse\.ai' versionCode='15' versionName='2\.5\.1'( |$)" "$RUNNER_TEMP/manual15-badging.txt"
+          grep -Fxq "native-code: 'arm64-v8a'" "$RUNNER_TEMP/manual15-badging.txt"
+          grep -Fxq "sdkVersion:'26'" "$RUNNER_TEMP/manual15-badging.txt"
+          grep -Fxq "targetSdkVersion:'35'" "$RUNNER_TEMP/manual15-badging.txt"
+          "$sdk/zipalign" -c -P 16 4 "$apk"
+          echo SIGNED_MANUAL15_EXACT_RECEIPT_APK_AND_PERSISTENT_SIGNER_VERIFIED
+      - name: Prepare headless Android emulator
+        shell: bash
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          if ! ldconfig -p | grep 'libpulse.so.0' >/dev/null; then
+            sources=/etc/apt/sources.list.d/ubuntu.sources
+            apt_ubuntu=(-o "Dir::Etc::sourcelist=$sources" -o 'Dir::Etc::sourceparts=-')
+            sudo apt-get "${apt_ubuntu[@]}" -q update
+            sudo apt-get "${apt_ubuntu[@]}" -qy --no-install-recommends install libpulse0
+          fi
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          : "${sdk:?Android SDK unavailable}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print | sort -V | tail -n 1)"
+          fi
+          test -x "$manager"
+          system_image='system-images;android-35;google_apis;x86_64'
+          if [[ ! -x "$sdk/emulator/emulator" ]] || ! "$sdk/emulator/emulator" -version; then
+            "$manager" --sdk_root="$sdk" --install emulator
+          fi
+          "$manager" --sdk_root="$sdk" --install "$system_image"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "${manager%/*}/avdmanager" create avd --force --name shelfpulse_cpu_smoke \
+            --package "$system_image" --path "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.avd" <<< no
+          test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
+          "$sdk/emulator/emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
+      - name: Fresh offline install and actual UI of exact ARM64 candidate on explicitly translated emulator
+        env:
+          FIXTURE_LOCALE: ${{ matrix.locale }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          emulator="$sdk/emulator/emulator"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
+          adb_bin="$sdk/platform-tools/adb"
+          serial=emulator-5554
+          adb() { "$adb_bin" -s "$serial" "$@"; }
+          "$adb_bin" start-server
+          "$emulator" -accel-check
+          emulator_log="$RUNNER_TEMP/signed-manual-emulator.log"
+          "$emulator" -avd shelfpulse_cpu_smoke -port 5554 -no-window -no-audio \
+            -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader -accel on \
+            -camera-back emulated -camera-front none > "$emulator_log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 75); do
+            kill -0 "$pid"
+            if [[ "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+          abi="$(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
+          abilist="$(adb shell getprop ro.product.cpu.abilist | tr -d '\r')"
+          bridge="$(adb shell getprop ro.dalvik.vm.native.bridge | tr -d '\r')"
+          test "$abi" = x86_64
+          if ! tr ',' '\n' <<< "$abilist" | grep -Fxq arm64-v8a || [[ -z "$bridge" || "$bridge" = 0 ]]; then
+            echo 'ARM64 native bridge not verified on this image; no signed install attempted.' >&2
+            exit 1
+          fi
+          echo "SIGNED_MANUAL_ARM64_TRANSLATION_OBSERVED host=$abi abi_list=$abilist native_bridge=$bridge"
+          adb shell wm size 480x960
+          adb shell wm density 160
+          adb shell settings put system font_scale 1.0
+          adb shell settings put system accelerometer_rotation 0
+          adb shell settings put system user_rotation 0
+          adb shell input keyevent 82
+          apk="$RUNNER_TEMP/signed-manual-readonly/ShelfPulse-Manual-2.5.1-arm64-v8a.apk"
+          test "$(sha256sum "$apk" | cut -d ' ' -f 1)" = 668dfd9e6ca3c5b3229ec711d7ff775327e4c117fc0e1de0732d785eee36bb41
+          case "$FIXTURE_LOCALE" in en|ar) ;; *) exit 1 ;; esac
+          locale_upper="$(printf %s "$FIXTURE_LOCALE" | tr '[:lower:]' '[:upper:]')"
+          proof="$RUNNER_TEMP/signed-manual15-${FIXTURE_LOCALE}-markers.txt"
+          test ! -e "$proof"
+          python -B cloud-test-fixtures/signed_manual_code15.py "$adb_bin" "$serial" "$apk" "$FIXTURE_LOCALE" </dev/null | tee "$proof"
+          for marker in OFFLINE_STABLE_AFTER_UNLOCK EXACT_FRESH_INSTALL ENGLISH_INITIAL_REAL_LAUNCH LOCALE_FOREGROUND_CAMERA_DENIED LIVE_DISABLED VIDEO_DISABLED EMPTY_HISTORY_BEFORE_IMPORT REAL_PICKER_ZERO_MANUAL_MARKERS TWO_REAL_SCREEN_TAPS CONFIRM_CANCEL_NO_AUTOSAVE EXPLICIT_SAVE_LOCAL_HISTORY COLD_HISTORY_EXPORT_MENU_NO_SHARE FUNCTIONAL_COMPLETE; do
+            test "$(grep -Fxc "SIGNED_MANUAL15_${locale_upper}_$marker" "$proof")" = 1
+          done
+          ! grep -Fq SIGNED_MANUAL15_FAILURE "$proof"
+          echo "SIGNED_MANUAL15_${locale_upper}_ACTUAL_TRANSLATED_EMULATOR_PASS_NO_UPLOAD"
