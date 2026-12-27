@@ -1,6 +1,6 @@
 # ShelfPulse AI
 
-**In 30 Seconds:** Android retail inventory counting with **100% offline on-device inference** using **YOLO11 NCNN (C++17)**, native **SAHI tiling**, **ByteTrack**, embedded **zxing-cpp** barcode decoding, bilingual **Arabic/English (RTL/LTR)** UI, human-in-the-loop review, encrypted local backup (`.spia`), and optional ERP/webhook sync that requires connectivity. Current source: **`v2.5.0 (14)`**; latest published release: [`v2.4.0`](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/latest).
+**In 30 Seconds:** Android retail inventory counting with **100% offline on-device inference** using **YOLO11 NCNN (C++17)**, native **SAHI tiling**, **ByteTrack**, embedded **zxing-cpp** barcode decoding, bilingual **Arabic/English (RTL/LTR)** UI, human-in-the-loop review, encrypted local backup (`.spia`), and optional ERP/webhook sync that requires connectivity. Weighted development source: **`v2.5.0 (14)`** (not eligible for distribution); prospective model-free source: **`v2.5.1 (15)`** (not a release or reservation); latest published release: [`v2.4.0`](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/latest).
 
 [![Android Release Preflight](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-release.yml/badge.svg)](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-release.yml)
 [![Android CI](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-ci.yml/badge.svg)](https://github.com/tahadeab-ai/shelf-pulse-ai/actions/workflows/android-ci.yml)
@@ -74,7 +74,7 @@
 ## Quickstart & Releases
 
 ### Install Published Release APK
-1. Download the published APK and checksums from [GitHub Releases](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/latest) (latest published: `v2.4.0`; current source: `v2.5.0 (14)`).
+1. Download the published APK and checksums from [GitHub Releases](https://github.com/tahadeab-ai/shelf-pulse-ai/releases/latest) (latest published: `v2.4.0`; weighted development: `v2.5.0 (14)` (not eligible for distribution); prospective manual-only source: `v2.5.1 (15)` (not a release or reservation)).
 2. Verify the download SHA-256 checksum and signing certificate before installing. A different signing certificate cannot update an existing install in place — see [Encrypted Backup & Migration](#encrypted-backup--migration).
 
 ### Train Custom SKU Models (Google Colab)

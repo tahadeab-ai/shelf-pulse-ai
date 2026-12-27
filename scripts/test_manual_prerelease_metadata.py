@@ -128,7 +128,7 @@ class ManualPrereleaseTests(unittest.TestCase):
 
     def test_signed_metadata_excludes_stable_ota_channel(self):
         self.create()
-        with patch.object(m, "identity", return_value=(14, "2.5.0")), \
+        with patch.object(m, "identity", return_value=(15, "2.5.1")), \
              patch.object(m, "signer", return_value=(m.PERSISTENT_SIGNER, False)), \
              patch.object(m.subprocess, "run"), \
              patch("builtins.print"):
@@ -137,7 +137,11 @@ class ManualPrereleaseTests(unittest.TestCase):
             value = json.loads(out.read_text())
             self.assertEqual(value["distributionMode"], m.MODE)
             self.assertEqual(value["channel"], "manual-prerelease")
-            self.assertEqual(value["tag"], m.TAG)
+            self.assertEqual(value["tag"], "v2.5.1-manual-rc1")
+            self.assertEqual(value["versionCode"], 15)
+            self.assertEqual(value["versionName"], "2.5.1")
+            self.assertEqual(value["apkFilename"], "ShelfPulse-Manual-2.5.1-arm64-v8a.apk")
+            self.assertEqual(value["apkUrl"], f"https://github.com/{m.REPO}/releases/download/v2.5.1-manual-rc1/ShelfPulse-Manual-2.5.1-arm64-v8a.apk")
             self.assertFalse(value["automaticUpdate"])
             self.assertFalse(value["modelAssetsIncluded"])
             self.assertEqual(value["sha256"], hashlib.sha256(self.apk.read_bytes()).hexdigest())
@@ -147,11 +151,22 @@ class ManualPrereleaseTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 m.verify_signed(self.apk, "aapt", "apksigner", "zipalign", "1" * 40, out)
 
+    def test_unsigned_identity_rejects_consumed_or_mixed_profiles(self):
+        for version in ((14, "2.5.0"), (14, "2.5.1"), (15, "2.5.0"), (16, "2.5.1")):
+            with self.subTest(version=version), patch.object(m, "identity", return_value=version):
+                with self.assertRaisesRegex(ValueError, "Unexpected manual prerelease version"):
+                    m.verify_identity(self.apk, "aapt")
+        with patch.object(m, "identity", return_value=(15, "2.5.1")):
+            m.verify_identity(self.apk, "aapt")
+
     def test_wrong_signer_and_wrong_version_fail_closed(self):
         self.create()
-        for version, signer in (((15, "2.5.0"), (m.PERSISTENT_SIGNER, False)),
-                                ((14, "2.5.0"), ("0" * 64, False)),
-                                ((14, "2.5.0"), (m.PERSISTENT_SIGNER, True))):
+        for version, signer in (((14, "2.5.0"), (m.PERSISTENT_SIGNER, False)),
+                                ((14, "2.5.1"), (m.PERSISTENT_SIGNER, False)),
+                                ((15, "2.5.0"), (m.PERSISTENT_SIGNER, False)),
+                                ((16, "2.5.1"), (m.PERSISTENT_SIGNER, False)),
+                                ((15, "2.5.1"), ("0" * 64, False)),
+                                ((15, "2.5.1"), (m.PERSISTENT_SIGNER, True))):
             with self.subTest(version=version, signer=signer), \
                  patch.object(m, "identity", return_value=version), \
                  patch.object(m, "signer", return_value=signer), \

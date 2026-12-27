@@ -22,8 +22,8 @@ on:
         required: true
         default: false
         type: boolean
-      reserved_code_14:
-        description: Owner confirms code 14 is unissued and exclusively reserved in the durable issuance record
+      reserved_code_15:
+        description: Owner confirms code 15 is unused, strictly greater than all historical/reserved codes and exclusively reserved in the durable issuance record
         required: true
         default: false
         type: boolean
@@ -32,6 +32,7 @@ permissions:
   contents: read
 
 concurrency:
+  # Preserve the historical concurrency group to serialize with code-14 runs.
   group: shelfpulse-manual-prerelease-code14
   cancel-in-progress: false
 
@@ -52,7 +53,7 @@ jobs:
           SIGN: ${{ inputs.sign_candidate }}
           UNSIGNED_TRANSFER: ${{ inputs.unsigned_transfer_authorized }}
           ARTIFACT: ${{ inputs.candidate_artifact_authorized }}
-          RESERVED: ${{ inputs.reserved_code_14 }}
+          RESERVED: ${{ inputs.reserved_code_15 }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = tahadeab-ai/shelf-pulse-ai
@@ -68,6 +69,11 @@ jobs:
           else
             test "$UNSIGNED_TRANSFER" = false && test "$ARTIFACT" = false && test "$RESERVED" = false
           fi
+      - name: Refuse an existing public successor tag before any build or transfer
+        run: |
+          set -euo pipefail
+          tag_status="$(curl --proto '=https' --silent --show-error --max-time 30 --max-filesize 1048576 -o "$RUNNER_TEMP/manual-preflight-tag.json" -w '%{http_code}' https://api.github.com/repos/tahadeab-ai/shelf-pulse-ai/git/ref/tags/v2.5.1-manual-rc1)"
+          test "$tag_status" = 404
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
@@ -101,7 +107,7 @@ jobs:
       # unsigned-only dispatch stops before BOTH of these steps.
       - name: Stage one exact unsigned APK only with separate transfer consent
         id: stage
-        if: inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_14 == true
+        if: inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_15 == true
         run: |
           set -euo pipefail
           test "$GITHUB_RUN_ATTEMPT" = 1
@@ -125,7 +131,7 @@ jobs:
           printf 'apk_sha=%s\napk_size=%s\n' "$digest" "$size" >> "$GITHUB_OUTPUT"
       - name: Retain intermediate unsigned transfer only with explicit consent
         id: transfer
-        if: inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_14 == true
+        if: inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_15 == true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: manual-unsigned-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -138,7 +144,7 @@ jobs:
   sign:
     name: Sign on a fresh hosted runner (separate owner authorization only)
     needs: build-unsigned
-    if: needs.build-unsigned.result == 'success' && inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_14 == true
+    if: needs.build-unsigned.result == 'success' && inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_15 == true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -151,7 +157,7 @@ jobs:
           SIGN: ${{ inputs.sign_candidate }}
           UNSIGNED_TRANSFER: ${{ inputs.unsigned_transfer_authorized }}
           ARTIFACT: ${{ inputs.candidate_artifact_authorized }}
-          RESERVED: ${{ inputs.reserved_code_14 }}
+          RESERVED: ${{ inputs.reserved_code_15 }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = tahadeab-ai/shelf-pulse-ai
@@ -334,7 +340,7 @@ jobs:
             https://api.github.com/repos/tahadeab-ai/shelf-pulse-ai/git/ref/heads/main -o "$RUNNER_TEMP/manual-main.json"
           curl --proto '=https' --fail --silent --show-error --max-time 30 --max-filesize 1048576 \
             https://api.github.com/repos/tahadeab-ai/shelf-pulse-ai/releases/latest -o "$RUNNER_TEMP/manual-latest.json"
-          tag_status="$(curl --proto '=https' --silent --show-error --max-time 30 --max-filesize 1048576 -o "$RUNNER_TEMP/manual-tag.json" -w '%{http_code}' https://api.github.com/repos/tahadeab-ai/shelf-pulse-ai/git/ref/tags/v2.5.0-manual-rc1)"
+          tag_status="$(curl --proto '=https' --silent --show-error --max-time 30 --max-filesize 1048576 -o "$RUNNER_TEMP/manual-tag.json" -w '%{http_code}' https://api.github.com/repos/tahadeab-ai/shelf-pulse-ai/git/ref/tags/v2.5.1-manual-rc1)"
           test "$tag_status" = 404
           python - <<'PY'
           import json, os, pathlib
@@ -348,7 +354,7 @@ jobs:
           assert a[0]["size"] == 20756547
           PY
       - name: Sign only after separate owner dispatch approval
-        if: inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_14 == true
+        if: inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_15 == true
         env:
           KEYSTORE_BASE64: ${{ secrets.SHELFPULSE_KEYSTORE_B64 }}
           STORE_PASSWORD: ${{ secrets.SHELFPULSE_KEYSTORE_PASSWORD }}
@@ -372,26 +378,26 @@ jobs:
           mkdir -m 700 "$RUNNER_TEMP/manual-signed-output"
           "$sdk/apksigner" sign --ks-type PKCS12 --ks "$key" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
-            --out "$RUNNER_TEMP/manual-signed-output/ShelfPulse-Manual-2.5.0-arm64-v8a.apk" \
+            --out "$RUNNER_TEMP/manual-signed-output/ShelfPulse-Manual-2.5.1-arm64-v8a.apk" \
             "$RUNNER_TEMP/manual-signing-input/manual-unsigned.apk"
           unset STORE_PASSWORD KEY_PASSWORD KEY_ALIAS
       - name: Independently validate signed candidate and manual-only metadata
-        if: inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_14 == true
+        if: inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_15 == true
         run: |
           set -euo pipefail
           sdk="$ANDROID_HOME/build-tools/35.0.0"
           python -B scripts/manual_prerelease_metadata.py \
-            --candidate "$RUNNER_TEMP/manual-signed-output/ShelfPulse-Manual-2.5.0-arm64-v8a.apk" \
+            --candidate "$RUNNER_TEMP/manual-signed-output/ShelfPulse-Manual-2.5.1-arm64-v8a.apk" \
             --aapt "$sdk/aapt" --apksigner "$sdk/apksigner" --zipalign "$sdk/zipalign" \
             --source "$GITHUB_SHA" --output "$RUNNER_TEMP/manual-signed-output/manual-release.json"
-          (cd "$RUNNER_TEMP/manual-signed-output" && sha256sum ShelfPulse-Manual-2.5.0-arm64-v8a.apk manual-release.json > SHA256SUMS.txt)
+          (cd "$RUNNER_TEMP/manual-signed-output" && sha256sum ShelfPulse-Manual-2.5.1-arm64-v8a.apk manual-release.json > SHA256SUMS.txt)
       - name: Retain separately authorized candidate only (not GitHub Release)
-        if: inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_14 == true
+        if: inputs.sign_candidate == true && inputs.unsigned_transfer_authorized == true && inputs.candidate_artifact_authorized == true && inputs.reserved_code_15 == true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: manual-signed-prerelease-candidate-not-published
           path: |
-            ${{ runner.temp }}/manual-signed-output/ShelfPulse-Manual-2.5.0-arm64-v8a.apk
+            ${{ runner.temp }}/manual-signed-output/ShelfPulse-Manual-2.5.1-arm64-v8a.apk
             ${{ runner.temp }}/manual-signed-output/manual-release.json
             ${{ runner.temp }}/manual-signed-output/SHA256SUMS.txt
           if-no-files-found: error
