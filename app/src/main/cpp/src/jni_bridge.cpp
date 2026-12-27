@@ -158,15 +158,33 @@ Java_com_shelfpulse_ai_nativebridge_ShelfPulseNativeEngine_nativeSetBackend(
     jobject /* thiz */,
     jboolean use_gpu) {
 
-    std::lock_guard<std::mutex> lock(g_engine_mutex);
-    if (!g_detector) {
-        LOGE("nativeSetBackend called before nativeInit()");
+    const auto reload = [&]() -> jboolean {
+        std::lock_guard<std::mutex> lock(g_engine_mutex);
+        const bool had_pair = g_detector && g_tracker;
+        const bool success = shelfpulse::reload_runtime_fail_closed(
+            g_detector, g_tracker,
+            [&](shelfpulse::Yolo11Ncnn& detector) {
+                return detector.set_backend(use_gpu == JNI_TRUE);
+            });
+        if (!had_pair) {
+            LOGE("nativeSetBackend called without an initialized engine pair");
+            return JNI_FALSE;
+        }
+        LOGI("nativeSetBackend toggled: use_gpu=%d, success=%d (GPU active: %s)",
+             use_gpu ? 1 : 0, success ? 1 : 0,
+             (g_detector && g_detector->is_gpu_active()) ? "YES" : "NO");
+        return success ? JNI_TRUE : JNI_FALSE;
+    };
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS)
+    try {
+        return reload();
+    } catch (...) {
+        LOGE("Native backend reload failed with a C++ exception");
         return JNI_FALSE;
     }
-    bool success = g_detector->set_backend(use_gpu);
-    LOGI("nativeSetBackend toggled: use_gpu=%d, success=%d (GPU active: %s)",
-         use_gpu ? 1 : 0, success ? 1 : 0, g_detector->is_gpu_active() ? "YES" : "NO");
-    return success ? JNI_TRUE : JNI_FALSE;
+#else
+    return reload();
+#endif
 }
 
 JNIEXPORT jfloatArray JNICALL

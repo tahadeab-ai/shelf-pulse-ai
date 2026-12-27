@@ -161,16 +161,105 @@ void missing_factory_result_is_fail_closed() {
     }
 }
 
+void backend_success_preserves_exact_objects_and_tracker() {
+    Lifetime life;
+    auto detector = std::make_unique<FakeDetector>(life);
+    auto tracker = std::make_unique<FakeTracker>(life);
+    detector->loaded = true;
+    const auto* original_detector = detector.get();
+    const auto* original_tracker = tracker.get();
+    int reloads = 0;
+    const bool success = shelfpulse::reload_runtime_fail_closed(
+        detector, tracker, [&](FakeDetector& current) {
+            ++reloads;
+            assert(&current == original_detector && tracker.get() == original_tracker);
+            assert(life.detectors == 1 && life.trackers == 1);
+            current.loaded = true;
+            return true;
+        });
+    assert(success && reloads == 1);
+    assert(detector.get() == original_detector && tracker.get() == original_tracker);
+    assert(detector->loaded);
+    assert(life.detectors == 1 && life.trackers == 1);
+    assert(life.detector_destructions == 0 && life.tracker_destructions == 0);
+}
+
+void backend_returned_failure_retires_partially_reloaded_pair() {
+    Lifetime life;
+    auto detector = std::make_unique<FakeDetector>(life);
+    auto tracker = std::make_unique<FakeTracker>(life);
+    detector->loaded = true;
+    int reloads = 0;
+    const bool success = shelfpulse::reload_runtime_fail_closed(
+        detector, tracker, [&](FakeDetector& current) {
+            ++reloads;
+            current.loaded = false; // formerly ready, now partially reloaded
+            return false;
+        });
+    assert(!success && reloads == 1 && !detector && !tracker);
+    assert(life.detectors == 0 && life.trackers == 0);
+    assert(life.detector_destructions == 1 && life.tracker_destructions == 1);
+    // An unavailable pair must not retry its former backend.
+    const bool retried = shelfpulse::reload_runtime_fail_closed(
+        detector, tracker, [&](FakeDetector&) { ++reloads; return true; });
+    assert(!retried && reloads == 1);
+}
+
+void backend_incomplete_pair_never_reloads() {
+    for (int existing : {0, 1, 2}) {
+        Lifetime life;
+        std::unique_ptr<FakeDetector> detector;
+        std::unique_ptr<FakeTracker> tracker;
+        if (existing == 1) detector = std::make_unique<FakeDetector>(life);
+        if (existing == 2) tracker = std::make_unique<FakeTracker>(life);
+        int reloads = 0;
+        const bool success = shelfpulse::reload_runtime_fail_closed(
+            detector, tracker, [&](FakeDetector&) { ++reloads; return true; });
+        assert(!success && reloads == 0 && !detector && !tracker);
+        assert(life.detectors == 0 && life.trackers == 0);
+        assert(life.detector_destructions == (existing == 1 ? 1 : 0));
+        assert(life.tracker_destructions == (existing == 2 ? 1 : 0));
+    }
+}
+
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS)
+void backend_exception_retires_partially_reloaded_pair() {
+    Lifetime life;
+    auto detector = std::make_unique<FakeDetector>(life);
+    auto tracker = std::make_unique<FakeTracker>(life);
+    detector->loaded = true;
+    bool caught = false;
+    try {
+        shelfpulse::reload_runtime_fail_closed(
+            detector, tracker, [](FakeDetector& current) -> bool {
+                current.loaded = false;
+                throw std::runtime_error("synthetic backend reload failure");
+            });
+    } catch (const std::runtime_error&) {
+        caught = true;
+    }
+    assert(caught && !detector && !tracker);
+    assert(life.detectors == 0 && life.trackers == 0);
+    assert(life.detector_destructions == 1 && life.tracker_destructions == 1);
+}
+#endif
+
 } // namespace
 
 int main() {
     success_retires_old_pair_and_publishes_complete_candidate();
     failed_load_reclaims_partial_candidate_without_creating_tracker();
     missing_factory_result_is_fail_closed();
+    backend_success_preserves_exact_objects_and_tracker();
+    backend_returned_failure_retires_partially_reloaded_pair();
+    backend_incomplete_pair_never_reloads();
 #if defined(__cpp_exceptions) || defined(__EXCEPTIONS)
     exceptions_never_publish_partial_pair();
+    backend_exception_retires_partially_reloaded_pair();
     std::cout << "Native candidate ownership: exception-enabled success, false, exceptions and null factories passed\n";
+    std::cout << "Native backend reload ownership: same pair on success, false, incomplete pair and exceptions passed\n";
 #else
     std::cout << "Native candidate ownership: no-exceptions success, false and null factories passed\n";
+    std::cout << "Native backend reload ownership: same pair on success, false and incomplete pair passed (no-exceptions)\n";
 #endif
 }
