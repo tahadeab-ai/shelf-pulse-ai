@@ -95,13 +95,13 @@ bool Yolo11Ncnn::load_model(const std::string& param_path, const std::string& bi
 
     int ret_param = net_.load_param(param_path.c_str());
     if (ret_param != 0) {
-        LOGE("Failed to load param file: %s (ret: %d)", param_path.c_str(), ret_param);
+        LOGE("Failed to load model parameters (ret: %d)", ret_param);
         return false;
     }
 
     int ret_bin = net_.load_model(bin_path.c_str());
     if (ret_bin != 0) {
-        LOGE("Failed to load bin file: %s (ret: %d)", bin_path.c_str(), ret_bin);
+        LOGE("Failed to load model binary (ret: %d)", ret_bin);
         return false;
     }
 

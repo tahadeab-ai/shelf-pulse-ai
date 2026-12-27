@@ -105,6 +105,14 @@ jobs:
             -o test_bytetrack
           ./test_bytetrack
 
+      - name: Verify fail-closed native candidate ownership with synthetic objects
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror \
+            -Iapp/src/main/cpp/include \
+            app/src/main/cpp/tests/test_runtime_candidate_owner.cpp \
+            -o test_runtime_candidate_owner
+          ./test_runtime_candidate_owner
+
       - name: Verify CameraX to NCNN RGBA rotation mapping
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror \
