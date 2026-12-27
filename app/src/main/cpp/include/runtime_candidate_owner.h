@@ -38,4 +38,33 @@ bool replace_runtime_fail_closed(
     return true;
 }
 
+/**
+ * Backend changes reload the already published detector in place under the
+ * process engine lock. Keep the exact pair on success (Kotlin preserves its
+ * epochs), but retire both when a reload fails or the pair is incomplete.
+ * Returned failure and ordinary unwind release partially reloaded state;
+ * fatal native aborts in no-exceptions builds are not recoverable here.
+ */
+template <typename Detector, typename Tracker, typename ReloadDetector>
+bool reload_runtime_fail_closed(
+    std::unique_ptr<Detector>& detector,
+    std::unique_ptr<Tracker>& tracker,
+    ReloadDetector&& reload_detector) {
+    struct RetireOnFailure {
+        std::unique_ptr<Detector>& detector;
+        std::unique_ptr<Tracker>& tracker;
+        bool keep;
+        ~RetireOnFailure() {
+            if (!keep) {
+                tracker.reset();
+                detector.reset();
+            }
+        }
+    } retirement{detector, tracker, false};
+
+    if (!detector || !tracker) return false;
+    retirement.keep = std::forward<ReloadDetector>(reload_detector)(*detector);
+    return retirement.keep;
+}
+
 } // namespace shelfpulse
