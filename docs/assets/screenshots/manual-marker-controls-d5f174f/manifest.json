@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "source": "d5f174f5f16372d4a5d59382d6cff6fbb2dc3e15",
+  "tree": "05895f37c91bc5d4ec3c4ad9fa28426d47b2ebae",
+  "fixture": "dac5ee27699bb0033a28c2fa0d3489c4d06b2a38",
+  "github_actions_run": "52322587137",
+  "appearance_scope": "Adaptive shell, frozen review controls and marker dialog inheriting shell Material3; fixed image viewport/HUD and unrelated legacy dialogs retain dark styling.",
+  "capture_scope": "Unmodified PNGs from actual offline debug API35 x86_64 emulator, 960x1920 at 320 dpi; synthetic geometric photo, keyboard hidden, manual markers only, no saved inventory or inference.",
+  "review_scope": "All 12 screenshots visually inspected; shell and modal modes, selected mode, coordinate fields and edge labels readable; Arabic layout mirrored. Intentionally clipped edge marker at image boundary. No account or personal data visible. Sampled exact dominant foreground/background pixels: review text contrast 6.15:1 light / 5.60:1 dark; primary Add/selected Review text 7.68:1 light / 7.04:1 dark in both languages. These are spot measurements, not a full accessibility certification.",
+  "verification": "All four artifact ZIP digests and sizes matched GitHub run metadata and job output. Exact PNG+manifest ZIP names, CRC, source identity, locale/theme and APK/test APK hashes checked against job logs. Original file SHA-256, byte size, PNG dimensions and sRGB-only metadata verified; 12 unique images.",
+  "cases": [
+    {
+      "locale": "ar",
+      "layout_direction": "RTL",
+      "shell_appearance": "dark",
+      "job_id": "161820836619",
+      "artifact_id": "18062321098",
+      "zip_sha256": "8a48ac9332439b9f924d54cf5e56dd3dca20709688e8b3fbb4c49705d276fffd",
+      "apk_sha256": "49e9145af04e1c4680d66cb36c68791f358cc7c63b503b740f1cafc11002242c",
+      "test_apk_sha256": "879f4a1637df3489ccac5a7fa1d02fbeebfd417d54629bc11817db05a9af043a",
+      "screenshots": [
+        {
+          "filename": "ar-dark-modes.png",
+          "sha256": "e9c992bbcd193fe00c9217ef86105ea3bf169777ce4f9d9f48de5edcaf0af6bf",
+          "bytes": 127524,
+          "width": 960,
+          "height": 1920,
+          "git_blob_sha1": "695047c09d5b8c39e452709a7da1be5a1219f1ee"
+        },
+        {
+          "filename": "ar-dark-add-dialog.png",
+          "sha256": "d49505124748d78bb3ff8928c6fc81b1552575298cec9162d342d2d8ecfb4cd3",
+          "bytes": 147052,
+          "width": 960,
+          "height": 1920,
+          "git_blob_sha1": "2524cf5e5d6466ac13691a31cb9fd6f191d7c880"
+        },
+        {
+          "filename": "ar-dark-review-dialog.png",
+          "sha256": "8eca51d69e3f126bb686a3984d481fe4d8d8141c99a09420a45e95a867c4bf02",
+          "bytes": 145935,
+          "width": 960,
+          "height": 1920,
+          "git_blob_sha1": "03790c72ab3b519e152e6f9037be3a2194f8df3f"
+        }
+      ]
+    },
+    {
+      "locale": "ar",
+      "layout_direction": "RTL",
+      "shell_appearance": "light",
+      "job_id": "161820836160",
+      "artifact_id": "18060549627",
+      "zip_sha256": "6d9c8c0cb5a5d075f0e7fcd08ccc88e06cd2949b29209dfabe5577ad50c98ec1",
+      "apk_sha256": "31005c0d655f5646fa3ce7210c1bd14182ae3bcaecce24e0eedc25f73c383226",
+      "test_apk_sha256": "f82a0a0e77be5a511d012686ea4cc1009c3a845c4ad861a2986f13bff1af7ee7",
+      "screenshots": [
+        {
+          "filename": "ar-light-modes.png",
+          "sha256": "729e51bb94b6655fe3cffc680bf0c6ae19d76279a713bd4ee591d6cd9f76f30b",
+          "bytes": 131722,
+          "width": 960,
+          "height": 1920,
+          "git_blob_sha1": "8f42ba060e73e65bcf5556ebbb77bd135cc649d9"
+        },
+        {
+          "filename": "ar-light-add-dialog.png",
+          "sha256": "ea801b95d932ef1d42a9e2b3cd2fe63bf3336679d8fbe2cb0f46eed864ae1db6",
+          "bytes": 150579,
+          "width": 960,
+          "height": 1920,
+          "git_blob_sha1": "283f06781660125ab9883186f07bf7e0a050be10"
+        },
+        {
+          "filename": "ar-light-review-dialog.png",
+          "sha256": "cff57076cb7352e90f47868483004c744bb2129366c707349c74d78df783efcc",
+          "bytes": 148665,
+          "width": 960,
+          "height": 1920,
+          "git_blob_sha1": "75104e8dea58589e2a83b8f6445e5996eb8a78d0"
+        }
+      ]
+    },
+    {
+      "locale": "en",
+      "layout_direction": "LTR",
+      "shell_appearance": "dark",
+      "job_id": "161820836704",
+      "artifact_id": "18060153835",
+      "zip_sha256": "9249fa081e13aeb05d77ca655b84d2019dfadfdf3574ae86aa6880a8b5679d4b",
+      "apk_sha256": "3bdc1216b5dff5b449bb4b5901898286ef9300d8407fa781fc3a7f56a7bea4cf",
+      "test_apk_sha256": "7b5c7875899e6d241a2d7590369a034f874af8a0b8432110417bb934d268f021",
+      "screenshots": [
+        {
+          "filename": "en-dark-modes.png",
+          "sha256": "c146ae3830b0a4bb0a90ac34607cc0f0263c05a107f80715f833f6612ec2476d",
+          "bytes": 119471,
+          "width": 960,
+          "height": 1920,
+          "git_blob_sha1": "e20e264a2f749914f48363a282ef4190e7af515d"
+        },
+        {
+          "filename": "en-dark-add-dialog.png",
+          "sha256": "288490967f6f88a5c9df83280adb6e87878d855d7aae2af435d64ab6482cf984",
+          "bytes": 139855,
+          "width": 960,
+          "height": 1920,
+          "git_blob_sha1": "14acdaf0176d4c51c3b40092dc1ffe03c3368929"
+        },
+        {
+          "filename": "en-dark-review-dialog.png",
+          "sha256": "69ce23700b5af58103927f524d9c52ae2532afb27198ece6e45a451500c585b7",
+          "bytes": 138129,
+          "width": 960,
+          "height": 1920,
+          "git_blob_sha1": "0062248092a99329093719e6a1d7390cd119b149"
+        }
+      ]
+    },
+    {
+      "locale": "en",
+      "layout_direction": "LTR",
+      "shell_appearance": "light",
+      "job_id": "161820836667",
+      "artifact_id": "18062031923",
+      "zip_sha256": "5d30cf278036f79cbe151b9d56318f46bc373b0798fe2ff5b7ea8ddd9543e4f2",
+      "apk_sha256": "9a060b1a95121bdae1e9c0b2c22a76c895c8fe48cca8a0fd008c436ceb12459b",
+      "test_apk_sha256": "b7e2283ca569748010045d9a2e99ddd8a0927c5cdd7b83d416b8723785bab49d",
+      "screenshots": [
+        {
+          "filename": "en-light-modes.png",
+          "sha256": "d38f6067f22bcf2f2aaff1e5e0949408fa1ac9e3278f2641328aea287795ab38",
+          "bytes": 125804,
+          "width": 960,
+          "height": 1920,
+          "git_blob_sha1": "da6f797ffb5e86a4caf27878f4b210e9897da099"
+        },
+        {
+          "filename": "en-light-add-dialog.png",
+          "sha256": "0da011aea6796cd62958db51edee73e71a7aa0edb6cc23b27243865150a0d508",
+          "bytes": 144121,
+          "width": 960,
+          "height": 1920,
+          "git_blob_sha1": "30ae670e21dc3ab124062375a2c0fab238ccefc1"
+        },
+        {
+          "filename": "en-light-review-dialog.png",
+          "sha256": "65f2c075645d7c917787d8efffbc508ab2ffb3311066a59c6e1382a434f7e492",
+          "bytes": 142560,
+          "width": 960,
+          "height": 1920,
+          "git_blob_sha1": "ad9087972c630457c8b61ded32f70e33b3b0c853"
+        }
+      ]
+    }
+  ]
+}
