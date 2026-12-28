@@ -5,9 +5,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
 import androidx.camera.core.*
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -53,6 +51,9 @@ import com.shelfpulse.ai.ui.viewmodel.PhotoScanStatus
 import com.shelfpulse.ai.ui.viewmodel.ScanMode
 import com.shelfpulse.ai.ui.viewmodel.SnapVerifyViewModel
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 private data class BoundSnapCamera(
     val capture: ImageCapture,
@@ -64,6 +65,7 @@ private data class BoundSnapCamera(
 @Composable
 fun SnapVerifyScreen(
     viewModel: SnapVerifyViewModel,
+    photoPicker: SnapPhotoPicker,
     modifier: Modifier = Modifier,
     allowNewScan: Boolean = true,
     cameraAllowed: Boolean = true,
@@ -101,6 +103,28 @@ fun SnapVerifyScreen(
     val captureAttempts = remember { SnapCaptureAttempt() }
     var capturePending by remember { mutableStateOf(false) }
     var captureError by remember { mutableStateOf(false) }
+    // Gallery owns a separate one-shot request; it does not require CAMERA.
+    val importScope = rememberCoroutineScope()
+    val importAttempts = remember { SnapCaptureAttempt() }
+    // The Activity owns the physical picker even while this screen is absent.
+    val vmPickerId by viewModel.pickerOutstanding.collectAsState()
+    val pickerOutstanding = photoPicker.hasLaunch || vmPickerId != null
+    fun pickerBusy(): Boolean = photoPicker.busy()
+    var importJob by remember { mutableStateOf<Job?>(null) }
+    var importPending by remember { mutableStateOf(false) }
+    fun saveBlocked(): Boolean = pickerBusy() || importPending || importAttempts.hasPending
+    var importErrorGeneration by remember { mutableStateOf<Long?>(null) }
+    val pickerRetryNotice = photoPicker.retryNoticeGeneration == uiState.generation
+    val importError = importErrorGeneration == uiState.generation
+
+    fun retireImport() {
+        importAttempts.retireCurrent()
+        importJob?.cancel()
+        importJob = null
+        importPending = false
+        importErrorGeneration = null
+        photoPicker.clearRetryNotice()
+    }
 
     fun finishCapture(token: SnapCaptureAttempt.Token, bitmap: Bitmap?) {
         // All terminal results, including callback errors, are serialized on Main.
@@ -127,38 +151,96 @@ fun SnapVerifyScreen(
         captureError = false
     }
 
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        val epoch = viewModel.consumePicker()
-        if (uri != null && epoch == null) {
-            android.widget.Toast.makeText(context, R.string.picker_selection_expired, android.widget.Toast.LENGTH_SHORT).show()
-        }
-        if (uri != null && allowNewScan && cameraLifetime.active && epoch != null &&
-            epoch == viewModel.captureTicket()
-        ) {
-            val cappedBitmap = ImageImportHelper.loadCappedBitmap(context, uri, maxDimension = 2048)
-            if (cappedBitmap != null && !viewModel.processImportedBitmap(cappedBitmap, epoch)) {
-                cappedBitmap.recycle()
+    fun receivePhoto(uri: Uri, epoch: Long?) {
+        if (cameraLifetime.active && latestAllowNewScan && photoPicker.isDeliveryEligible() && !showSaveDialog) {
+            if (epoch == null || epoch != viewModel.captureTicket()) {
+                android.widget.Toast.makeText(context, R.string.picker_selection_expired, android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                // Capture exact draft ownership after the existing one-shot
+                // picker authorization. Edits while a replacement is loading
+                // must not be silently replaced by the later photo.
+                retireCapture()
+                val expected = viewModel.uiState.value
+                fun stillEligible(): Boolean =
+                    cameraLifetime.active && latestAllowNewScan && photoPicker.isDeliveryEligible() &&
+                        !showSaveDialog && !pickerBusy() &&
+                        viewModel.captureTicket() == epoch &&
+                        viewModel.uiState.value.generation == expected.generation &&
+                        viewModel.uiState.value == expected
+                val token = importAttempts.begin(epoch, ::stillEligible)
+                importPending = importAttempts.hasPending
+                if (token != null) {
+                    importErrorGeneration = null
+                    importJob = importScope.launch {
+                        try {
+                            snapPhotoImportWorker.decode(
+                                load = { ImageImportHelper.loadCappedBitmap(appContext, uri, maxDimension = 2048) },
+                                deliver = { bitmap ->
+                                    if (!cameraLifetime.active) false else {
+                                        val accepted = importAttempts.finish(token) {
+                                            completePhotoImport(
+                                                photo = bitmap,
+                                                isCurrent = ::stillEligible,
+                                                accept = { viewModel.processImportedBitmap(it, token.ticket) },
+                                                isAlreadyOwned = { viewModel.uiState.value.capturedBitmap === it },
+                                                onFailure = { importErrorGeneration = expected.generation }
+                                            )
+                                        }
+                                        importPending = importAttempts.hasPending
+                                        accepted
+                                    }
+                                },
+                                isAlreadyOwned = { bitmap -> viewModel.uiState.value.capturedBitmap === bitmap },
+                                recycle = Bitmap::recycle
+                            )
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            // An ordinary worker/dispatch failure can report
+                            // only for the exact still-current, unconsumed token.
+                            importAttempts.finish(token) {
+                                importErrorGeneration = expected.generation
+                                false
+                            }
+                        } finally {
+                            // Prompt cancellation may suppress delivery. Retire
+                            // only this token; never clear another request.
+                            if (cameraLifetime.active) {
+                                importAttempts.finish(token) { false }
+                                importPending = importAttempts.hasPending
+                                if (!importPending) importJob = null
+                            }
+                        }
+                    }
+                }
             }
         }
     }
+    val currentPhotoReceiver by rememberUpdatedState<(Uri, Long?) -> Unit>(::receivePhoto)
+    DisposableEffect(photoPicker) {
+        val unbind = photoPicker.bind { uri, epoch -> currentPhotoReceiver(uri, epoch) }
+        onDispose { unbind() }
+    }
+
     fun launchPhotoPicker() {
-        if (!allowNewScan || !cameraLifetime.active) return
-        if (!viewModel.beginPicker()) return
+        if (!latestAllowNewScan || !cameraLifetime.active || showSaveDialog || saveBlocked() ||
+            !photoPicker.isDeliveryEligible()) return
         // Explicit Gallery selection supersedes a pending camera request.
-        retireCapture()
-        try {
-            photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        } catch (_: RuntimeException) {
-            viewModel.cancelPicker()
-            android.widget.Toast.makeText(context, R.string.picker_selection_expired, android.widget.Toast.LENGTH_SHORT).show()
-        }
+        photoPicker.launch(
+            beforeLaunch = {
+                retireCapture()
+                importErrorGeneration = null
+            },
+            onLaunchFailure = { importErrorGeneration = viewModel.uiState.value.generation }
+        )
     }
 
     DisposableEffect(Unit) {
         onDispose {
             captureAttempts.retireCurrent()
+            importAttempts.retireCurrent()
+            importJob?.cancel()
+            // The Activity owns and consumes the outstanding picker result.
             cameraLifetime.close()
             cameraExecutor.shutdown()
         }
@@ -176,6 +258,17 @@ fun SnapVerifyScreen(
 
     LaunchedEffect(uiState.generation, cameraAdmission, imageCapture) {
         if (captureAttempts.retireIneligible()) capturePending = captureAttempts.hasPending
+    }
+
+    LaunchedEffect(uiState, allowNewScan) {
+        if (importAttempts.retireIneligible()) {
+            importJob?.cancel()
+            importJob = null
+            importPending = false
+        }
+        if (!allowNewScan) importErrorGeneration = null
+        if (photoPicker.retryNoticeGeneration != null &&
+            photoPicker.retryNoticeGeneration != uiState.generation) photoPicker.clearRetryNotice()
     }
 
     // Synchronize flash mode & torch assist
@@ -207,8 +300,20 @@ fun SnapVerifyScreen(
                 Spacer(Modifier.height(12.dp))
                 Text(stringResource(R.string.manual_camera_optional), color = Slate300)
                 Spacer(Modifier.height(20.dp))
-                Button(onClick = { launchPhotoPicker() }) {
+                Button(onClick = { launchPhotoPicker() }, enabled = !importPending && !pickerOutstanding) {
                     Text(stringResource(R.string.btn_import_photo))
+                }
+                if (pickerOutstanding || importPending || pickerRetryNotice || importError) {
+                    Text(
+                        stringResource(when {
+                            pickerOutstanding -> R.string.snap_picker_pending
+                            importPending -> R.string.snap_import_pending
+                            pickerRetryNotice -> R.string.snap_picker_reselect
+                            else -> R.string.snap_import_failed
+                        }),
+                        color = Slate100,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
                 }
                 if (onRequestCamera != null) {
                     TextButton(onClick = onRequestCamera) {
@@ -307,10 +412,16 @@ fun SnapVerifyScreen(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                if (cameraError || captureError) {
+                if (pickerOutstanding || importPending || pickerRetryNotice || importError || cameraError || captureError) {
                     Text(
-                        stringResource(if (cameraError) R.string.snap_camera_unavailable_import
-                            else R.string.snap_capture_failed_import), color = Slate100,
+                        stringResource(when {
+                            pickerOutstanding -> R.string.snap_picker_pending
+                            importPending -> R.string.snap_import_pending
+                            pickerRetryNotice -> R.string.snap_picker_reselect
+                            importError -> R.string.snap_import_failed
+                            cameraError -> R.string.snap_camera_unavailable_import
+                            else -> R.string.snap_capture_failed_import
+                        }), color = Slate100,
                         modifier = Modifier.align(Alignment.Center).padding(24.dp)
                             .background(Slate900.copy(alpha = 0.9f), RoundedCornerShape(8.dp)).padding(16.dp)
                     )
@@ -378,6 +489,7 @@ fun SnapVerifyScreen(
                             onClick = {
                                 launchPhotoPicker()
                             },
+                            enabled = !importPending && !pickerOutstanding,
                             modifier = Modifier
                                 .size(56.dp)
                                 .clip(CircleShape)
@@ -387,7 +499,7 @@ fun SnapVerifyScreen(
                             Icon(
                                 imageVector = Icons.Default.AddPhotoAlternate,
                                 contentDescription = stringResource(R.string.btn_import_photo),
-                                tint = Emerald400,
+                                tint = if (importPending || pickerOutstanding) Slate400 else Emerald400,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
@@ -395,17 +507,17 @@ fun SnapVerifyScreen(
                         // Camera Shutter Button. The live permission is read
                         // only when composing ready controls, never polled.
                         val captureReady = imageCapture != null && !cameraError && !capturePending &&
-                            cameraAllowed && allowNewScan && cameraPermitted()
+                            !importPending && !pickerOutstanding && cameraAllowed && allowNewScan && cameraPermitted()
                         IconButton(
                             enabled = captureReady,
                             onClick = {
-                                if (!cameraPermitted() || !latestAllowNewScan) return@IconButton
+                                if (!cameraPermitted() || !latestAllowNewScan || importPending || pickerBusy()) return@IconButton
                                 val capture = imageCapture ?: return@IconButton
                                 val epoch = viewModel.captureTicket() ?: return@IconButton
                                 val generation = viewModel.uiState.value.generation
                                 val token = captureAttempts.begin(epoch) {
                                     cameraLifetime.active && imageCapture === capture && latestAllowNewScan &&
-                                        latestCameraAdmission === cameraAdmission && cameraPermitted() &&
+                                        !importPending && !pickerBusy() && latestCameraAdmission === cameraAdmission && cameraPermitted() &&
                                         viewModel.uiState.value.capturedBitmap == null &&
                                         viewModel.uiState.value.generation == generation &&
                                         viewModel.captureTicket() == epoch
@@ -871,6 +983,22 @@ fun SnapVerifyScreen(
                     )
                 }
 
+                if (pickerOutstanding || importPending || pickerRetryNotice || importError) {
+                    Text(
+                        stringResource(when {
+                            pickerOutstanding -> R.string.snap_picker_pending
+                            importPending -> R.string.snap_import_pending
+                            pickerRetryNotice -> R.string.snap_picker_reselect
+                            else -> R.string.snap_import_failed
+                        }),
+                        color = Color(if (importError) palette.warning.foreground else palette.page.foreground),
+                        modifier = Modifier.fillMaxWidth()
+                            .background(Color(if (importError) palette.warning.container else palette.page.background))
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        fontSize = 12.sp
+                    )
+                }
+
                 // ZONE C: BOTTOM DEDICATED ACTION BAR
                 Surface(
                     color = Color(palette.page.background),
@@ -886,7 +1014,10 @@ fun SnapVerifyScreen(
                     ) {
                         // Retake
                         OutlinedButton(
-                            onClick = { if (allowNewScan) viewModel.reset() },
+                            onClick = { if (allowNewScan) {
+                                retireImport()
+                                viewModel.reset()
+                            } },
                             enabled = allowNewScan,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(palette.page.foreground),
                                 disabledContentColor = Color(palette.mutedText)),
@@ -902,7 +1033,7 @@ fun SnapVerifyScreen(
                         // Import Photo
                         OutlinedButton(
                             onClick = { launchPhotoPicker() },
-                            enabled = allowNewScan,
+                            enabled = allowNewScan && !importPending && !pickerOutstanding,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(palette.primaryAction.background),
                                 disabledContentColor = Color(palette.mutedText)),
                             border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.controlOutline)),
@@ -916,8 +1047,8 @@ fun SnapVerifyScreen(
 
                         // Save Session
                         Button(
-                            onClick = { showSaveDialog = true },
-                            enabled = uiState.canCommitReview && !isSavingDraft,
+                            onClick = { if (!saveBlocked()) showSaveDialog = true },
+                            enabled = uiState.canCommitReview && !isSavingDraft && !importPending && !pickerOutstanding,
                             colors = ButtonDefaults.buttonColors(containerColor = Color(palette.primaryAction.background),
                                 contentColor = Color(palette.primaryAction.foreground),
                                 disabledContainerColor = Color(palette.raisedSurface.background),
@@ -1090,6 +1221,7 @@ fun SnapVerifyScreen(
                 confirmButton = {
                     Button(
                         onClick = {
+                            if (saveBlocked()) return@Button
                             val syncAdmission = if (manualOnly) null else SyncPreferences(context).captureAutoSave()
                             val initialStatus = syncAdmission?.status ?: "LOCAL_ONLY"
 
@@ -1108,7 +1240,7 @@ fun SnapVerifyScreen(
                             }
                             if (accepted) showSaveDialog = false
                         },
-                        enabled = uiState.canCommitReview && !isSavingDraft,
+                        enabled = uiState.canCommitReview && !isSavingDraft && !importPending && !pickerOutstanding,
                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500)
                     ) {
                         Text(text = stringResource(R.string.btn_save), color = Slate900)

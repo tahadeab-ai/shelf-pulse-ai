@@ -184,10 +184,23 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
 
+                // Stable physical picker registration survives every destination
+                // branch, including retained review, permissions and History.
+                val photoPicker = rememberSnapPhotoPicker(snapViewModel) {
+                    selectedTab == NavigationTab.SNAP_VERIFY &&
+                        (BuildConfig.MODEL_FREE || (app.nativeEngine.modelReady.value && hasCameraPermission &&
+                            ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) ==
+                                PackageManager.PERMISSION_GRANTED))
+                }
+                LaunchedEffect(selectedTab, engineReady, hasCameraPermission) {
+                    if (!photoPicker.isDeliveryEligible()) photoPicker.invalidateDelivery()
+                }
+
                 val permissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
                 ) { isGranted ->
                     hasCameraPermission = isGranted
+                    if (!photoPicker.isDeliveryEligible()) photoPicker.invalidateDelivery()
                 }
 
                 LaunchedEffect(Unit) {
@@ -312,6 +325,7 @@ class MainActivity : AppCompatActivity() {
                                         selected = selectedTab == tab,
                                         onClick = {
                                             selectedTab = tab
+                                            if (tab != NavigationTab.SNAP_VERIFY) photoPicker.invalidateDelivery()
                                             // Reconcile immediately even if a rapid round-trip returns
                                             // to the prior composition's identical effect keys.
                                             reconcileLiveAdmission(tab)
@@ -347,6 +361,7 @@ class MainActivity : AppCompatActivity() {
                                     onAppearance = { showAppearance = true })
                                 BuildConfig.MODEL_FREE && selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(
                                     snapViewModel,
+                                    photoPicker,
                                     cameraAllowed = hasCameraPermission,
                                     onRequestCamera = { permissionLauncher.launch(Manifest.permission.CAMERA) }
                                 )
@@ -386,7 +401,7 @@ class MainActivity : AppCompatActivity() {
                                     }
                                     Box(Modifier.weight(1f)) {
                                         if (selectedTab == NavigationTab.SNAP_VERIFY) {
-                                            SnapVerifyScreen(snapViewModel, allowNewScan = false)
+                                            SnapVerifyScreen(snapViewModel, photoPicker, allowNewScan = false)
                                         } else if (selectedTab == NavigationTab.LIVE_SCAN) {
                                             RetiredLiveScanScreen(liveViewModel, recoveringLiveOwner, canRecover = false)
                                         } else VideoAuditScreen(videoAuditViewModel, allowNewScan = false)
@@ -418,7 +433,7 @@ class MainActivity : AppCompatActivity() {
                                         startupAttempt++
                                     }
                                 )
-                                selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(snapViewModel)
+                                selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(snapViewModel, photoPicker)
                                 selectedTab == NavigationTab.LIVE_SCAN && !liveHasClaimedOwner &&
                                     (activeVideoEpoch != null || liveWaitingForVideo) -> Column(
                                     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
