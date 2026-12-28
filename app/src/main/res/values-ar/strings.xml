@@ -324,6 +324,7 @@
     <string name="manual_history_label">مراجعة الصورة يدوياً • بدون استدلال</string>
     <string name="manual_camera_optional">استورد صورة دون إذن الكاميرا، أو اسمح بالكاميرا فقط إذا أردت التقاط صورة جديدة.</string>
     <string name="snap_camera_unavailable_import">الكاميرا غير متاحة. استورد صورة بدلاً من ذلك، أو أعد فتح هذه الشاشة للمحاولة.</string>
+    <string name="snap_capture_failed_import">تعذر التقاط الصورة. حاول مرة أخرى أو استورد صورة.</string>
     <string name="manual_enable_camera">تفعيل الكاميرا</string>
     <string name="manual_save_uncertain">تعذّر التحقق من نتيجة الحفظ. راجع سجل الجرد قبل بدء مراجعة جديدة؛ لا تكرر هذا العد.</string>
 </resources>

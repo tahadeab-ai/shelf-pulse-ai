@@ -96,8 +96,36 @@ fun SnapVerifyScreen(
     var imageCapture: ImageCapture? by remember { mutableStateOf(null) }
     var cameraControl: CameraControl? by remember { mutableStateOf(null) }
     var hasFlashUnit by remember { mutableStateOf(false) }
-    // Provider/binding failures only; takePicture callback errors retain their existing handling.
+    // Provider/binding failure and individual photo failure are different states.
     var cameraError by remember { mutableStateOf(false) }
+    val captureAttempts = remember { SnapCaptureAttempt() }
+    var capturePending by remember { mutableStateOf(false) }
+    var captureError by remember { mutableStateOf(false) }
+
+    fun finishCapture(token: SnapCaptureAttempt.Token, bitmap: Bitmap?) {
+        // All terminal results, including callback errors, are serialized on Main.
+        if (!cameraLifetime.active) {
+            bitmap?.recycle()
+            return
+        }
+        val accepted = captureAttempts.finish(token) {
+            if (bitmap == null) {
+                captureError = true
+                android.util.Log.w("SnapVerify", "Photo capture unavailable")
+                true
+            } else {
+                viewModel.processCapturedBitmap(bitmap, token.ticket)
+            }
+        }
+        capturePending = captureAttempts.hasPending
+        if (bitmap != null && !accepted) bitmap.recycle()
+    }
+
+    fun retireCapture() {
+        captureAttempts.retireCurrent()
+        capturePending = false
+        captureError = false
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -118,6 +146,8 @@ fun SnapVerifyScreen(
     fun launchPhotoPicker() {
         if (!allowNewScan || !cameraLifetime.active) return
         if (!viewModel.beginPicker()) return
+        // Explicit Gallery selection supersedes a pending camera request.
+        retireCapture()
         try {
             photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         } catch (_: RuntimeException) {
@@ -128,6 +158,7 @@ fun SnapVerifyScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            captureAttempts.retireCurrent()
             cameraLifetime.close()
             cameraExecutor.shutdown()
         }
@@ -135,11 +166,16 @@ fun SnapVerifyScreen(
 
     LaunchedEffect(uiState.capturedBitmap != null, cameraAllowed, allowNewScan) {
         if (uiState.capturedBitmap != null || !cameraAllowed || !allowNewScan) {
+            retireCapture()
             cameraLifetime.clearBinding()
             imageCapture = null
             cameraControl = null
             hasFlashUnit = false
         }
+    }
+
+    LaunchedEffect(uiState.generation, cameraAdmission, imageCapture) {
+        if (captureAttempts.retireIneligible()) capturePending = captureAttempts.hasPending
     }
 
     // Synchronize flash mode & torch assist
@@ -198,6 +234,7 @@ fun SnapVerifyScreen(
                             var detach: (() -> Unit)? = null
                             val token = cameraLifetime.beginBinding { detach?.invoke() }
                             if (token != null) {
+                                retireCapture()
                                 imageCapture = null
                                 cameraControl = null
                                 hasFlashUnit = false
@@ -270,9 +307,10 @@ fun SnapVerifyScreen(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                if (cameraError) {
+                if (cameraError || captureError) {
                     Text(
-                        stringResource(R.string.snap_camera_unavailable_import), color = Slate100,
+                        stringResource(if (cameraError) R.string.snap_camera_unavailable_import
+                            else R.string.snap_capture_failed_import), color = Slate100,
                         modifier = Modifier.align(Alignment.Center).padding(24.dp)
                             .background(Slate900.copy(alpha = 0.9f), RoundedCornerShape(8.dp)).padding(16.dp)
                     )
@@ -356,49 +394,65 @@ fun SnapVerifyScreen(
 
                         // Camera Shutter Button. The live permission is read
                         // only when composing ready controls, never polled.
-                        val captureReady = imageCapture != null && !cameraError && cameraAllowed &&
-                            allowNewScan && cameraPermitted()
+                        val captureReady = imageCapture != null && !cameraError && !capturePending &&
+                            cameraAllowed && allowNewScan && cameraPermitted()
                         IconButton(
                             enabled = captureReady,
                             onClick = {
-                                if (!cameraPermitted()) return@IconButton
+                                if (!cameraPermitted() || !latestAllowNewScan) return@IconButton
                                 val capture = imageCapture ?: return@IconButton
                                 val epoch = viewModel.captureTicket() ?: return@IconButton
-                                capture.takePicture(
-                                    cameraExecutor,
-                                    object : ImageCapture.OnImageCapturedCallback() {
-                                        override fun onCaptureSuccess(imageProxy: ImageProxy) {
-                                            val finalBitmap = try {
-                                                val rotation = imageProxy.imageInfo.rotationDegrees
-                                                val plane = imageProxy.planes[0].buffer
-                                                val bytes = ByteArray(plane.remaining())
-                                                plane.get(bytes)
-                                                val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                                                if (rotation != 0 && rawBitmap != null) {
-                                                    val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-                                                    Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
-                                                        .also { if (it !== rawBitmap) rawBitmap.recycle() }
-                                                } else rawBitmap
-                                            } finally {
-                                                imageProxy.close()
+                                val generation = viewModel.uiState.value.generation
+                                val token = captureAttempts.begin(epoch) {
+                                    cameraLifetime.active && imageCapture === capture && latestAllowNewScan &&
+                                        latestCameraAdmission === cameraAdmission && cameraPermitted() &&
+                                        viewModel.uiState.value.capturedBitmap == null &&
+                                        viewModel.uiState.value.generation == generation &&
+                                        viewModel.captureTicket() == epoch
+                                }
+                                capturePending = captureAttempts.hasPending
+                                if (token == null) return@IconButton
+                                captureError = false
+                                val mainExecutor = ContextCompat.getMainExecutor(context)
+                                submitSnapCapture(submit = {
+                                    capture.takePicture(
+                                        cameraExecutor,
+                                        object : ImageCapture.OnImageCapturedCallback() {
+                                            override fun onCaptureSuccess(imageProxy: ImageProxy) {
+                                                val finalBitmap = decodeSnapCapture(
+                                                    read = {
+                                                        val plane = imageProxy.planes[0].buffer
+                                                        val bytes = ByteArray(plane.remaining())
+                                                        plane.get(bytes)
+                                                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                                    },
+                                                    transform = { rawBitmap ->
+                                                        val rotation = imageProxy.imageInfo.rotationDegrees
+                                                        if (rotation == 0) rawBitmap else {
+                                                            val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+                                                            Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
+                                                        }
+                                                    },
+                                                    close = imageProxy::close,
+                                                    recycle = Bitmap::recycle
+                                                )
+                                                try {
+                                                    mainExecutor.execute { finishCapture(token, finalBitmap) }
+                                                } catch (_: java.util.concurrent.RejectedExecutionException) {
+                                                    finalBitmap?.recycle()
+                                                }
                                             }
-                                            if (finalBitmap != null) {
-                                                // Disposal and acceptance are both serialized on Main.
-                                                ContextCompat.getMainExecutor(context).execute {
-                                                    val accepted = cameraLifetime.acceptCapture(imageCapture === capture && latestAllowNewScan &&
-                                                        latestCameraAdmission === cameraAdmission && cameraPermitted()) {
-                                                        viewModel.processCapturedBitmap(finalBitmap, epoch)
-                                                    }
-                                                    if (!accepted) finalBitmap.recycle()
+
+                                            override fun onError(exception: ImageCaptureException) {
+                                                try {
+                                                    mainExecutor.execute { finishCapture(token, null) }
+                                                } catch (_: java.util.concurrent.RejectedExecutionException) {
+                                                    // No main-thread terminal effect is possible after executor shutdown.
                                                 }
                                             }
                                         }
-
-                                        override fun onError(exception: ImageCaptureException) {
-                                            android.util.Log.e("SnapVerify", "Photo capture failed", exception)
-                                        }
-                                    }
-                                )
+                                    )
+                                }, failed = { finishCapture(token, null) })
                             },
                             modifier = Modifier
                                 .size(80.dp)
