@@ -331,7 +331,7 @@
     <string name="manual_marker_coordinate_invalid">أدخل أعدادًا صحيحة من 0 إلى 10000.</string>
     <string name="manual_marker_review_empty">لا توجد علامات للمراجعة.</string>
     <string name="manual_marker_number">العلامة %1$d</string>
-    <string name="manual_marker_center">المركز: X %1$d، Y %2$d (0–10000)</string>
+    <string name="manual_marker_center">النقطة: X %1$d، Y %2$d (0–10000)</string>
     <string name="manual_marker_excluded">مستبعدة من العدّ</string>
     <string name="manual_marker_included">مشمولة في العدّ</string>
     <string name="manual_marker_restore_number">استعادة العلامة %1$d</string>

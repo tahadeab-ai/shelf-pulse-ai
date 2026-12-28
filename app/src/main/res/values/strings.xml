@@ -330,7 +330,7 @@
     <string name="manual_marker_coordinate_invalid">Enter whole numbers from 0 to 10000.</string>
     <string name="manual_marker_review_empty">No markers to review.</string>
     <string name="manual_marker_number">Marker %1$d</string>
-    <string name="manual_marker_center">Center: X %1$d, Y %2$d (0–10000)</string>
+    <string name="manual_marker_center">Point: X %1$d, Y %2$d (0–10000)</string>
     <string name="manual_marker_excluded">Excluded from the count</string>
     <string name="manual_marker_included">Included in the count</string>
     <string name="manual_marker_restore_number">Restore marker %1$d</string>

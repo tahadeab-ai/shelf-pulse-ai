@@ -30,6 +30,56 @@ class ManualMarkerCoordinateControlsTest {
         assertEquals(ManualMarkerTap.Ignore, routeManualMarkerTap(ManualMarkerMode.ADD, listOf(marker), b, a, 1200, -1))
     }
 
+    private fun manualMarkerAt(x: Float, y: Float): DetectionResult = DetectionResult(
+        id = "fixture-marker",
+        x1 = (x - MANUAL_MARKER_HALF_SIZE).coerceIn(0f, 1f),
+        y1 = (y - MANUAL_MARKER_HALF_SIZE).coerceIn(0f, 1f),
+        x2 = (x + MANUAL_MARKER_HALF_SIZE).coerceIn(0f, 1f),
+        y2 = (y + MANUAL_MARKER_HALF_SIZE).coerceIn(0f, 1f),
+        score = 0f,
+        isManualMarker = true
+    )
+
+    @Test fun reviewPointRecoversOriginalAtExactAndNearImageEdges() {
+        val corner = manualMarkerAt(0f, 1f)
+        // The clipped box center is not the input point; the display must recover the latter.
+        assertTrue(corner.centerX > 0f && corner.centerY < 1f)
+        assertEquals(ManualMarkerReviewPoint(0, 10000), manualMarkerReviewPoint(corner))
+        assertEquals(ManualMarkerReviewPoint(10000, 0), manualMarkerReviewPoint(manualMarkerAt(1f, 0f)))
+        assertEquals(ManualMarkerReviewPoint(1, 9999), manualMarkerReviewPoint(manualMarkerAt(.0001f, .9999f)))
+        assertEquals(ManualMarkerReviewPoint(250, 9750), manualMarkerReviewPoint(manualMarkerAt(.025f, .975f)))
+        assertEquals(ManualMarkerReviewPoint(5000, 5400), manualMarkerReviewPoint(manualMarkerAt(.5f, .54f)))
+        assertEquals(manualMarkerReviewPoint(corner), manualMarkerReviewPoint(corner.copy(isExcluded = true)))
+    }
+
+    @Test fun reviewPointRoundTripsEveryIntegerEntryUnitOnBothAxes() {
+        for (unit in 0..10000) {
+            val opposite = 10000 - unit
+            val marker = manualMarkerAt(unit / 10000f, opposite / 10000f)
+            assertEquals("Coordinate unit $unit", ManualMarkerReviewPoint(unit, opposite),
+                manualMarkerReviewPoint(marker))
+        }
+    }
+
+    @Test fun reviewPointRejectsInvalidOrNonManualGeometryWithoutInventingLocation() {
+        val valid = manualMarkerAt(.5f, .5f)
+        for (invalid in listOf(
+            valid.copy(isManualMarker = false),
+            valid.copy(x1 = Float.NaN),
+            valid.copy(y2 = Float.POSITIVE_INFINITY),
+            valid.copy(x1 = -.01f),
+            valid.copy(y2 = 1.01f),
+            valid.copy(x1 = .6f, x2 = .5f),
+            valid.copy(x1 = .5f, x2 = .5f),
+            valid.copy(x1 = 0f, x2 = 1f),
+            valid.copy(x1 = .49f, x2 = .51f),
+            valid.copy(x1 = 0f, x2 = .024f),
+            valid.copy(y1 = .976f, y2 = 1f)
+        )) {
+            assertNull(manualMarkerReviewPoint(invalid))
+        }
+    }
+
     @Test fun reviewResolvesStableIdentityAndExactExpectedExclusion() {
         val a = DetectionResult(id = "a", x1 = .475f, y1 = .475f, x2 = .525f, y2 = .525f,
             score = 0f, classId = 0, isManualMarker = true)

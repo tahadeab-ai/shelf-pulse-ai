@@ -20,7 +20,7 @@ import com.shelfpulse.ai.domain.model.DetectionResult
 import com.shelfpulse.ai.domain.model.ManualMarkerMode
 import com.shelfpulse.ai.domain.model.ManualMarkerTap
 import com.shelfpulse.ai.domain.model.parseManualMarkerCoordinate
-import kotlin.math.roundToInt
+import com.shelfpulse.ai.domain.model.manualMarkerReviewPoint
 
 /** Alternative input for known image coordinates; it does not identify products. */
 @Composable
@@ -82,13 +82,12 @@ internal fun ManualMarkerControlsDialog(
                         itemsIndexed(markers) { index, marker ->
                             val coordinatesValid = marker.centerX.isFinite() && marker.centerY.isFinite() &&
                                 marker.centerX in 0f..1f && marker.centerY in 0f..1f
+                            val point = manualMarkerReviewPoint(marker)
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(stringResource(R.string.manual_marker_number, index + 1))
-                                if (coordinatesValid) Text(stringResource(
-                                    R.string.manual_marker_center,
-                                    (marker.centerX * 10000f).roundToInt(),
-                                    (marker.centerY * 10000f).roundToInt()
-                                ))
+                                point?.let {
+                                    Text(stringResource(R.string.manual_marker_center, it.x, it.y))
+                                }
                                 Text(stringResource(if (marker.isExcluded)
                                     R.string.manual_marker_excluded else R.string.manual_marker_included))
                                 OutlinedButton(
