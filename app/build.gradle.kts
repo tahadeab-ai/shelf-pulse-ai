@@ -8,6 +8,11 @@ plugins {
 
 val shelfPulseRoomMigrationFixture = providers.gradleProperty("shelfpulseRoomMigrationFixture").map { it == "true" }.orElse(false)
 val modelFreeBuild = providers.gradleProperty("modelFree").orNull == "true"
+val shelfPulseManualMarkerFixture = providers.gradleProperty("shelfpulseManualMarkerFixture").map { it == "true" }.orElse(false)
+require(!shelfPulseManualMarkerFixture.get() || (!shelfPulseRoomMigrationFixture.get() &&
+    modelFreeBuild && gradle.startParameter.taskNames == listOf(":app:assembleDebug", ":app:assembleDebugAndroidTest"))) {
+    "Manual marker fixture is allowed only for its isolated model-free debug instrumentation assemble tasks"
+}
 
 require(!shelfPulseRoomMigrationFixture.get() ||
     (modelFreeBuild && gradle.startParameter.taskNames == listOf(":app:assembleDebug", ":app:assembleDebugAndroidTest"))) {
@@ -15,6 +20,9 @@ require(!shelfPulseRoomMigrationFixture.get() ||
 }
 
 android {
+    if (shelfPulseManualMarkerFixture.get()) {
+        sourceSets.getByName("androidTest").java.srcDir("src/cloudManualMarkerModesTest/java")
+    }
     if (shelfPulseRoomMigrationFixture.get()) {
         sourceSets.getByName("androidTest").java.srcDir("src/cloudRoomMigrationTest/java")
         sourceSets.getByName("androidTest").assets.srcDir("schemas")
@@ -36,7 +44,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
-            abiFilters.add(if (shelfPulseRoomMigrationFixture.get()) "x86_64" else "arm64-v8a")
+            abiFilters.add(if (shelfPulseRoomMigrationFixture.get() || shelfPulseManualMarkerFixture.get()) "x86_64" else "arm64-v8a")
         }
 
         externalNativeBuild {
@@ -69,7 +77,7 @@ android {
             )
         }
         debug {
-            if (shelfPulseRoomMigrationFixture.get()) applicationIdSuffix = ".emulator"
+            if (shelfPulseRoomMigrationFixture.get() || shelfPulseManualMarkerFixture.get()) applicationIdSuffix = ".emulator"
             isDebuggable = true
         }
     }
@@ -96,7 +104,7 @@ android {
     }
 
     packaging {
-        if (shelfPulseRoomMigrationFixture.get()) jniLibs.useLegacyPackaging = true
+        if (shelfPulseRoomMigrationFixture.get() || shelfPulseManualMarkerFixture.get()) jniLibs.useLegacyPackaging = true
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -114,6 +122,13 @@ room {
 }
 
 dependencies {
+    if (shelfPulseManualMarkerFixture.get()) {
+        androidTestImplementation("androidx.test.ext:junit:1.2.1")
+        androidTestImplementation("androidx.test:runner:1.6.2")
+        androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+        androidTestImplementation(platform(libs.compose.bom))
+        androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    }
     if (shelfPulseRoomMigrationFixture.get()) {
         androidTestImplementation("androidx.test.ext:junit:1.2.1")
         androidTestImplementation("androidx.test:runner:1.6.2")
