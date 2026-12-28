@@ -1,16 +1,18 @@
 package com.shelfpulse.ai.nativebridge
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
-import java.io.File
-import java.io.FileOutputStream
-import java.io.InputStream
+import com.shelfpulse.ai.BuildConfig
+
+enum class ModelAssetFailure { REPAIR_SLOTS_EXHAUSTED }
 
 data class ModelStatus(
     val isReady: Boolean,
     val paramPath: String? = null,
     val binPath: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val failure: ModelAssetFailure? = null
 )
 
 object ModelAssetValidator {
@@ -19,94 +21,38 @@ object ModelAssetValidator {
     private const val ASSET_PARAM = "models/model.ncnn.param"
     private const val ASSET_BIN = "models/model.ncnn.bin"
 
+    // Retry and ordinary startup both verify the current bundled bytes. An
+    // exact verified cache is safe to reuse; an invalid cache is not overwritten.
+    @Suppress("UNUSED_PARAMETER")
     fun prepareModels(context: Context, refreshPackaged: Boolean = false): ModelStatus {
-        val modelsDir = File(context.filesDir, "models")
-        if (!modelsDir.exists()) {
-            modelsDir.mkdirs()
-        }
+        if (BuildConfig.MODEL_FREE) return ModelStatus(isReady = false)
 
-        val destParam = File(modelsDir, "model.ncnn.param")
-        val destBin = File(modelsDir, "model.ncnn.bin")
-
-        val prefs = context.getSharedPreferences("model_asset_prefs", Context.MODE_PRIVATE)
-        val lastExtractedVersion = prefs.getInt("extracted_version_code", -1)
-        val currentVersion = try {
-            @Suppress("DEPRECATION")
-            context.packageManager.getPackageInfo(context.packageName, 0).versionCode
-        } catch (e: Exception) {
-            0
-        }
-        if (currentVersion != lastExtractedVersion) {
-            destParam.delete()
-            destBin.delete()
-        }
-
-        // Check if assets exist
-        val hasAssetParam = assetExists(context, ASSET_PARAM)
-        val hasAssetBin = assetExists(context, ASSET_BIN)
-
-        if (!hasAssetParam || !hasAssetBin) {
-            // Check if already in filesDir (e.g. pushed via adb or previously extracted)
-            if (destParam.exists() && destBin.exists() && destParam.length() > 0 && destBin.length() > 0) {
-                return ModelStatus(
-                    isReady = true,
-                    paramPath = destParam.absolutePath,
-                    binPath = destBin.absolutePath
-                )
-            }
-
-            val msg = "Missing required model files in assets: " +
-                    (if (!hasAssetParam) "[$ASSET_PARAM] " else "") +
-                    (if (!hasAssetBin) "[$ASSET_BIN] " else "")
-            Log.w(TAG, msg)
-            return ModelStatus(isReady = false, errorMessage = msg)
-        }
-
-        try {
-            // Copy param if newer or missing
-            copyAssetIfNeeded(context, ASSET_PARAM, destParam, refreshPackaged)
-            copyAssetIfNeeded(context, ASSET_BIN, destBin, refreshPackaged)
-            prefs.edit().putInt("extracted_version_code", currentVersion).apply()
-
-            return ModelStatus(
-                isReady = true,
-                paramPath = destParam.absolutePath,
-                binPath = destBin.absolutePath
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to extract model assets", e)
-            return ModelStatus(
-                isReady = false,
-                errorMessage = "Exception copying model files: ${e.message}"
-            )
-        }
-    }
-
-    private fun assetExists(context: Context, path: String): Boolean {
         return try {
-            context.assets.open(path).use { true }
-        } catch (e: Exception) {
-            false
-        }
-    }
-
-    private fun copyAssetIfNeeded(context: Context, assetPath: String, destFile: File, refreshPackaged: Boolean) {
-        if (!refreshPackaged && destFile.exists() && destFile.length() > 0) return
-        // Explicit Retry may restore only bundled assets, never remove
-        // externally supplied files when bundled assets are absent.
-        val staged = File.createTempFile(destFile.name, ".tmp", destFile.parentFile)
-        try {
-            context.assets.open(assetPath).use { input: InputStream ->
-                FileOutputStream(staged).use { output ->
-                    input.copyTo(output, bufferSize = 64 * 1024)
-                    output.fd.sync()
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val version = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode
+                else {
+                    @Suppress("DEPRECATION")
+                    info.versionCode.toLong()
                 }
-            }
-            check(staged.length() > 0) { "Bundled model asset is empty" }
-            check(staged.renameTo(destFile)) { "Could not replace packaged model asset" }
-        } finally {
-            staged.delete()
+            val pair = PackagedModelCache.prepare(
+                context.filesDir.canonicalFile.toPath(),
+                version,
+                { context.assets.open(ASSET_PARAM) },
+                { context.assets.open(ASSET_BIN) }
+            )
+            ModelStatus(
+                isReady = true,
+                paramPath = pair.param.toString(),
+                binPath = pair.bin.toString()
+            )
+        } catch (_: PackagedModelCache.RepairSlotsExhausted) {
+            Log.w(TAG, "Bundled model repair slots exhausted")
+            ModelStatus(isReady = false, errorMessage = "Bundled model repair slots exhausted",
+                failure = ModelAssetFailure.REPAIR_SLOTS_EXHAUSTED)
+        } catch (_: Exception) {
+            // Never fall back to a legacy local model or expose a path/error detail.
+            Log.w(TAG, "Bundled model pair unavailable")
+            ModelStatus(isReady = false, errorMessage = "Bundled model pair unavailable")
         }
-        Log.i(TAG, "Extracted asset $assetPath to ${destFile.absolutePath} (${destFile.length()} bytes)")
     }
 }

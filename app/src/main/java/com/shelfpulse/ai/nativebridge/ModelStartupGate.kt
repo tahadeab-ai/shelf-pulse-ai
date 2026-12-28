@@ -3,7 +3,10 @@ package com.shelfpulse.ai.nativebridge
 enum class ModelStartupResult {
     READY,
     ASSETS_UNAVAILABLE,
-    NATIVE_INIT_FAILED
+    NATIVE_INIT_FAILED,
+    REPAIR_SLOTS_EXHAUSTED;
+
+    val canRetry: Boolean get() = this == ASSETS_UNAVAILABLE || this == NATIVE_INIT_FAILED
 }
 
 /**
@@ -20,8 +23,13 @@ class ModelStartupGate {
         if (isEngineReady()) return ModelStartupResult.READY
         val assets = try {
             prepare()
+        } catch (_: PackagedModelCache.RepairSlotsExhausted) {
+            return ModelStartupResult.REPAIR_SLOTS_EXHAUSTED
         } catch (e: Exception) {
             return ModelStartupResult.ASSETS_UNAVAILABLE
+        }
+        if (assets.failure == ModelAssetFailure.REPAIR_SLOTS_EXHAUSTED) {
+            return ModelStartupResult.REPAIR_SLOTS_EXHAUSTED
         }
         val param = assets.paramPath
         val bin = assets.binPath
