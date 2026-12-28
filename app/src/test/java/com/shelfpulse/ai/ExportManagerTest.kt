@@ -229,13 +229,109 @@ class ExportManagerTest {
         assertThat(csv).contains("Aisle 1 - Dairy")
         assertThat(csv).contains("1111111111111")
         assertThat(csv).contains("Whole Milk 1L")
-        assertThat(csv).contains(",15,2,30,25,5,1.50,45.00,SYNCED")
+        assertThat(csv).contains(",15,2,30,25,5,1.50,45.00,\"SYNCED\"")
 
         // 4. Verify Session 2 row and totals
         assertThat(csv).contains("2,")
         assertThat(csv).contains("Aisle 2 - Bakery")
         assertThat(csv).contains("2222222222222")
         assertThat(csv).contains("Sourdough Bread")
-        assertThat(csv).contains(",10,1,10,12,-2,3.00,30.00,LOCAL_ONLY")
+        assertThat(csv).contains(",10,1,10,12,-2,3.00,30.00,\"LOCAL_ONLY\"")
+    }
+
+    @Test fun spreadsheetFormulaLikeTextIsLiteralInBothActualCsvReports() {
+        val plain = InventorySession(id = 42, timestamp = 1710000000000L,
+            shelfLocation = "رف A", totalCount = 2, expectedStock = 5, unitPrice = 1.25)
+        val record = ShelfScanRecord(sessionId = 42, x1 = 0.1f, y1 = 0.2f, x2 = 0.3f, y2 = 0.4f,
+            confidence = 0f, classId = 0, trackId = -1, isManual = true)
+        val baselineSingle = csvRows(ExportManager.generateCsvString(plain, listOf(record)))
+        val baselineAll = csvRows(ExportManager.generateAllSessionsCsvString(listOf(plain)))
+        val formulaLike = listOf(
+            "=1+1", "+7", "-7", "@literal", "  =1+1", "\u00A0+7", "\u200F-7",
+            "\u200B@literal", "\uFEFF=1+1", "\tordinary", "\rordinary", "\nordinary",
+            "\u0001ordinary", "＝1+1", "＋7", "－7", "＠literal", "−7",
+            "=1+1; \"quoted\"\nnext"
+        )
+        for (raw in formulaLike) {
+            val session = plain.copy(shelfLocation = raw, barcode = raw, productName = raw,
+                operatorNotes = raw, mode = raw, syncStatus = raw)
+            val records = listOf(record.copy(skuId = raw), record.copy(skuId = null))
+            val single = csvRows(ExportManager.generateCsvString(session, records))
+            val bulk = csvRows(ExportManager.generateAllSessionsCsvString(listOf(session)))
+            assertThat(single[1].size).isEqualTo(14)
+            assertThat(bulk[1].size).isEqualTo(14)
+            assertThat(single.size).isEqualTo(6)
+            assertThat(bulk.size).isEqualTo(2)
+            for (column in listOf(2, 6, 7, 8, 13))
+                assertThat(single[1][column]).isEqualTo("'" + raw)
+            for (column in listOf(2, 3, 4, 12, 13))
+                assertThat(bulk[1][column]).isEqualTo("'" + raw)
+            assertThat(single[4].size).isEqualTo(10)
+            assertThat(single[5].size).isEqualTo(10)
+            assertThat(single[4][9]).isEqualTo("'" + raw)
+            assertThat(single[5][9]).isEqualTo("'" + raw) // barcode fallback
+            for (column in listOf(0, 1, 3, 4, 5, 9, 10, 11, 12))
+                assertThat(single[1][column]).isEqualTo(baselineSingle[1][column])
+            for (column in listOf(0, 1, 5, 6, 7, 8, 9, 10, 11))
+                assertThat(bulk[1][column]).isEqualTo(baselineAll[1][column])
+            assertThat(single[1][10]).isEqualTo("-3")
+            assertThat(single[4][3]).isEqualTo("-1")
+            val json = JSONObject(ExportManager.generateJsonString(session, records))
+            assertThat(json.getJSONObject("session").getString("shelfLocation")).isEqualTo(raw)
+            assertThat(json.getJSONObject("session").getString("operatorNotes")).isEqualTo(raw)
+            assertThat(json.getJSONObject("sku").getString("barcode")).isEqualTo(raw)
+            assertThat(json.getJSONArray("detections").getJSONObject(0).getString("skuId")).isEqualTo(raw)
+        }
+    }
+
+    @Test fun quotedOrdinaryMultilingualTextAndSeparatorsRemainExactCells() {
+        val text = "رف A; 2, \"اسم المنتج\"\nملاحظة + عادية"
+        val session = InventorySession(id = 1, timestamp = 1710000000000L,
+            shelfLocation = text, totalCount = 1, barcode = "00123", productName = text,
+            operatorNotes = text, mode = MANUAL_SNAP_MODE)
+        val record = ShelfScanRecord(sessionId = 1, x1 = 0f, y1 = 0f, x2 = 0.1f, y2 = 0.1f,
+            confidence = 0f, classId = 0, isManual = true, skuId = text)
+        val csv = ExportManager.generateCsvString(session, listOf(record))
+        val bulkCsv = ExportManager.generateAllSessionsCsvString(listOf(session))
+        assertThat(csv.startsWith("\uFEFF")).isTrue()
+        assertThat(bulkCsv.startsWith("\uFEFF")).isTrue()
+        assertThat(csv).contains("\"رف A; 2, \"\"اسم المنتج\"\"\nملاحظة + عادية\"")
+        val rows = csvRows(csv)
+        assertThat(rows[1][2]).isEqualTo(text)
+        assertThat(rows[1][7]).isEqualTo("00123")
+        assertThat(rows[1][8]).isEqualTo(text)
+        assertThat(rows[1][13]).isEqualTo(text)
+        assertThat(rows[4].size).isEqualTo(10)
+        assertThat(rows[4][9]).isEqualTo(text)
+        assertThat(csvRows(bulkCsv)[1][2]).isEqualTo(text)
+        assertThat(csvRows(bulkCsv)[1][4]).isEqualTo(text)
+    }
+
+    // Independent comma-separated parser, including doubled quotes and embedded
+    // line breaks; assert cell content/shape, not spreadsheet execution.
+    private fun csvRows(csv: String): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        val row = mutableListOf<String>()
+        val cell = StringBuilder()
+        val data = csv.removePrefix("\uFEFF")
+        var inQuotes = false
+        var index = 0
+        while (index < data.length) {
+            val c = data[index++]
+            when {
+                c == '"' && inQuotes && index < data.length && data[index] == '"' -> {
+                    cell.append('"'); index++
+                }
+                c == '"' -> inQuotes = !inQuotes
+                c == ',' && !inQuotes -> { row.add(cell.toString()); cell.clear() }
+                c == '\n' && !inQuotes -> {
+                    row.add(cell.toString()); cell.clear()
+                    rows.add(row.toList()); row.clear()
+                }
+                else -> cell.append(c)
+            }
+        }
+        check(!inQuotes && cell.isEmpty() && row.isEmpty())
+        return rows
     }
 }

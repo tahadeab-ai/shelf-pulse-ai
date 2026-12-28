@@ -70,4 +70,19 @@ class CsvExporterTest {
         assertThat(csvString).contains("\"Shelf \"\"A, B & C\"\"\"")
         assertThat(csvString).contains("\"Notes with, comma and \"\"quotes\"\"\"")
     }
+
+    @Test fun legacyCsvTextAndStreamUseSameLiteralCellPolicy() {
+        val session = InventorySession(id = 7, timestamp = 1710000000000L,
+            shelfLocation = "\u200B=1+1", totalCount = 1, mode = "＋7",
+            operatorNotes = "@literal; \"شرح\"\nملاحظة")
+        val record = ShelfScanRecord(sessionId = 7, x1 = 0f, y1 = 0f, x2 = 0.1f, y2 = 0.1f,
+            confidence = 0f, classId = 0, trackId = -1, isManual = true, skuId = "\t-7")
+        val csv = CsvExporter.exportSessionToCsvString(session, listOf(record))
+        assertThat(csv).contains("\"'\u200B=1+1\",1,1,1,\"'＋7\",\"'@literal; \"\"شرح\"\"\nملاحظة\"\n")
+        assertThat(csv).contains(",0.000,-1,MANUAL_ADD,0.0,0.0,0.1,0.1,\"'\t-7\"\n")
+        val output = ByteArrayOutputStream()
+        CsvExporter.writeSessionCsvToStream(session, listOf(record), output)
+        assertThat(output.toByteArray()).isEqualTo(csv.toByteArray(StandardCharsets.UTF_8))
+        assertThat(csv.startsWith("\uFEFF")).isTrue()
+    }
 }

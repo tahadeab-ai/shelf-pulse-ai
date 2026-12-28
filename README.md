@@ -67,6 +67,7 @@
 - **Offline barcode decoding:** Embedded `zxing-cpp` (EAN-13/8, UPC-A/E, Code 128, QR) with zero Google Play Services dependency; optional online enrichment via Open Food Facts.
 - **Bilingual Arabic / English UI:** Instant in-app RTL/LTR switcher independent of system locale.
 - **Local evidence & multi-format exports:** Private session photos (`session_photos/`) embedded into A4 bilingual PDF reports, annotated JPEG proof images, UTF-8 BOM CSV, and structured JSON (Schema 2.2).
+  - Current development source quotes CSV text cells and prefixes formula-like leading text with an apostrophe for best-effort literal display. This changes only the exported CSV text representation (not stored inventory, JSON or encrypted archives); numeric/date columns and the BOM remain unchanged. Spreadsheet importers, particularly after saving/reopening a CSV, may reinterpret or strip markers. Treat CSV as a human-readable report, not a lossless backup or universal formula-execution safety boundary. This note does not describe the already-issued manual APK.
 - **Optional ERP & webhook sync:** `Generic Webhook`, `InvenTree REST`, and `ERPNext Stock Reconciliation` presets queued via `WorkManager` with Keystore-backed encrypted credentials and HTTPS enforcement. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
 ---

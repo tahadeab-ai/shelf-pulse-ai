@@ -1,6 +1,7 @@
 package com.shelfpulse.ai.data.export
 
 import android.content.Context
+import com.shelfpulse.ai.data.csv.CsvCell
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -39,20 +40,20 @@ object ExportManager {
 
         // Summary Header
         sb.append("Session ID,Timestamp,Shelf Location,Front Facings,Depth Multiplier,Total Count,Mode,Barcode,Product Name,Expected Stock,Variance,Unit Price,Total Value,Operator Notes\n")
-        sb.append(escape(session.id.toString())).append(",")
-        sb.append(escape(dateString)).append(",")
-        sb.append(escape(session.shelfLocation)).append(",")
+        sb.append(CsvCell.delimiterCell(session.id.toString())).append(",")
+        sb.append(CsvCell.delimiterCell(dateString)).append(",")
+        sb.append(CsvCell.literalText(session.shelfLocation)).append(",")
         sb.append(session.frontFacings).append(",")
         sb.append(session.depthMultiplier).append(",")
         sb.append(session.totalCount).append(",")
-        sb.append(escape(session.mode)).append(",")
-        sb.append(escape(session.barcode ?: "")).append(",")
-        sb.append(escape(session.productName ?: "")).append(",")
+        sb.append(CsvCell.literalText(session.mode)).append(",")
+        sb.append(CsvCell.literalText(session.barcode ?: "")).append(",")
+        sb.append(CsvCell.literalText(session.productName ?: "")).append(",")
         sb.append(session.expectedStock?.toString() ?: "").append(",")
         sb.append(session.variance?.toString() ?: "").append(",")
         sb.append(session.unitPrice?.let { String.format(Locale.US, "%.2f", it) } ?: "").append(",")
         sb.append(session.totalFinancialValue?.let { String.format(Locale.US, "%.2f", it) } ?: "").append(",")
-        sb.append(escape(session.operatorNotes)).append("\n\n")
+        sb.append(CsvCell.literalText(session.operatorNotes)).append("\n\n")
 
         // Itemized Records
         sb.append("Item #,Class ID,Confidence,Track ID,Type,X1,Y1,X2,Y2,SKU ID\n")
@@ -66,7 +67,7 @@ object ExportManager {
             sb.append(String.format(Locale.US, "%.4f", record.y1)).append(",")
             sb.append(String.format(Locale.US, "%.4f", record.x2)).append(",")
             sb.append(String.format(Locale.US, "%.4f", record.y2)).append(",")
-            sb.append(escape(record.skuId ?: (session.barcode ?: ""))).append("\n")
+            sb.append(CsvCell.literalText(record.skuId ?: (session.barcode ?: ""))).append("\n")
         }
 
         return sb.toString()
@@ -83,11 +84,11 @@ object ExportManager {
 
         sessions.forEach { s ->
             val dateString = dateFormat.format(Date(s.timestamp))
-            sb.append(escape(s.id.toString())).append(",")
-            sb.append(escape(dateString)).append(",")
-            sb.append(escape(s.shelfLocation)).append(",")
-            sb.append(escape(s.barcode ?: "")).append(",")
-            sb.append(escape(s.productName ?: "")).append(",")
+            sb.append(CsvCell.delimiterCell(s.id.toString())).append(",")
+            sb.append(CsvCell.delimiterCell(dateString)).append(",")
+            sb.append(CsvCell.literalText(s.shelfLocation)).append(",")
+            sb.append(CsvCell.literalText(s.barcode ?: "")).append(",")
+            sb.append(CsvCell.literalText(s.productName ?: "")).append(",")
             sb.append(s.frontFacings).append(",")
             sb.append(s.depthMultiplier).append(",")
             sb.append(s.totalCount).append(",")
@@ -95,7 +96,7 @@ object ExportManager {
             sb.append(s.variance?.toString() ?: "").append(",")
             sb.append(s.unitPrice?.let { String.format(Locale.US, "%.2f", it) } ?: "").append(",")
             sb.append(s.totalFinancialValue?.let { String.format(Locale.US, "%.2f", it) } ?: "").append(",")
-            sb.append(escape(s.syncStatus)).append(",").append(escape(s.mode)).append("\n")
+            sb.append(CsvCell.literalText(s.syncStatus)).append(",").append(CsvCell.literalText(s.mode)).append("\n")
         }
 
         return sb.toString()
@@ -504,10 +505,4 @@ object ExportManager {
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
 
-    private fun escape(value: String): String {
-        if (value.contains(",") || value.contains("\"") || value.contains("\n") || value.contains("\r")) {
-            return "\"" + value.replace("\"", "\"\"") + "\""
-        }
-        return value
-    }
 }
