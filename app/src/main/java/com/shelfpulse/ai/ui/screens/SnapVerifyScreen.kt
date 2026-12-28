@@ -1151,6 +1151,7 @@ fun SnapVerifyScreen(
                 // Reserve an adjacent reset control in the scrollable layout without
                 // obscuring the evidence image or changing its position when zooming.
                 if (expandedManualReview) {
+                    Spacer(Modifier.height(4.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.End
