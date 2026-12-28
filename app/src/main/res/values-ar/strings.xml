@@ -5,6 +5,10 @@
     <string name="tab_live_scan">مسح مباشر</string>
     <string name="tab_video_audit">تدقيق الفيديو</string>
     <string name="tab_history">السجل</string>
+    <string name="tab_snap_verify_compact">التقاط</string>
+    <string name="tab_live_scan_compact">مباشر</string>
+    <string name="tab_video_audit_compact">فيديو</string>
+    <string name="tab_history_compact">السجل</string>
 
     <!-- Snap & Verify -->
     <string name="snap_title">وضع الالتقاط والتحقق</string>

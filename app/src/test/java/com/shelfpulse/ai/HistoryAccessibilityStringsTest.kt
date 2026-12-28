@@ -24,6 +24,20 @@ class HistoryAccessibilityStringsTest {
     }
 
     @Test
+    fun compactNavigationDestinationLabelsAreTranslatedAndDistinct() {
+        val keys = listOf("tab_snap_verify_compact", "tab_live_scan_compact", "tab_video_audit_compact",
+            "tab_history_compact")
+        assertLocalizedLabels(keys)
+        for (qualifier in listOf("values", "values-ar")) {
+            val translations = readStrings(qualifier)
+            val labels = keys.map { translations.getValue(it) }
+            assertTrue("Compact labels must be visually distinct in $qualifier", labels.toSet().size == keys.size)
+            assertTrue("Compact labels must be single words in $qualifier",
+                labels.all { label -> label.none(Char::isWhitespace) })
+        }
+    }
+
+    @Test
     fun inventoryNumericHintsAndErrorsAreAvailableInEnglishAndArabic() {
         assertLocalizedLabels(listOf(
             "hint_expected_stock_number",
