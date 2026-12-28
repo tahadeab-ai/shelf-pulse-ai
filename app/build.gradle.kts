@@ -3,6 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.room)
 }
 
 val modelFreeBuild = providers.gradleProperty("modelFree").orNull == "true"
@@ -94,6 +95,10 @@ android {
             isReturnDefaultValues = true
         }
     }
+}
+
+room {
+    schemaDirectory("$projectDir/schemas")
 }
 
 dependencies {

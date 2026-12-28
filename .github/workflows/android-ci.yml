@@ -157,8 +157,71 @@ jobs:
           # Do not restore old Gradle caches from runs that packaged disputed models.
           cache-disabled: true
 
+      - name: Require tracked Room schema baselines and force fresh v8 compiler output
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/assert-room-schema-baselines.py" <<'PY'
+          import hashlib
+          import stat
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          root = Path("app/schemas")
+          versions = root / "com.shelfpulse.ai.data.db.ShelfPulseDatabase"
+          baseline = {
+              versions / "6.json": "33ee2db037434583797520c5c3837e8994b89a00",
+              versions / "8.json": "541eea2b8e035ff9f33a4231e8f203afc771c19f",
+          }
+
+          def require(condition, message):
+              if not condition:
+                  raise ValueError(message)
+
+          # Exact tracked and working-tree paths, no new/hidden schemas or
+          # symlink traversal. Only a reviewed migration baseline may change.
+          tracked = subprocess.check_output(
+              ["git", "ls-files", "-z", "--", root.as_posix()]
+          ).decode("utf-8").rstrip("\x00").split("\x00")
+          require(set(tracked) == {p.as_posix() for p in baseline}
+                  and len(tracked) == len(baseline), "Unexpected tracked schema paths")
+          require(stat.S_ISDIR(root.lstat().st_mode)
+                  and stat.S_ISDIR(versions.lstat().st_mode),
+                  "Invalid schema directories")
+          require(set(root.iterdir()) == {versions}, "Unexpected schema directory entries")
+          require(set(versions.iterdir()) == set(baseline), "Unexpected schema files")
+          for path, expected in baseline.items():
+              metadata = path.lstat()
+              require(stat.S_ISREG(metadata.st_mode) and 0 < metadata.st_size <= 65536,
+                      "Invalid schema file type or size")
+              data = path.read_bytes()
+              blob = hashlib.sha1(b"blob " + str(len(data)).encode("ascii") + b"\x00" + data).hexdigest()
+              require(blob == expected, "Room schema changed: review required")
+              tracked_blob = subprocess.check_output(
+                  ["git", "rev-parse", f"HEAD:{path.as_posix()}"], text=True
+              ).strip()
+              require(blob == tracked_blob, "Schema differs from HEAD")
+
+          mode = sys.argv[1]
+          require(mode in {"prepare", "verify"}, "Unknown schema check mode")
+          if mode == "prepare":
+              # Only the checked v8 copy in this disposable CI workspace,
+              # never v6 or repository history. KSP must recreate it.
+              (versions / "8.json").unlink()
+              print("SHELFPULSE_ROOM_SCHEMA_V6_PINNED_V8_FRESH_REQUIRED")
+          else:
+              subprocess.run(["git", "diff", "--exit-code", "HEAD", "--", root.as_posix()], check=True)
+              print("SHELFPULSE_ROOM_SCHEMA_V6_V8_COMPILER_BASELINES_VERIFIED")
+          PY
+          python -B "$RUNNER_TEMP/assert-room-schema-baselines.py" prepare
+
       - name: Run full-source unit tests and Android lint without model assets
         run: ./gradlew test lint -PmodelFree=false -PotaUnsigned=true --no-build-cache --stacktrace
+
+      - name: Verify compiler-generated Room v8 matches tracked baselines
+        shell: bash
+        run: python -B "$RUNNER_TEMP/assert-room-schema-baselines.py" verify
 
       - name: Report Android Lint errors
         if: failure()
@@ -171,6 +234,7 @@ jobs:
           set -euo pipefail
           python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
           ./gradlew assembleRelease -PmodelFree=false -PotaUnsigned=true --no-build-cache --stacktrace
+          python -B "$RUNNER_TEMP/assert-room-schema-baselines.py" verify
           python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
           sdk="$ANDROID_HOME/build-tools/35.0.0"
           export CI_ANDROID_BUILD_TOOLS="$sdk"
