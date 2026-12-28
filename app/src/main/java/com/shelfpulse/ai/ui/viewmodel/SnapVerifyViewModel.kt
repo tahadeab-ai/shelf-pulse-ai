@@ -15,6 +15,7 @@ import com.shelfpulse.ai.domain.model.DetectionResult
 import com.shelfpulse.ai.domain.model.InventorySession
 import com.shelfpulse.ai.domain.model.MANUAL_SNAP_MODE
 import com.shelfpulse.ai.domain.model.MANUAL_MARKER_HALF_SIZE
+import com.shelfpulse.ai.domain.model.ManualMarkerMode
 import com.shelfpulse.ai.domain.model.ShelfScanRecord
 import com.shelfpulse.ai.domain.model.Telemetry
 import com.shelfpulse.ai.nativebridge.ShelfPulseNativeEngine
@@ -69,8 +70,13 @@ data class SnapVerifyUiState(
     val linkedProductName: String? = null,
     val linkedBrand: String? = null,
     val linkedExpectedStock: Int? = null,
-    val linkedUnitPrice: Double? = null
+    val linkedUnitPrice: Double? = null,
+    // In-memory UI selection owned by the exact photo generation; never persisted.
+    internal val manualMarkerModeGeneration: Long? = null,
+    internal val manualMarkerModeSelection: ManualMarkerMode = ManualMarkerMode.ADD
 ) {
+    internal val manualMarkerMode: ManualMarkerMode get() =
+        if (manualMarkerModeGeneration == generation) manualMarkerModeSelection else ManualMarkerMode.ADD
     val isProcessing: Boolean get() = scanStatus == PhotoScanStatus.RUNNING
     val isManualReview: Boolean get() = scanStatus == PhotoScanStatus.MANUAL_REVIEW
     val canSaveResult: Boolean get() = scanStatus == PhotoScanStatus.READY ||
@@ -156,6 +162,21 @@ class SnapVerifyViewModel(
             runInference(currentBitmap, mode)
         } else {
             _uiState.update { it.copy(scanMode = mode) }
+        }
+    }
+
+    @MainThread
+    internal fun setManualMarkerMode(
+        expectedGeneration: Long,
+        expectedMode: ManualMarkerMode,
+        mode: ManualMarkerMode
+    ) {
+        if (!manualOnly) return
+        _uiState.update { current ->
+            if (current.generation != expectedGeneration || current.manualMarkerMode != expectedMode ||
+                !current.isManualReview || !current.canCommitReview ||
+                current.generation in _savingDrafts.value || _pickerOutstanding.value != null) current
+            else current.copy(manualMarkerModeGeneration = current.generation, manualMarkerModeSelection = mode)
         }
     }
 

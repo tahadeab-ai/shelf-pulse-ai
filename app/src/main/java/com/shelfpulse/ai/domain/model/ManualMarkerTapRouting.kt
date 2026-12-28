@@ -21,8 +21,11 @@ internal fun routeManualMarkerTap(
     mode: ManualMarkerMode,
     detections: List<DetectionResult>,
     x: Float,
-    y: Float
+    y: Float,
+    frameWidth: Int,
+    frameHeight: Int
 ): ManualMarkerTap {
+    if (frameWidth <= 0 || frameHeight <= 0) return ManualMarkerTap.Ignore
     if (!x.isFinite() || !y.isFinite() || x !in 0f..1f || y !in 0f..1f) return ManualMarkerTap.Ignore
     if (mode == ManualMarkerMode.ADD) {
         val left = (x - MANUAL_MARKER_HALF_SIZE).coerceIn(0f, 1f)
@@ -43,8 +46,9 @@ internal fun routeManualMarkerTap(
         marker.isManualMarker && marker.containsPoint(x, y, tolerance = MANUAL_MARKER_HALF_SIZE)
     }.minByOrNull { index ->
         val marker = detections[index]
-        val dx = x - marker.centerX
-        val dy = y - marker.centerY
+        // Fit scaling and uniform zoom preserve pixel-space distance ordering.
+        val dx = (x.toDouble() - marker.centerX) * frameWidth
+        val dy = (y.toDouble() - marker.centerY) * frameHeight
         dx * dx + dy * dy
     }
     return nearest?.let { ManualMarkerTap.Toggle(it) } ?: ManualMarkerTap.Ignore

@@ -67,7 +67,7 @@ fun InteractiveBoundingBoxCanvas(
 
                             val (imgX, imgY) = normTap
                             if (manualMarkerMode != null) {
-                                when (val action = routeManualMarkerTap(manualMarkerMode, detections, imgX, imgY)) {
+                                when (val action = routeManualMarkerTap(manualMarkerMode, detections, imgX, imgY, frameWidth, frameHeight)) {
                                     ManualMarkerTap.Add -> onTapEmptyArea(imgX, imgY)
                                     ManualMarkerTap.AlreadyMarked -> onManualDuplicateTap()
                                     is ManualMarkerTap.Toggle -> onTapBox(action.index)

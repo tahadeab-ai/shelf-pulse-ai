@@ -85,7 +85,7 @@ fun SnapVerifyScreen(
     val isSavingDraft = uiState.generation in savingDrafts
 
     var showSaveDialog by remember(uiState.generation) { mutableStateOf(false) }
-    var manualMarkerMode by remember(uiState.generation) { mutableStateOf(ManualMarkerMode.ADD) }
+    val manualMarkerMode = uiState.manualMarkerMode
     // Freeze the exact rendered owner, not a delegated state getter that may advance before recomposition.
     val renderedManualGeneration = uiState.generation
     val renderedManualDetections = if (manualOnly) uiState.visibleDetections else emptyList()
@@ -127,7 +127,7 @@ fun SnapVerifyScreen(
         return manualOnly && cameraLifetime.active && latestAllowNewScan && !showSaveDialog &&
             !saveBlocked() && current.generation !in viewModel.savingDrafts.value &&
             current.generation == renderedManualGeneration && current.isManualReview && current.canCommitReview &&
-            current.visibleDetections == renderedManualDetections
+            current.visibleDetections == renderedManualDetections && current.manualMarkerMode == manualMarkerMode
     }
     var importErrorGeneration by remember { mutableStateOf<Long?>(null) }
     val pickerRetryNotice = photoPicker.retryNoticeGeneration == uiState.generation
@@ -661,7 +661,9 @@ fun SnapVerifyScreen(
                                                 selected = selected,
                                                 enabled = markerControlsEnabled,
                                                 role = Role.RadioButton,
-                                                onClick = { if (canEditManualMarkers()) manualMarkerMode = mode }
+                                                onClick = { if (canEditManualMarkers()) {
+                                                    viewModel.setManualMarkerMode(renderedManualGeneration, manualMarkerMode, mode)
+                                                } }
                                             )
                                     ) {
                                         Row(
