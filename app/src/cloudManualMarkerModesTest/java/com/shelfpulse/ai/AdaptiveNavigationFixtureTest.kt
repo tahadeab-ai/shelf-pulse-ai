@@ -53,7 +53,78 @@ import java.io.ByteArrayOutputStream
 class AdaptiveNavigationFixtureTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun verifyAdaptiveNavigation(): Unit = runBlocking(Dispatchers.IO) {
+    // Diagnostic-only classifications. Never emit actual media names, owner
+    // package values, URI, query error messages, or external content.
+    private enum class QueryState { OK, NULL_CURSOR, SECURITY_ERROR, QUERY_ERROR }
+    private enum class RowCount { ZERO, ONE, MULTIPLE, UNKNOWN }
+    private enum class Match { MATCH, NULL, MISMATCH, UNKNOWN }
+    private data class RowProbe(
+        val query: QueryState, val rows: RowCount, val owner: Match, val name: Match
+    ) {
+        val exact: Boolean
+            get() = query == QueryState.OK && rows == RowCount.ONE &&
+                owner == Match.MATCH && name == Match.MATCH
+    }
+
+    private enum class FailureOrigin { PRIMARY, CLEANUP, SETUP }
+    private enum class FailureKind { TIMEOUT, SECURITY, ASSERTION, ILLEGAL_STATE, ILLEGAL_ARGUMENT, OTHER }
+    private enum class FailurePhase {
+        SETUP, CREATE_SYNTHETIC_ROW, HOST_AND_APPEARANCE, IMPORT_CONTROL, PICKER_FOREGROUND,
+        SINGLE_PROVIDER_THUMBNAIL, PICKER_ROW_BEFORE_TAP, PICKER_PHYSICAL_TAP, FIRST_RETURN_HOST,
+        FIRST_REVIEW_STATE, FIRST_BITMAP_GENERATION, FIRST_MANUAL_COMMIT_ELIGIBLE,
+        RETURNED_BITMAP_PROBES, RETURNED_OWNED_ROW, NAVIGATION_ROUTES, LOCAL_CAPTURE, COMPLETE,
+        UNEXPECTED_STAGE, CLEANUP_ROWS, BEFORE_FINISH, FINISH_ACTIVITY, AFTER_FINISH,
+        SETTLE_WAIT, AFTER_SETTLE, BEFORE_DELETE, CLEANUP_FINAL
+    }
+    private data class FailureSnapshot(
+        val origin: FailureOrigin, val phase: FailurePhase, val kind: FailureKind,
+        val frames: List<StackTraceElement>
+    )
+
+    private fun snapshot(origin: FailureOrigin, phase: FailurePhase, failure: Throwable): FailureSnapshot {
+        val kind = when (failure) {
+            is kotlinx.coroutines.TimeoutCancellationException -> FailureKind.TIMEOUT
+            is SecurityException -> FailureKind.SECURITY
+            is AssertionError -> FailureKind.ASSERTION
+            is IllegalStateException -> FailureKind.ILLEGAL_STATE
+            is IllegalArgumentException -> FailureKind.ILLEGAL_ARGUMENT
+            else -> FailureKind.OTHER
+        }
+        val frames = failure.stackTrace.asSequence().filter { frame ->
+            frame.className.startsWith("com.shelfpulse.ai.AdaptiveNavigationFixtureTest") &&
+                frame.className.matches(Regex("[A-Za-z0-9_.$]+")) &&
+                frame.methodName.matches(Regex("[A-Za-z0-9_.$<>-]+")) &&
+                frame.fileName == "AdaptiveNavigationFixtureTest.kt" && frame.lineNumber in 1..10_000
+        }.take(24).map { frame ->
+            StackTraceElement(frame.className, frame.methodName, "AdaptiveNavigationFixtureTest.kt", frame.lineNumber)
+        }.toList()
+        return FailureSnapshot(origin, phase, kind, frames)
+    }
+
+    // Never attach the original throwable, its raw message, cause or
+    // suppressed exceptions to the runner-visible exception.
+    private class SanitizedDiagnosticFailure(val evidence: FailureSnapshot) : AssertionError(
+        when (evidence.origin) {
+            FailureOrigin.PRIMARY -> "Navigation diagnostic primary failed; see scalar markers."
+            FailureOrigin.CLEANUP -> "Navigation diagnostic cleanup failed; see scalar markers."
+            FailureOrigin.SETUP -> "Navigation diagnostic setup failed."
+        }
+    ) {
+        init { stackTrace = evidence.frames.toTypedArray() }
+    }
+
+    @Test fun diagnoseNavigationCleanup() {
+        try { runBlocking(Dispatchers.IO) { runNavigationCleanupDiagnostic() } }
+        catch (failure: Throwable) {
+            // Recreate even our own exception at the public runner boundary;
+            // coroutine or library machinery cannot carry raw attached causes.
+            val evidence = if (failure is SanitizedDiagnosticFailure) failure.evidence
+                else snapshot(FailureOrigin.SETUP, FailurePhase.SETUP, failure)
+            throw SanitizedDiagnosticFailure(evidence)
+        }
+    }
+
+    private suspend fun runNavigationCleanupDiagnostic() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val app = instrumentation.targetContext.applicationContext as ShelfPulseApplication
         check(BuildConfig.MODEL_FREE && app.packageName == "com.shelfpulse.ai.emulator")
@@ -103,11 +174,39 @@ class AdaptiveNavigationFixtureTest {
         val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         var activity: MainActivity? = null
         val createdRows = mutableListOf<Pair<android.net.Uri, String>>()
-        fun assertOwnedRow(row: Pair<android.net.Uri, String>) {
-            requireNotNull(resolver.query(row.first, arrayOf(MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
-                MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)).use {
-                check(it.moveToFirst() && it.getString(0) == app.packageName && it.getString(1) == row.second && !it.moveToNext())
+        var phase = FailurePhase.CREATE_SYNTHETIC_ROW
+        var primaryFailure: FailureSnapshot? = null
+        fun probeOwnedRow(row: Pair<android.net.Uri, String>): RowProbe {
+            fun unknown(query: QueryState) = RowProbe(query, RowCount.UNKNOWN, Match.UNKNOWN, Match.UNKNOWN)
+            fun match(actual: String?, expected: String): Match = when (actual) {
+                null -> Match.NULL
+                expected -> Match.MATCH
+                else -> Match.MISMATCH
             }
+            return try {
+                val cursor = resolver.query(row.first, arrayOf(
+                    MediaStore.MediaColumns.OWNER_PACKAGE_NAME, MediaStore.MediaColumns.DISPLAY_NAME),
+                    null, null, null) ?: return unknown(QueryState.NULL_CURSOR)
+                cursor.use {
+                    if (!it.moveToFirst()) RowProbe(QueryState.OK, RowCount.ZERO, Match.UNKNOWN, Match.UNKNOWN)
+                    else {
+                        val owner = match(if (it.isNull(0)) null else it.getString(0), app.packageName)
+                        val name = match(if (it.isNull(1)) null else it.getString(1), row.second)
+                        val count = if (it.moveToNext()) RowCount.MULTIPLE else RowCount.ONE
+                        RowProbe(QueryState.OK, count, owner, name)
+                    }
+                }
+            } catch (_: SecurityException) { unknown(QueryState.SECURITY_ERROR) }
+            catch (_: Exception) { unknown(QueryState.QUERY_ERROR) }
+        }
+        fun reportProbe(stage: String, row: Pair<android.net.Uri, String>): RowProbe =
+            probeOwnedRow(row).also { observed ->
+                Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_ROW_PROBE $language $profile $theme " +
+                    "stage=$stage query=${observed.query} rows=${observed.rows} " +
+                    "owner=${observed.owner} name=${observed.name} exact=${observed.exact}")
+            }
+        fun assertOwnedRow(row: Pair<android.net.Uri, String>, stage: String) {
+            check(reportProbe(stage, row).exact) { "Exact owned synthetic row not established at $stage" }
         }
         fun createRow(suffix: String, bytes: ByteArray): Pair<android.net.Uri, String> {
             check(createdRows.size < 2 && createdRows.none { it.second.endsWith("-$suffix.png") })
@@ -120,15 +219,16 @@ class AdaptiveNavigationFixtureTest {
             }))
             val row = uri to name
             createdRows += row
-            assertOwnedRow(row)
+            assertOwnedRow(row, "CREATE_PENDING")
             requireNotNull(resolver.openOutputStream(uri)).use { it.write(bytes) }
             check(resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) == 1)
-            assertOwnedRow(row)
+            assertOwnedRow(row, "CREATE_PUBLISHED")
             return row
         }
         try {
             // First fixture-owned, independently generated valid photo.
             createRow("valid", png)
+            phase = FailurePhase.HOST_AND_APPEARANCE
             // Establish English in both disposable runners. The prior shell-only
             // Arabic setup could leave the resumed Activity English; switch in-app
             // through the real History control, as proven by the earlier Arabic fixture.
@@ -391,6 +491,17 @@ class AdaptiveNavigationFixtureTest {
                     (sameHost && controlDisplayed(R.string.btn_save_session)) + " $saveBounds")
             }
             suspend fun stage(label: String, predicate: suspend () -> Boolean) {
+                phase = when (label) {
+                    "import-control" -> FailurePhase.IMPORT_CONTROL
+                    "picker-foreground" -> FailurePhase.PICKER_FOREGROUND
+                    "single-provider-thumbnail" -> FailurePhase.SINGLE_PROVIDER_THUMBNAIL
+                    "first-return-host" -> FailurePhase.FIRST_RETURN_HOST
+                    "first-review-state" -> FailurePhase.FIRST_REVIEW_STATE
+                    "first-bitmap-generation" -> FailurePhase.FIRST_BITMAP_GENERATION
+                    "first-manual-commit-eligible" -> FailurePhase.FIRST_MANUAL_COMMIT_ELIGIBLE
+                    else -> FailurePhase.UNEXPECTED_STAGE
+                }
+                check(phase != FailurePhase.UNEXPECTED_STAGE)
                 try { await(label, predicate) }
                 catch (failure: AssertionError) { diagnostic(label); throw failure }
             }
@@ -403,7 +514,9 @@ class AdaptiveNavigationFixtureTest {
             fun physicalOwnedThumbnail(): String {
                 // Recheck the exact fixture-owned MediaStore item and reacquire
                 // a single fresh provider thumbnail immediately before the tap.
-                assertOwnedRow(createdRows.single())
+                phase = FailurePhase.PICKER_ROW_BEFORE_TAP
+                assertOwnedRow(createdRows.single(), "BEFORE_PICKER_TAP")
+                phase = FailurePhase.PICKER_PHYSICAL_TAP
                 val (pkg, target) = requireNotNull(ownedPickerThumbnail())
                 val bounds = target.visibleBounds
                 check(bounds.width() > 0 && bounds.height() > 0 && bounds.left >= 0 &&
@@ -461,8 +574,10 @@ class AdaptiveNavigationFixtureTest {
             val pickerPackage = physicalOwnedThumbnail()
             requireReview("first", initialGeneration, 640, 640)
             val first = vm.uiState.value
+            phase = FailurePhase.RETURNED_BITMAP_PROBES
             verifySyntheticBitmap(requireNotNull(first.capturedBitmap))
-            assertOwnedRow(createdRows.single())
+            phase = FailurePhase.RETURNED_OWNED_ROW
+            assertOwnedRow(createdRows.single(), "AFTER_PICKER_RETURN")
             check(first.visibleCount == 0 && first.detections.isEmpty() && emptyInventory())
             Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_PICKER_OWNED_SYNTHETIC $language $profile $theme package=$pickerPackage points=17")
             marker("ACTUAL_PICKER_REVIEW_READY")
@@ -574,6 +689,7 @@ class AdaptiveNavigationFixtureTest {
                 unchanged()
                 Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_SELECTED $language $profile $theme ${tab.name}")
             }
+            phase = FailurePhase.NAVIGATION_ROUTES
             await("owned active review window") { safeWindow() }
             checkRoute(NavigationTab.SNAP_VERIFY)
             var selected = NavigationTab.SNAP_VERIFY
@@ -591,6 +707,7 @@ class AdaptiveNavigationFixtureTest {
             unchanged()
             Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_DRAFT_RETAINED $language $profile $theme")
 
+            phase = FailurePhase.LOCAL_CAPTURE
             // Capture exactly one unmodified actual screen with all four nav
             // targets in the owned synthetic review. The full item geometry is
             // checked before and after saving the very same raster. Visual
@@ -622,13 +739,81 @@ class AdaptiveNavigationFixtureTest {
             unchanged()
             check(safeWindow() && kotlin.math.abs(host.resources.configuration.fontScale - expectedFont) < .001f)
             Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_NO_SAVE $language $profile $theme")
+            phase = FailurePhase.COMPLETE
+            Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_PRIMARY $language $profile $theme phase=$phase kind=NONE")
+        } catch (failure: Throwable) {
+            val evidence = snapshot(FailureOrigin.PRIMARY, phase, failure)
+            primaryFailure = evidence
+            // Only the fixed phase/class are emitted; retain safe original
+            // fixture frames locally for the sanitized runner boundary.
+            try {
+                Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_PRIMARY $language $profile $theme phase=${evidence.phase} kind=${evidence.kind}")
+            } catch (_: Throwable) { /* Never mask the primary classification. */ }
         } finally {
-            instrumentation.runOnMainSync { activity?.finish() }
-            // Only this fixture-owned synthetic row, never an inventory item.
-            createdRows.reversed().forEach { row ->
-                assertOwnedRow(row)
-                check(resolver.delete(row.first, null, null) == 1)
+            // Preserve any original test failure, and distinguish exact row
+            // evidence immediately before/after finish and after one bounded
+            // settling interval. No cleanup of an unknown or unstable row.
+            var cleanupFailure: FailureSnapshot? = null
+            fun recordCleanupFailure(at: FailurePhase, failure: Throwable) {
+                if (cleanupFailure == null) cleanupFailure = snapshot(FailureOrigin.CLEANUP, at, failure)
             }
+            fun cleanupStep(at: FailurePhase, action: () -> Unit) {
+                try { action() } catch (failure: Throwable) { recordCleanupFailure(at, failure) }
+            }
+            cleanupStep(FailurePhase.CLEANUP_ROWS) {
+                check(createdRows.size <= 1)
+                Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_CLEANUP_ROWS $language $profile $theme count=${createdRows.size}")
+            }
+            fun collect(at: FailurePhase): List<RowProbe>? = try {
+                createdRows.map { row -> reportProbe(at.name, row) }
+            } catch (failure: Throwable) {
+                recordCleanupFailure(at, failure)
+                null
+            }
+            val before = collect(FailurePhase.BEFORE_FINISH)
+            cleanupStep(FailurePhase.FINISH_ACTIVITY) { instrumentation.runOnMainSync { activity?.finish() } }
+            val immediate = collect(FailurePhase.AFTER_FINISH)
+            // Do not poll or retry the test. The extra fixed observation can
+            // distinguish a sustained visibility failure from short transition.
+            cleanupStep(FailurePhase.SETTLE_WAIT) { android.os.SystemClock.sleep(250) }
+            val settled = collect(FailurePhase.AFTER_SETTLE)
+            for ((index, row) in createdRows.withIndex()) cleanupStep(FailurePhase.BEFORE_DELETE) {
+                val allExact = before?.getOrNull(index)?.exact == true &&
+                    immediate?.getOrNull(index)?.exact == true && settled?.getOrNull(index)?.exact == true
+                if (!allExact || cleanupFailure != null) {
+                    Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_CLEANUP_DISPOSITION $language $profile $theme result=HELD_UNVERIFIED")
+                    recordCleanupFailure(FailurePhase.BEFORE_DELETE,
+                        IllegalStateException("Cleanup held: exact stable ownership not established"))
+                } else if (primaryFailure != null) {
+                    // A failed diagnostic must not introduce another media write.
+                    Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_CLEANUP_DISPOSITION $language $profile $theme result=HELD_PRIMARY")
+                } else {
+                    // The original deletion is allowed only after a new exact
+                    // read of the same sole URI. A mismatch holds the row.
+                    if (!reportProbe("BEFORE_DELETE", row).exact) {
+                        Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_CLEANUP_DISPOSITION $language $profile $theme result=HELD_UNVERIFIED")
+                        error("Cleanup held: final exact ownership not established")
+                    }
+                    try {
+                        check(resolver.delete(row.first, null, null) == 1) { "Exact synthetic cleanup count failed" }
+                        Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_CLEANUP_DISPOSITION $language $profile $theme result=DELETED_EXACT")
+                    } catch (failure: Throwable) {
+                        Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_CLEANUP_DISPOSITION $language $profile $theme result=DELETE_ERROR")
+                        throw failure
+                    }
+                }
+            }
+            val primary = primaryFailure
+            cleanupStep(FailurePhase.CLEANUP_FINAL) {
+                Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_CLEANUP_FINAL $language $profile $theme " +
+                    "primary=${primary?.kind?.name ?: "NONE"} " +
+                    "cleanup=${cleanupFailure?.kind?.name ?: "NONE"} " +
+                    "cleanupPhase=${cleanupFailure?.phase?.name ?: "NONE"}")
+            }
+            // Original primary wins if both failed. Cleanup is reported by
+            // fixed scalar classification, never as a raw suppressed cause.
+            val failure = primary ?: cleanupFailure
+            if (failure != null) throw SanitizedDiagnosticFailure(failure)
         }
     }
 }
