@@ -1,0 +1,286 @@
+name: ShelfPulse Android packaged recovery and diagnostic fixtures
+
+on:
+  push:
+    branches: [test/cloud-manual-packaged-recovery-20261228]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shelfpulse-manual-packaged-preservation-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  cpu-smoke:
+    if: github.repository == 'tahadeab-ai/shelf-pulse-ai'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Prove exact production parent and manual-actual-only paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = tahadeab-ai/shelf-pulse-ai
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/test/cloud-manual-packaged-recovery-20261228
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = e827d041fe2d4b0e417fc19fd79af268b701c931
+          test "$(git rev-parse 'HEAD^1^{tree}')" = d239023f12fd9f2c57bb93152ff9960dddfaf6ba
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD^ HEAD | sort)" = "$(printf '%s\n' \
+            .github/workflows/cloud-manual-packaged-recovery-20261228.yml \
+            app/build.gradle.kts \
+            app/src/cloudPackagedPreservationTest/java/com/shelfpulse/ai/nativebridge/PackagedModelPreservationAndroidFixtureTest.kt \
+            app/src/cloudStartupTest/java/com/shelfpulse/ai/ModelDiagnosticActualComponentFixtureTest.kt | sort)"
+          git diff --exit-code HEAD^ HEAD -- app/src/main app/src/test gradle .github/workflows/android-ci.yml
+          test "$(git hash-object app/build.gradle.kts)" = 4bc6e2f64f8a7f7eefbbb0771496fb6760024c76
+          test "$(git hash-object app/src/cloudPackagedPreservationTest/java/com/shelfpulse/ai/nativebridge/PackagedModelPreservationAndroidFixtureTest.kt)" = 756e97475eb7bb4b98a0c4d08c9bc3171023478f
+          test "$(git hash-object app/src/main/java/com/shelfpulse/ai/nativebridge/ShelfPulseNativeEngine.kt)" = de03d47f79e0478d1187a12c1649b08bd8489a30
+          test "$(git hash-object app/src/main/java/com/shelfpulse/ai/nativebridge/PackagedModelCache.kt)" = a3a8c5d1befbfc211604f4265c7c9807138dbf54
+          test "$(git hash-object app/src/main/java/com/shelfpulse/ai/nativebridge/ModelAssetValidator.kt)" = 25779aa9ab85b9d9fe489cfb99f93851730fbe23
+          test "$(git hash-object app/src/cloudStartupTest/java/com/shelfpulse/ai/ModelDiagnosticActualComponentFixtureTest.kt)" = 05fb8c218dbb1b1cc26d90132b6e057feb110f4c
+          test "$(git hash-object app/src/main/java/com/shelfpulse/ai/nativebridge/ModelStartupGate.kt)" = 9c1a9c44554f4bd39243856d02c86a2e08aa7b77
+          test "$(git hash-object app/src/main/java/com/shelfpulse/ai/ui/MainActivity.kt)" = 8de54bbb90bc2321e6bc70afa9aef142c380234e
+          test "$(git hash-object app/src/main/java/com/shelfpulse/ai/ui/screens/ModelDiagnosticScreen.kt)" = 7539cc0f117a0a7f54a1be9929557272adffa1b5
+          test "$(git hash-object app/src/main/res/values/strings.xml)" = 6c0a6752ee4e539c06989446f0889289e4d73bc0
+          test "$(git hash-object app/src/main/res/values-ar/strings.xml)" = 1458506712b70f77b3abbcb1afeb1fede13b0f26
+          test "$(git hash-object app/src/test/java/com/shelfpulse/ai/ModelStartupGateTest.kt)" = 8e469d3d8fbd04277ad716650ed287fbe665c40d
+          test "$(git hash-object app/src/test/java/com/shelfpulse/ai/nativebridge/PackagedModelCacheTest.kt)" = 6b5f68a7011ed5786f8bd315b65afe432c75cf88
+          test "$(git hash-object docs/LOCAL_MODEL_INTEGRITY.md)" = 07c9002644c6ebe340c522bd1cbac1f54ba5d42a
+          echo SHELFPULSE_PRESERVATION_RUNTIME_SOURCE_VERIFIED
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          cache-disabled: true
+      - name: Prepare pinned native SDKs only (no models)
+        shell: bash
+        run: |
+          set -euo pipefail
+          assert_no_model_assets() {
+            local root unexpected
+            test -d app/src/main/assets
+            test ! -L app/src/main/assets
+            for root in app/src/main/assets app/src/modelFree/assets; do
+              if [[ -e "$root" || -L "$root" ]]; then
+                test -d "$root"
+                test ! -L "$root"
+                unexpected="$(find "$root" \( -type l -o -type f ! -name .gitkeep \) -print)"
+                test -z "$unexpected"
+              fi
+            done
+          }
+          assert_no_model_assets
+          bash scripts/fetch_native_deps.sh
+          test -f app/src/main/cpp/third_party/ncnn-android-vulkan/x86_64/lib/cmake/ncnn/ncnnConfig.cmake
+          test -d app/src/main/cpp/third_party/opencv-mobile-android/sdk/native/staticlibs/x86_64
+          assert_no_model_assets
+      - name: Prepare headless Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          if ! ldconfig -p | grep 'libpulse.so.0' >/dev/null; then
+            sources=/etc/apt/sources.list.d/ubuntu.sources
+            apt_ubuntu=(-o "Dir::Etc::sourcelist=$sources" -o 'Dir::Etc::sourceparts=-')
+            sudo apt-get "${apt_ubuntu[@]}" -q update
+            sudo apt-get "${apt_ubuntu[@]}" -qy --no-install-recommends install libpulse0
+          fi
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          : "${sdk:?Android SDK unavailable}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print | sort -V | tail -n 1)"
+          fi
+          test -x "$manager"
+          system_image='system-images;android-35;google_apis;x86_64'
+          if [[ ! -x "$sdk/emulator/emulator" ]] || ! "$sdk/emulator/emulator" -version; then
+            "$manager" --sdk_root="$sdk" --install emulator
+          fi
+          "$manager" --sdk_root="$sdk" --install "$system_image"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "${manager%/*}/avdmanager" create avd --force --name shelfpulse_cpu_smoke \
+            --package "$system_image" --path "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.avd" <<< no
+          test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
+          "$sdk/emulator/emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
+      - name: Assemble isolated model-free emulator APK and instrumentation
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon --no-build-cache :app:assembleDebug :app:assembleDebugAndroidTest -PshelfpulsePackagedPreservationFixture=true -PmodelFree=true
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          tests=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          test -s "$apk"
+          test -s "$tests"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          "$sdk/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.shelfpulse.ai.emulator' versionCode='15' versionName='2.5.1'"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/shelfpulse-apk-paths.txt"
+          grep -Fxq 'lib/x86_64/lib_shelfpulse_native.so' "$RUNNER_TEMP/shelfpulse-apk-paths.txt"
+          if grep -Eq 'assets/models/|model\.ncnn\.|^lib/arm64-v8a/' "$RUNNER_TEMP/shelfpulse-apk-paths.txt"; then exit 1; fi
+          python -B - "$apk" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              info = apk.getinfo("lib/x86_64/lib_shelfpulse_native.so")
+              assert info.compress_type == zipfile.ZIP_DEFLATED and info.file_size > 0, "Expected extracted JNI fixture"
+              assert not any(n.startswith("assets/models/") or "model.ncnn." in n or n.startswith("lib/arm64-v8a/") for n in apk.namelist())
+          print("SHELFPULSE_PRESERVATION_RUNTIME_X86_EXTRACTED_NO_MODELS")
+          PY
+          assert_no_model_assets() {
+            local root unexpected
+            test -d app/src/main/assets
+            test ! -L app/src/main/assets
+            for root in app/src/main/assets app/src/modelFree/assets; do
+              if [[ -e "$root" || -L "$root" ]]; then
+                test -d "$root"
+                test ! -L "$root"
+                unexpected="$(find "$root" \( -type l -o -type f ! -name .gitkeep \) -print)"
+                test -z "$unexpected"
+              fi
+            done
+          }
+          assert_no_model_assets
+          unzip -Z1 "$tests" > "$RUNNER_TEMP/shelfpulse-tests-paths.txt"
+          if grep -Eq 'assets/models/|model\.ncnn\.' "$RUNNER_TEMP/shelfpulse-tests-paths.txt"; then exit 1; fi
+          sha256sum "$apk" "$tests"
+      - name: Verify actual API35 private synthetic model preservation and native boundary offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          adb_bin="$sdk/platform-tools/adb"
+          emulator="$sdk/emulator/emulator"
+          serial=emulator-5554
+          adb() {
+            if [[ "$1" = shell ]]; then
+              shift
+              "$adb_bin" -s "$serial" shell -n "$@"
+            else
+              "$adb_bin" -s "$serial" "$@"
+            fi
+          }
+          "$adb_bin" start-server
+          "$emulator" -accel-check
+          "$emulator" -avd shelfpulse_cpu_smoke -port 5554 -no-window -no-audio \
+            -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader -accel on \
+            -camera-back none -camera-front none > "$RUNNER_TEMP/preservation-emulator.log" 2>&1 &
+          pid=$!
+          trap 'status=$?; if (( status != 0 )); then tail -n 30 "$RUNNER_TEMP/preservation-emulator.log"; fi; kill "$pid" 2>/dev/null || true; wait "$pid" || true; exit "$status"' EXIT
+          for attempt in $(seq 1 75); do
+            kill -0 "$pid"
+            if [[ "$(timeout 5 "$adb_bin" -s "$serial" shell -n getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+          test "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" = x86_64
+          offline_state() {
+            local airplane mobile wifi active
+            airplane="$(adb shell settings get global airplane_mode_on | tr -d '\r')" || return 1
+            mobile="$(adb shell settings get global mobile_data | tr -d '\r')" || return 1
+            wifi="$(adb shell cmd wifi status | tr -d '\r')" || return 1
+            active="$(adb shell dumpsys connectivity | tr -d '\r' | sed -n 's/^[[:space:]]*Active default network:[[:space:]]*//p')" || return 1
+            [[ "$airplane" == 1 && "$mobile" == 0 && "$active" =~ ^(none|null)$ ]] && grep -Fxq 'Wifi is disabled' <<< "$wifi"
+          }
+          ensure_offline() {
+            adb shell cmd connectivity airplane-mode enable
+            adb shell cmd wifi set-wifi-enabled disabled
+            adb shell settings put global mobile_data 0
+            adb shell svc data disable
+            local consecutive=0
+            for attempt in $(seq 1 12); do
+              if offline_state; then
+                consecutive=$((consecutive + 1))
+                if (( consecutive == 3 )); then
+                  echo SHELFPULSE_PRESERVATION_RUNTIME_OFFLINE_VERIFIED
+                  return 0
+                fi
+              else
+                consecutive=0
+              fi
+              sleep 2
+            done
+            return 1
+          }
+          ensure_offline
+          app=com.shelfpulse.ai.emulator
+          adb install --no-streaming app/build/outputs/apk/debug/app-debug.apk
+          adb install --no-streaming app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb shell am force-stop "$app"
+          adb shell pm clear "$app" | tr -d '\r' | grep -Fx 'Success'
+          ensure_offline
+          adb logcat -c
+          proof_root="$(mktemp -d "$RUNNER_TEMP/preservation-proof.XXXXXXXX")"
+          report="$proof_root/report.txt"
+          proof="$proof_root/proof.txt"
+          test ! -e "$report" && test ! -e "$proof"
+          timeout 120 "$adb_bin" -s "$serial" shell -n am instrument -w -r \
+            -e preservationFixture true \
+            -e class com.shelfpulse.ai.nativebridge.PackagedModelPreservationAndroidFixtureTest#verifyPackagedModelPreservationOnly \
+            "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report"
+          adb logcat -d -v raw -s ShelfPreserveQA:I | tr -d '\r' > "$proof"
+          cat "$proof"
+          test "$(grep -Fxc 'OK (1 test)' "$report")" = 1
+          test "$(grep -Fxc 'INSTRUMENTATION_CODE: -1' "$report")" = 1
+          test "$(grep -Fxc 'INSTRUMENTATION_STATUS: class=com.shelfpulse.ai.nativebridge.PackagedModelPreservationAndroidFixtureTest' "$report")" = 2
+          test "$(grep -Fxc 'INSTRUMENTATION_STATUS: test=verifyPackagedModelPreservationOnly' "$report")" = 2
+          test "$(grep -Fxc 'INSTRUMENTATION_STATUS_CODE: 1' "$report")" = 1
+          test "$(grep -Fxc 'INSTRUMENTATION_STATUS_CODE: 0' "$report")" = 1
+          if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Short Msg:|INSTRUMENTATION_STATUS_CODE: -[1234]' "$report"; then exit 1; fi
+          for marker in BOOTSTRAP_UNMAPPED DIRECT_MANUAL_GUARD_NORMAL_AND_RETRY_NO_IO MISSING_PARTIAL_CHANGED_VERSION_PRESERVED COMPLETE_PAIR_AND_CROSS_VERSION_REUSE RETRY_MISSING_AND_COPY_FAILURE_PRESERVED CHANGED_BUNDLE_AND_CORRUPT_SLOT_PRESERVED_REPAIRED HELD_LOCK_DENIES_REAPER OWNED_ORPHAN_REAPED_UNKNOWN_PRESERVED RESIDUAL_FINAL_RECEIPT_REUSED COMPLETE_UNMAPPED_AND_ROOT_REMOVED; do
+            test "$(grep -Fxc "SHELFPULSE_PRESERVATION_ANDROID_$marker" "$proof")" = 1
+          done
+          ensure_offline
+          # Same disposable emulator/build, fresh model-free app per language.
+          # This is the actual diagnostic component with explicitly supplied
+          # test state, not weighted startup or real model activation.
+          adb shell wm size 480x960
+          adb shell wm density 160
+          adb shell input keyevent 82
+          for lang in en ar; do
+            adb shell am force-stop "$app"
+            adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
+            if [[ "$lang" == ar ]]; then scale=1.5; else scale=1.0; fi
+            adb shell settings put system font_scale "$scale"
+            adb shell cmd locale set-app-locales "$app" --user 0 --locales "$lang"
+            adb shell cmd locale get-app-locales "$app" --user 0 | tr -d '\r' | grep -F "are [$lang]"
+            ensure_offline
+            adb logcat -c
+            ui_report="$proof_root/ui-$lang.txt"
+            ui_proof="$proof_root/ui-$lang-proof.txt"
+            timeout 180 "$adb_bin" -s "$serial" shell -n am instrument -w -r \
+              -e fixtureLocale "$lang" \
+              -e class com.shelfpulse.ai.ModelDiagnosticActualComponentFixtureTest#persistentDiagnosticHasNoRetryAndTransientRetryIsTouchable \
+              "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$ui_report"
+            adb logcat -d -v raw -s ShelfPulseDiagnosticQA:I ShelfPulseDiagnosticDiag:I | tr -d '\r' > "$ui_proof"
+            cat "$ui_proof"
+            test "$(grep -Fxc 'OK (1 test)' "$ui_report")" = 1
+            test "$(grep -Fxc 'INSTRUMENTATION_CODE: -1' "$ui_report")" = 1
+            test "$(grep -Fxc 'INSTRUMENTATION_STATUS: class=com.shelfpulse.ai.ModelDiagnosticActualComponentFixtureTest' "$ui_report")" = 2
+            test "$(grep -Fxc 'INSTRUMENTATION_STATUS: test=persistentDiagnosticHasNoRetryAndTransientRetryIsTouchable' "$ui_report")" = 2
+            test "$(grep -Fxc 'INSTRUMENTATION_STATUS_CODE: 1' "$ui_report")" = 1
+            test "$(grep -Fxc 'INSTRUMENTATION_STATUS_CODE: 0' "$ui_report")" = 1
+            if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Short Msg:|INSTRUMENTATION_STATUS_CODE: -[1234]' "$ui_report"; then exit 1; fi
+            expected="$(printf '%s\n' "MODEL_DIAGNOSTIC_PERSISTENT_NO_RETRY $lang" "MODEL_DIAGNOSTIC_TRANSIENT_RETRY_TOUCH_ONCE $lang")"
+            test "$(grep '^MODEL_DIAGNOSTIC_' "$ui_proof")" = "$expected"
+            ensure_offline
+          done
+          kill "$pid"
+          wait "$pid" || true
+          trap - EXIT
+          echo SHELFPULSE_PRESERVATION_RUNTIME_ACTUAL_API35_X86_NO_MODELS_NO_UPLOAD
