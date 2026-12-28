@@ -24,6 +24,12 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -53,11 +59,11 @@ import com.shelfpulse.ai.ui.viewmodel.LiveScanViewModel
 import com.shelfpulse.ai.ui.viewmodel.SnapVerifyViewModel
 import com.shelfpulse.ai.ui.viewmodel.VideoAuditViewModel
 
-enum class NavigationTab(val titleRes: Int, val icon: ImageVector) {
-    SNAP_VERIFY(R.string.tab_snap_verify, Icons.Default.CameraAlt),
-    LIVE_SCAN(R.string.tab_live_scan, Icons.Default.Videocam),
-    VIDEO_AUDIT(R.string.tab_video_audit, Icons.Default.Movie),
-    HISTORY(R.string.tab_history, Icons.Default.History)
+enum class NavigationTab(val titleRes: Int, val compactTitleRes: Int, val icon: ImageVector) {
+    SNAP_VERIFY(R.string.tab_snap_verify, R.string.tab_snap_verify_compact, Icons.Default.CameraAlt),
+    LIVE_SCAN(R.string.tab_live_scan, R.string.tab_live_scan_compact, Icons.Default.Videocam),
+    VIDEO_AUDIT(R.string.tab_video_audit, R.string.tab_video_audit_compact, Icons.Default.Movie),
+    HISTORY(R.string.tab_history, R.string.tab_history_compact, Icons.Default.History)
 }
 
 /** Shared navigation/lifecycle gate; repeated reconciliation is idempotent
@@ -316,13 +322,28 @@ class MainActivity : AppCompatActivity() {
                             }
                         },
                         bottomBar = {
+                            val compactLabels = useCompactNavigationLabels(
+                                LocalConfiguration.current.screenWidthDp,
+                                LocalDensity.current.fontScale
+                            )
                             NavigationBar(
                                 containerColor = MaterialTheme.colorScheme.background,
                                 tonalElevation = 8.dp
                             ) {
                                 NavigationTab.values().forEach { tab ->
+                                    val fullTitle = stringResource(tab.titleRes)
+                                    val updateAvailable = tab == NavigationTab.HISTORY && updateStatus.phase ==
+                                        com.shelfpulse.ai.update.AppUpdater.Phase.AVAILABLE
+                                    // Compact visual names do not replace full accessible destination
+                                    // names. On an update, retain both the History name and notice.
+                                    val accessibleTitle = if (updateAvailable) {
+                                        "$fullTitle. ${stringResource(R.string.ota_banner)}"
+                                    } else fullTitle
                                     NavigationBarItem(
                                         selected = selectedTab == tab,
+                                        modifier = if (compactLabels) {
+                                            Modifier.semantics { contentDescription = accessibleTitle }
+                                        } else Modifier,
                                         onClick = {
                                             selectedTab = tab
                                             if (tab != NavigationTab.SNAP_VERIFY) photoPicker.invalidateDelivery()
@@ -331,14 +352,24 @@ class MainActivity : AppCompatActivity() {
                                             reconcileLiveAdmission(tab)
                                         },
                                         icon = {
-                                            if (tab == NavigationTab.HISTORY && updateStatus.phase ==
-                                                com.shelfpulse.ai.update.AppUpdater.Phase.AVAILABLE) {
+                                            if (updateAvailable) {
                                                 BadgedBox(badge = { Badge() }) {
-                                                    Icon(tab.icon, contentDescription = stringResource(R.string.ota_banner))
+                                                    Icon(tab.icon, contentDescription = if (compactLabels) null
+                                                        else stringResource(R.string.ota_banner))
                                                 }
-                                            } else Icon(tab.icon, contentDescription = stringResource(tab.titleRes))
+                                            } else Icon(tab.icon, contentDescription = if (compactLabels) null else fullTitle)
                                         },
-                                        label = { Text(stringResource(tab.titleRes)) },
+                                        label = {
+                                            if (compactLabels) {
+                                                Text(
+                                                    stringResource(tab.compactTitleRes),
+                                                    modifier = Modifier.clearAndSetSemantics {},
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            } else Text(fullTitle)
+                                        },
                                         colors = NavigationBarItemDefaults.colors(
                                             selectedIconColor = MaterialTheme.colorScheme.onPrimary,
                                             indicatorColor = MaterialTheme.colorScheme.primary

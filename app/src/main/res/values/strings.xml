@@ -4,6 +4,10 @@
     <string name="tab_live_scan">Live Scan</string>
     <string name="tab_video_audit">Video Audit</string>
     <string name="tab_history">History</string>
+    <string name="tab_snap_verify_compact">Snap</string>
+    <string name="tab_live_scan_compact">Live</string>
+    <string name="tab_video_audit_compact">Video</string>
+    <string name="tab_history_compact">Log</string>
 
     <!-- Snap & Verify -->
     <string name="snap_title">Snap &amp; Verify Mode</string>
