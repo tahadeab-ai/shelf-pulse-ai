@@ -123,15 +123,29 @@ class SnapVerifyViewModel(
     internal fun captureModelEpoch(): Long? = nativeEngine.detectorEpoch()
     internal fun captureTicket(): Long? = if (manualOnly) _uiState.value.generation else captureModelEpoch()
     private val pickerAdmission = PickerAdmission()
+    private val _pickerOutstanding = MutableStateFlow<String?>(null)
+    internal val pickerOutstanding = _pickerOutstanding.asStateFlow()
 
     @MainThread
-    internal fun beginPicker(): Boolean = pickerAdmission.begin(captureTicket(), _uiState.value.generation)
+    internal fun pendingPickerId(): String? = pickerAdmission.outstandingId
 
     @MainThread
-    internal fun consumePicker(): Long? = pickerAdmission.consume(captureTicket(), _uiState.value.generation)
+    internal fun beginPicker(): Boolean =
+        pickerAdmission.begin(captureTicket(), _uiState.value.generation).also {
+            _pickerOutstanding.value = pickerAdmission.outstandingId
+        }
 
     @MainThread
-    internal fun cancelPicker() = pickerAdmission.cancel()
+    internal fun consumePicker(expectedId: String?): Long? =
+        pickerAdmission.consume(captureTicket(), _uiState.value.generation, expectedId).also {
+            _pickerOutstanding.value = pickerAdmission.outstandingId
+        }
+
+    @MainThread
+    internal fun cancelPicker(expectedId: String?) {
+        pickerAdmission.cancel(expectedId)
+        _pickerOutstanding.value = pickerAdmission.outstandingId
+    }
 
     @MainThread
     fun setScanMode(mode: ScanMode) {

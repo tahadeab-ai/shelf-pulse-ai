@@ -6,18 +6,23 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import android.util.Log
+import androidx.annotation.WorkerThread
 import androidx.exifinterface.media.ExifInterface
+import kotlinx.coroutines.CancellationException
 
 object ImageImportHelper {
     private const val TAG = "ImageImportHelper"
 
     /**
-     * Loads a high-resolution gallery photo from [uri], applying correct EXIF rotation
-     * and strictly capping the longest dimension to [maxDimension] (default 2048px)
-     * to ensure optimal SAHI 2x2 tiling performance with zero OOM risk.
+     * Worker-only provider I/O and image decoding. Applies the existing EXIF
+     * transforms and caps the final longest side; this is not a guarantee of
+     * bounded provider latency, encoded bytes, or zero memory pressure.
      */
+    @WorkerThread
     fun loadCappedBitmap(context: Context, uri: Uri, maxDimension: Int = 2048): Bitmap? {
-        return try {
+        var owned: Bitmap? = null
+        try {
+            require(maxDimension > 0)
             // 1. Read EXIF Orientation
             var orientation = ExifInterface.ORIENTATION_NORMAL
             context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -38,28 +43,27 @@ object ImageImportHelper {
 
             val rawW = boundsOptions.outWidth
             val rawH = boundsOptions.outHeight
-            if (rawW <= 0 || rawH <= 0) {
-                Log.e(TAG, "Failed to decode bitmap bounds: w=$rawW, h=$rawH")
-                return null
-            }
+            if (rawW <= 0 || rawH <= 0) return null
 
-            // 3. Compute inSampleSize power-of-2 sub-sampling
+            // 3. Preserve the existing power-of-two sampling policy.
             var inSampleSize = 1
             val maxRawSide = maxOf(rawW, rawH)
-            while ((maxRawSide / (inSampleSize * 2)) >= maxDimension) {
+            while (inSampleSize <= Int.MAX_VALUE / 2 &&
+                maxRawSide.toLong() / (inSampleSize.toLong() * 2) >= maxDimension) {
                 inSampleSize *= 2
             }
-
             val decodeOptions = BitmapFactory.Options().apply {
                 this.inSampleSize = inSampleSize
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
 
-            val sampledBitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOptions)
+            // Assign ownership before the stream closes: if close throws,
+            // the decoded photo is still reclaimed by the finally below.
+            val sampled = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOptions).also { owned = it }
             } ?: return null
 
-            // 4. Apply EXIF transformation matrix
+            // 4. Apply the existing EXIF transformation matrix
             val matrix = Matrix()
             when (orientation) {
                 ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
@@ -69,39 +73,39 @@ object ImageImportHelper {
                 ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
             }
 
-            val orientedBitmap = if (!matrix.isIdentity) {
-                val rotated = Bitmap.createBitmap(
-                    sampledBitmap, 0, 0,
-                    sampledBitmap.width, sampledBitmap.height,
-                    matrix, true
-                )
-                if (rotated != sampledBitmap) {
-                    sampledBitmap.recycle()
-                }
-                rotated
-            } else {
-                sampledBitmap
-            }
+            val oriented = if (!matrix.isIdentity) {
+                Bitmap.createBitmap(sampled, 0, 0, sampled.width, sampled.height, matrix, true)
+                    .also { rotated ->
+                        if (rotated !== sampled) {
+                            owned = rotated
+                            sampled.recycle()
+                        }
+                    }
+            } else sampled
 
-            // 5. Final dimension cap to maxDimension (2048px)
-            val orientedMax = maxOf(orientedBitmap.width, orientedBitmap.height)
-            if (orientedMax > maxDimension) {
-                val scale = maxDimension.toFloat() / orientedMax
-                val targetW = (orientedBitmap.width * scale).toInt().coerceAtLeast(1)
-                val targetH = (orientedBitmap.height * scale).toInt().coerceAtLeast(1)
-                val finalBitmap = Bitmap.createScaledBitmap(orientedBitmap, targetW, targetH, true)
-                if (finalBitmap != orientedBitmap) {
-                    orientedBitmap.recycle()
+            // 5. Final dimension cap
+            val longest = maxOf(oriented.width, oriented.height)
+            val result = if (longest > maxDimension) {
+                val scale = maxDimension.toFloat() / longest
+                val targetW = (oriented.width * scale).toInt().coerceAtLeast(1)
+                val targetH = (oriented.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(oriented, targetW, targetH, true).also { scaled ->
+                    if (scaled !== oriented) {
+                        owned = scaled
+                        oriented.recycle()
+                    }
                 }
-                Log.i(TAG, "Imported gallery photo capped: ${finalBitmap.width}x${finalBitmap.height} (from ${rawW}x${rawH})")
-                finalBitmap
-            } else {
-                Log.i(TAG, "Imported gallery photo: ${orientedBitmap.width}x${orientedBitmap.height} (from ${rawW}x${rawH})")
-                orientedBitmap
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error importing bitmap from uri: $uri", e)
-            null
+            } else oriented
+            owned = null // transfer only the successful final result
+            return result
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // No selected URI, path, dimensions or provider exception details.
+            Log.w(TAG, "Gallery photo unavailable")
+            return null
+        } finally {
+            owned?.recycle()
         }
     }
 }

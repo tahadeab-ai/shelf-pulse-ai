@@ -4,19 +4,21 @@ package com.shelfpulse.ai.ui.viewmodel
  * not a process restart. Returning a URI never grants a new model epoch.
  */
 internal class PickerAdmission {
-    private data class Ticket(val epoch: Long, val generation: Long)
+    private data class Ticket(val id: String, val epoch: Long, val generation: Long)
     private var pending: Ticket? = null
+    val outstandingId: String? get() = pending?.id
 
     fun begin(epoch: Long?, generation: Long): Boolean {
-        if (epoch == null) return false
-        val next = Ticket(epoch, generation)
-        if (pending == next) return false
-        pending = next
+        // A changed draft does not complete a physical ActivityResult launch.
+        // Do not replace its ticket while an older callback can still arrive.
+        if (epoch == null || pending != null) return false
+        pending = Ticket(java.util.UUID.randomUUID().toString(), epoch, generation)
         return true
     }
 
-    fun consume(epoch: Long?, generation: Long): Long? {
+    fun consume(epoch: Long?, generation: Long, expectedId: String? = outstandingId): Long? {
         val ticket = pending ?: return null
+        if (ticket.id != expectedId) return null
         pending = null
         return ticket.epoch.takeIf { it == epoch && ticket.generation == generation }
     }
@@ -34,5 +36,7 @@ internal class PickerAdmission {
         }
     }
 
-    fun cancel() { pending = null }
+    fun cancel(expectedId: String? = outstandingId) {
+        if (pending?.id == expectedId) pending = null
+    }
 }
