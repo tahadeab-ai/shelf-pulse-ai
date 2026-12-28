@@ -1109,8 +1109,8 @@ fun SnapVerifyScreen(
                         )
                     }
 
-                    // Reset Zoom Button (appears when zoomed in)
-                    if (scale > 1.05f) {
+                    // Preserve the existing overlay for the normal review layout.
+                    if (!expandedManualReview && scale > 1.05f) {
                         Surface(
                             color = Slate900.copy(alpha = 0.85f),
                             shape = RoundedCornerShape(16.dp),
@@ -1146,6 +1146,33 @@ fun SnapVerifyScreen(
                     }
                 }
 
+                }
+
+                // Reserve an adjacent reset control in the scrollable layout without
+                // obscuring the evidence image or changing its position when zooming.
+                if (expandedManualReview) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(
+                            onClick = {
+                                scale = 1f
+                                offsetX = 0f
+                                offsetY = 0f
+                            },
+                            enabled = scale > 1f,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ZoomOutMap,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.btn_reset_zoom))
+                        }
+                    }
                 }
 
                 if (uiState.committedEarlierSnapshot || uiState.saveFailed || uiState.saveOutcomeUncertain) {
