@@ -6,9 +6,19 @@ plugins {
     alias(libs.plugins.room)
 }
 
+val shelfPulseRoomMigrationFixture = providers.gradleProperty("shelfpulseRoomMigrationFixture").map { it == "true" }.orElse(false)
 val modelFreeBuild = providers.gradleProperty("modelFree").orNull == "true"
 
+require(!shelfPulseRoomMigrationFixture.get() ||
+    (modelFreeBuild && gradle.startParameter.taskNames == listOf(":app:assembleDebug", ":app:assembleDebugAndroidTest"))) {
+    "Room migration fixture is allowed only for the model-free debug instrumentation assemble tasks"
+}
+
 android {
+    if (shelfPulseRoomMigrationFixture.get()) {
+        sourceSets.getByName("androidTest").java.srcDir("src/cloudRoomMigrationTest/java")
+        sourceSets.getByName("androidTest").assets.srcDir("schemas")
+    }
     namespace = "com.shelfpulse.ai"
     compileSdk = 35
     ndkVersion = "30.0.16248370"
@@ -26,7 +36,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
-            abiFilters.add("arm64-v8a")
+            abiFilters.add(if (shelfPulseRoomMigrationFixture.get()) "x86_64" else "arm64-v8a")
         }
 
         externalNativeBuild {
@@ -59,6 +69,7 @@ android {
             )
         }
         debug {
+            if (shelfPulseRoomMigrationFixture.get()) applicationIdSuffix = ".emulator"
             isDebuggable = true
         }
     }
@@ -85,6 +96,7 @@ android {
     }
 
     packaging {
+        if (shelfPulseRoomMigrationFixture.get()) jniLibs.useLegacyPackaging = true
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -102,6 +114,11 @@ room {
 }
 
 dependencies {
+    if (shelfPulseRoomMigrationFixture.get()) {
+        androidTestImplementation("androidx.test.ext:junit:1.2.1")
+        androidTestImplementation("androidx.test:runner:1.6.2")
+        androidTestImplementation("androidx.room:room-testing:2.6.1")
+    }
     // Core & Lifecycle
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
