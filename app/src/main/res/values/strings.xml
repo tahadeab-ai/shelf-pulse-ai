@@ -156,7 +156,9 @@
 
     <!-- Diagnostics -->
     <string name="model_missing_title">Model files unavailable</string>
-    <string name="model_missing_msg">The offline model files could not be prepared. Retry initialization. If the problem continues, reinstall a verified build.</string>
+    <string name="model_missing_msg">The offline model files could not be prepared. Check free storage and retry. If the problem continues, back up your inventory in History and contact the developer about a verified compatible update. Do not uninstall or clear app data.</string>
+    <string name="model_repair_slots_title">Model cache repair unavailable</string>
+    <string name="model_repair_slots_msg">No safe repair slots remain for this bundled model. This check has not deleted your existing model files or inventory. Do not uninstall or clear app data. Back up your inventory in History and contact the developer about a verified compatible update with a new model bundle.</string>
     <!-- Store Summary Bar & Bulk Export -->
     <string name="summary_sessions">%1$d Sessions</string>
     <string name="summary_total_units">%1$d Units</string>

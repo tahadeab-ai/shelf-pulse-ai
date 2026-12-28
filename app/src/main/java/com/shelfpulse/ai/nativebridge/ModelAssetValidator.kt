@@ -5,11 +5,14 @@ import android.os.Build
 import android.util.Log
 import com.shelfpulse.ai.BuildConfig
 
+enum class ModelAssetFailure { REPAIR_SLOTS_EXHAUSTED }
+
 data class ModelStatus(
     val isReady: Boolean,
     val paramPath: String? = null,
     val binPath: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val failure: ModelAssetFailure? = null
 )
 
 object ModelAssetValidator {
@@ -42,6 +45,10 @@ object ModelAssetValidator {
                 paramPath = pair.param.toString(),
                 binPath = pair.bin.toString()
             )
+        } catch (_: PackagedModelCache.RepairSlotsExhausted) {
+            Log.w(TAG, "Bundled model repair slots exhausted")
+            ModelStatus(isReady = false, errorMessage = "Bundled model repair slots exhausted",
+                failure = ModelAssetFailure.REPAIR_SLOTS_EXHAUSTED)
         } catch (_: Exception) {
             // Never fall back to a legacy local model or expose a path/error detail.
             Log.w(TAG, "Bundled model pair unavailable")

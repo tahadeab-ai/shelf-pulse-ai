@@ -8,7 +8,12 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
 import java.nio.file.Path
 
 class PackagedModelCacheTest {
@@ -161,7 +166,12 @@ class PackagedModelCacheTest {
         Files.write(repaired.param, damaged)
         val third = prepare(root, 16)
         Files.write(third.param, damaged)
-        expectFailure { prepare(root, 16) }
+        try {
+            prepare(root, 16)
+            fail("Expected typed repair-slot exhaustion")
+        } catch (_: PackagedModelCache.RepairSlotsExhausted) {
+            // Expected safe terminal condition, without deleting occupied slots.
+        }
         assertArrayEquals(damaged, Files.readAllBytes(first.param))
         assertArrayEquals(damaged, Files.readAllBytes(repaired.param))
         assertArrayEquals(damaged, Files.readAllBytes(third.param))
@@ -213,5 +223,196 @@ class PackagedModelCacheTest {
         assertArrayEquals(foreign, Files.readAllBytes(sentinel))
         assertArrayEquals(bundledParam, Files.readAllBytes(first.param))
         assertLegacy(root)
+    }
+
+    private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
+        .joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+
+    private fun stageName(n: Int) = "stage-00000000-0000-0000-0000-${n.toString().padStart(12, '0')}"
+    private fun markerBytes(name: String, param: ByteArray = bundledParam): ByteArray =
+        ("SHELFPULSE_PACKAGED_STAGE_V1\n" + name + "\n" + sha(param) + "\n" + sha(bundledBin) + "\n")
+            .toByteArray(Charsets.US_ASCII)
+
+    private fun cacheRoot(root: Path) = Files.createDirectory(root.resolve("packaged_ncnn_v1"))
+    private fun abandoned(cache: Path, n: Int): Path =
+        Files.createDirectory(cache.resolve(stageName(n))).also {
+            Files.write(it.resolve("stage-owner.txt"), markerBytes(stageName(n)))
+            // A process may have stopped before the second file completed.
+            Files.write(it.resolve("model.ncnn.param"), byteArrayOf(7))
+        }
+
+    @Test
+    fun reapsOnlyMatchingOwnedStageAndRetainsUnknownOrMismatchedReceipt() {
+        val root = files()
+        val cache = cacheRoot(root)
+        val owned = abandoned(cache, 1)
+        val markerless = Files.createDirectory(cache.resolve(stageName(2)))
+        Files.write(markerless.resolve("model.ncnn.param"), byteArrayOf(29))
+        val mismatched = Files.createDirectory(cache.resolve(stageName(3)))
+        Files.write(mismatched.resolve("stage-owner.txt"), markerBytes(stageName(4)))
+        Files.write(mismatched.resolve("model.ncnn.bin"), byteArrayOf(30))
+        val foreign = Files.createDirectory(cache.resolve("stage-old"))
+        Files.write(foreign.resolve("foreign.txt"), byteArrayOf(31))
+        val pair = prepare(root)
+        assertTrue(Files.notExists(owned))
+        assertArrayEquals(byteArrayOf(29), Files.readAllBytes(markerless.resolve("model.ncnn.param")))
+        assertArrayEquals(byteArrayOf(30), Files.readAllBytes(mismatched.resolve("model.ncnn.bin")))
+        assertArrayEquals(markerBytes(stageName(4)), Files.readAllBytes(mismatched.resolve("stage-owner.txt")))
+        assertArrayEquals(byteArrayOf(31), Files.readAllBytes(foreign.resolve("foreign.txt")))
+        assertArrayEquals(bundledParam, Files.readAllBytes(pair.param))
+        assertLegacy(root)
+    }
+
+    @Test
+    fun activeSeparateChannelLockPreventsReaperUntilReleased() {
+        val root = files()
+        val cache = cacheRoot(root)
+        val owned = abandoned(cache, 5)
+        FileChannel.open(cache.resolve(".packaged-cache.lock"), StandardOpenOption.CREATE_NEW,
+            StandardOpenOption.WRITE).use { channel ->
+            val lock = checkNotNull(channel.tryLock())
+            try {
+                expectFailure { prepare(root) }
+                assertTrue(lock.isValid)
+                assertArrayEquals(byteArrayOf(7), Files.readAllBytes(owned.resolve("model.ncnn.param")))
+                assertArrayEquals(markerBytes(stageName(5)), Files.readAllBytes(owned.resolve("stage-owner.txt")))
+            } finally {
+                lock.release()
+            }
+        }
+        prepare(root)
+        assertTrue(Files.notExists(owned))
+        assertLegacy(root)
+    }
+
+    @Test
+    fun reentrantExtractionCannotOpenSecondLockOrReapLiveMarkedStage() {
+        val root = files()
+        var paramOpens = 0
+        val pair = PackagedModelCache.prepare(root, 15, {
+            paramOpens++
+            if (paramOpens == 2) {
+                val cache = root.resolve("packaged_ncnn_v1")
+                val live = Files.newDirectoryStream(cache, "stage-*").use { it.single() }
+                assertArrayEquals(markerBytes(live.fileName.toString()), Files.readAllBytes(live.resolve("stage-owner.txt")))
+                expectFailure { prepare(root) }
+                assertTrue(Files.isDirectory(live))
+                assertArrayEquals(markerBytes(live.fileName.toString()), Files.readAllBytes(live.resolve("stage-owner.txt")))
+            }
+            ByteArrayInputStream(bundledParam)
+        }, { ByteArrayInputStream(bundledBin) })
+        assertEquals(2, paramOpens)
+        assertArrayEquals(bundledParam, Files.readAllBytes(pair.param))
+        assertEquals(0, stageCount(root))
+        assertLegacy(root)
+    }
+
+    @Test
+    fun matchingReceiptWithForeignLeafFailsClosedWithoutDeletingAnyStageFiles() {
+        val root = files()
+        val owned = abandoned(cacheRoot(root), 6)
+        val foreign = owned.resolve("foreign.txt")
+        Files.write(foreign, byteArrayOf(19))
+        expectFailure { prepare(root) }
+        assertArrayEquals(byteArrayOf(19), Files.readAllBytes(foreign))
+        assertArrayEquals(byteArrayOf(7), Files.readAllBytes(owned.resolve("model.ncnn.param")))
+        assertArrayEquals(markerBytes(stageName(6)), Files.readAllBytes(owned.resolve("stage-owner.txt")))
+        assertLegacy(root)
+    }
+
+    @Test
+    fun reaperNeverFollowsStageOrLeafSymlink() {
+        val root = files()
+        val cache = cacheRoot(root)
+        val foreign = root.resolve("models")
+        val linkedStage = cache.resolve(stageName(7))
+        val owned = abandoned(cache, 8)
+        val linkedLeaf = owned.resolve("model.ncnn.bin")
+        try {
+            Files.createSymbolicLink(linkedStage, foreign)
+            Files.createSymbolicLink(linkedLeaf, foreign.resolve("model.ncnn.bin"))
+        } catch (unsupported: UnsupportedOperationException) {
+            assumeNoException(unsupported)
+        } catch (unavailable: java.nio.file.FileSystemException) {
+            assumeNoException(unavailable)
+        }
+        expectFailure { prepare(root) }
+        assertTrue(Files.isSymbolicLink(linkedStage))
+        assertTrue(Files.isSymbolicLink(linkedLeaf))
+        assertArrayEquals(byteArrayOf(7), Files.readAllBytes(owned.resolve("model.ncnn.param")))
+        assertArrayEquals(markerBytes(stageName(8)), Files.readAllBytes(owned.resolve("stage-owner.txt")))
+        assertLegacy(root)
+    }
+
+    @Test
+    fun residualFinalReceiptIsRetainedAndRequiresBothCurrentBundleHashes() {
+        val root = files()
+        val first = prepare(root)
+        val receipt = first.param.parent.resolve("stage-owner.txt")
+        val matching = markerBytes(stageName(9))
+        Files.write(receipt, matching)
+        assertEquals(first, prepare(root, 16))
+        assertArrayEquals(matching, Files.readAllBytes(receipt))
+        val wrong = markerBytes(stageName(9), byteArrayOf(8))
+        Files.write(receipt, wrong)
+        val repair = prepare(root, 16)
+        assertNotEquals(first.param.parent, repair.param.parent)
+        assertArrayEquals(wrong, Files.readAllBytes(receipt))
+        assertArrayEquals(bundledParam, Files.readAllBytes(first.param))
+        assertLegacy(root)
+    }
+
+    @Test
+    fun boundedRootEnumerationRejectsBeforeAnyAbandonedDeletion() {
+        val root = files()
+        val cache = cacheRoot(root)
+        val owned = abandoned(cache, 10)
+        for (i in 0 until 256) Files.createFile(cache.resolve("unowned-$i"))
+        expectFailure { prepare(root) }
+        assertArrayEquals(byteArrayOf(7), Files.readAllBytes(owned.resolve("model.ncnn.param")))
+        assertArrayEquals(markerBytes(stageName(10)), Files.readAllBytes(owned.resolve("stage-owner.txt")))
+        assertLegacy(root)
+    }
+
+    @Test
+    fun slotProbeDistinguishesInitialAbsenceFromIndeterminateIoAndDeterministicMismatch() {
+        val root = files()
+        val attrs = Files.readAttributes(root, BasicFileAttributes::class.java)
+        assertEquals(PackagedModelCache.SlotState.ABSENT, PackagedModelCache.probeSlot(
+            { throw NoSuchFileException("synthetic absent") }, { throw AssertionError("absent slot verified") }))
+        assertEquals(PackagedModelCache.SlotState.INDETERMINATE, PackagedModelCache.probeSlot(
+            { throw IOException("synthetic attribute lookup failure") }, { throw AssertionError("unknown slot verified") }))
+        assertEquals(PackagedModelCache.SlotState.INDETERMINATE, PackagedModelCache.probeSlot(
+            { attrs }, { throw IOException("synthetic read failure") }))
+        assertEquals(PackagedModelCache.SlotState.INDETERMINATE, PackagedModelCache.probeSlot(
+            { attrs }, { throw NoSuchFileException("synthetic disappearance after initial presence") }))
+        assertEquals(PackagedModelCache.SlotState.OCCUPIED_INVALID, PackagedModelCache.probeSlot({ attrs }, { false }))
+        assertEquals(PackagedModelCache.SlotState.VERIFIED, PackagedModelCache.probeSlot({ attrs }, { true }))
+    }
+
+    @Test
+    fun slotSelectionPrefersVerifiedOrSafeAbsentAndNeverMakesIndeterminatePersistent() {
+        val verified = PackagedModelCache.SlotState.VERIFIED
+        val absent = PackagedModelCache.SlotState.ABSENT
+        val invalid = PackagedModelCache.SlotState.OCCUPIED_INVALID
+        val unknown = PackagedModelCache.SlotState.INDETERMINATE
+        fun select(vararg states: PackagedModelCache.SlotState) =
+            PackagedModelCache.selectSlot { states[it] }
+        assertEquals(PackagedModelCache.SlotSelection(2, true), select(absent, unknown, verified))
+        assertEquals(PackagedModelCache.SlotSelection(1, false), select(unknown, absent, invalid))
+        try {
+            select(invalid, unknown, invalid)
+            fail("Expected retryable indeterminate slot")
+        } catch (_: PackagedModelCache.RepairSlotsExhausted) {
+            fail("Indeterminate I/O must not become persistent exhaustion")
+        } catch (expected: IllegalStateException) {
+            assertEquals("Packaged cache verification incomplete", expected.message)
+        }
+        try {
+            select(invalid, invalid, invalid)
+            fail("Expected typed deterministic exhaustion")
+        } catch (_: PackagedModelCache.RepairSlotsExhausted) {
+            // Only the all affirmatively invalid case is persistent.
+        }
     }
 }

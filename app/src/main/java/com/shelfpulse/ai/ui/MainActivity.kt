@@ -363,17 +363,26 @@ class MainActivity : AppCompatActivity() {
                                                 when (modelResult) {
                                                     null -> R.string.model_loading
                                                     ModelStartupResult.ASSETS_UNAVAILABLE -> R.string.model_missing_title
+                                                    ModelStartupResult.REPAIR_SLOTS_EXHAUSTED -> R.string.model_repair_slots_title
                                                     else -> R.string.model_init_failed_title
                                                 }
                                             ),
                                             modifier = Modifier.weight(1f)
                                         )
-                                        if (modelResult != null) {
+                                        if (modelResult == ModelStartupResult.READY || modelResult?.canRetry == true) {
                                             TextButton(onClick = {
                                                 modelResult = null
                                                 startupAttempt++
                                             }) { Text(stringResource(R.string.model_retry)) }
                                         }
+                                    }
+                                    if (modelResult == ModelStartupResult.REPAIR_SLOTS_EXHAUSTED) {
+                                        Text(
+                                            stringResource(R.string.model_repair_slots_msg),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                        )
                                     }
                                     Box(Modifier.weight(1f)) {
                                         if (selectedTab == NavigationTab.SNAP_VERIFY) {
@@ -383,6 +392,10 @@ class MainActivity : AppCompatActivity() {
                                         } else VideoAuditScreen(videoAuditViewModel, allowNewScan = false)
                                     }
                                 }
+                                !scanReady && modelResult == ModelStartupResult.REPAIR_SLOTS_EXHAUSTED -> ModelDiagnosticScreen(
+                                    result = ModelStartupResult.REPAIR_SLOTS_EXHAUSTED,
+                                    onRetry = { }
+                                )
                                 !hasCameraPermission -> CameraPermissionFallback(onGrant = {
                                     permissionLauncher.launch(Manifest.permission.CAMERA)
                                 })
@@ -398,7 +411,8 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 }
                                 !scanReady -> ModelDiagnosticScreen(
-                                    initializationFailed = modelResult != ModelStartupResult.ASSETS_UNAVAILABLE,
+                                    result = modelResult?.takeUnless { it == ModelStartupResult.READY }
+                                        ?: ModelStartupResult.NATIVE_INIT_FAILED,
                                     onRetry = {
                                         modelResult = null
                                         startupAttempt++
