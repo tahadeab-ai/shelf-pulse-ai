@@ -319,6 +319,11 @@
     <string name="history_items_with_depth">%1$d عنصر (%2$d×%3$d)</string>
     <string name="manual_photo_title">مراجعة الصورة يدوياً • بدون ذكاء اصطناعي</string>
     <string name="manual_photo_instructions">ضع علامة على كل واجهة مرئية بنفسك. لم يُشغّل نموذج، وصفر علامات ليس نتيجة ذكاء اصطناعي.</string>
+    <string name="manual_marker_add">إضافة علامات</string>
+    <string name="manual_marker_review">مراجعة العلامات</string>
+    <string name="manual_marker_add_help">اضغط على كل واجهة لإضافة علامة، حتى بجوار علامة أخرى. لا تُضاف النقطة نفسها مرتين.</string>
+    <string name="manual_marker_review_help">اضغط على علامة لاستبعادها أو استعادتها. الضغط على مساحة فارغة لا يضيف علامة.</string>
+    <string name="manual_marker_duplicate">هذه النقطة محددة بالفعل. اضغط على نقطة مختلفة أو استخدم مراجعة العلامات.</string>
     <string name="manual_products_marked">علامات يدوية</string>
     <string name="manual_confirm_title">تأكيد العد اليدوي</string>
     <string name="manual_confirm_body">أكد العد بنفسك، بما في ذلك الصفر. هذا جرد يدوي محلي بدون استدلال أو مزامنة تلقائية.</string>

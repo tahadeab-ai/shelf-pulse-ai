@@ -20,6 +20,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shelfpulse.ai.domain.model.DetectionResult
+import com.shelfpulse.ai.domain.model.ManualMarkerMode
+import com.shelfpulse.ai.domain.model.ManualMarkerTap
+import com.shelfpulse.ai.domain.model.routeManualMarkerTap
 import com.shelfpulse.ai.ui.theme.*
 
 @OptIn(ExperimentalTextApi::class)
@@ -33,7 +36,10 @@ fun InteractiveBoundingBoxCanvas(
     selectedBoxIndex: Int? = null,
     onTapBox: (index: Int) -> Unit = {},
     onTapEmptyArea: (imgX: Float, imgY: Float) -> Unit = { _, _ -> },
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    manualMarkerMode: ManualMarkerMode? = null,
+    manualDraftIdentity: Long? = null,
+    onManualDuplicateTap: () -> Unit = {}
 ) {
     val textMeasurer = rememberTextMeasurer()
 
@@ -42,7 +48,7 @@ fun InteractiveBoundingBoxCanvas(
             .fillMaxSize()
             .then(
                 if (isInteractive) {
-                    Modifier.pointerInput(detections, frameWidth, frameHeight) {
+                    Modifier.pointerInput(detections, frameWidth, frameHeight, manualMarkerMode, manualDraftIdentity) {
                         detectTapGestures { tapOffset ->
                             if (frameWidth <= 0 || frameHeight <= 0) return@detectTapGestures
 
@@ -60,6 +66,15 @@ fun InteractiveBoundingBoxCanvas(
                             ) ?: return@detectTapGestures
 
                             val (imgX, imgY) = normTap
+                            if (manualMarkerMode != null) {
+                                when (val action = routeManualMarkerTap(manualMarkerMode, detections, imgX, imgY, frameWidth, frameHeight)) {
+                                    ManualMarkerTap.Add -> onTapEmptyArea(imgX, imgY)
+                                    ManualMarkerTap.AlreadyMarked -> onManualDuplicateTap()
+                                    is ManualMarkerTap.Toggle -> onTapBox(action.index)
+                                    ManualMarkerTap.Ignore -> Unit
+                                }
+                                return@detectTapGestures
+                            }
 
                             // Check if tapped inside an existing box (reverse order for top-most)
                             var hitIndex = -1
