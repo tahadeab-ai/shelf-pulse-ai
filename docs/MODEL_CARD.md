@@ -45,17 +45,8 @@ The historical GitHub Release tagged `models-v1.1.0` lists these files; their av
 - `model.ncnn.param`: Network topology and layer definitions (~24 KB)
 - `model.ncnn.bin`: Quantized FP16 weights (~5.8 MB)
 
-### Automated Download
-To populate model weights for local building and testing:
-```bash
-# Unix / macOS / Linux / CI
-chmod +x scripts/fetch_models.sh
-./scripts/fetch_models.sh
-
-# Windows PowerShell
-.\scripts\fetch_models.ps1
-```
-The script places weights into `app/src/main/assets/models/model.ncnn.{param,bin}`.
+### Historical fetching scripts (not current CI or distribution instructions)
+The legacy scripts `scripts/fetch_models.sh` and `scripts/fetch_models.ps1` were used to populate `app/src/main/assets/models/model.ncnn.{param,bin}` for weighted development. Their fallback is an Ultralytics default model, not the qualified identity of the historical retail detector. They are retained as historical research tooling, not a recommendation to download, bundle, or redistribute either model. Establish explicit authorization and applicable upstream rights before any separately reviewed local research use. Current Android CI and release preflight require absence of model assets, never invoke these fetchers or their fallback, and produce only a verified unsigned full-source compile with no bundled weights. The published manual-only prerelease neither fetches nor runs a detector.
 
 ---
 
@@ -125,7 +116,7 @@ For upgrading weights or tailoring to custom retail SKUs, the repository include
 
 ## Current-source verification scope
 
-The [v2.5.0 appearance gallery manifest](assets/screenshots/v2.5.0/manifest.json) records exact debug x86_64 emulator model-asset hashes (`model.ncnn.param` SHA-256 `de23d8459a0e0b280b33a2ff4e68758f8daa3563960f355cdf6a362908ab53d1`, `model.ncnn.bin` SHA-256 `18e0f8d1fc7e4835796ad6c0c38da990adf109c6bd5f7b9f75a41012da9ad394`). Synthetic Snap and four-sample Video smoke tests verified functional inference, not positive detection accuracy or provenance. See the [README evaluation](../README.md#evaluation-and-historical-measurements) for actual public-image picker results and limits. No replacement model has been qualified for this source.
+The [v2.5.0 appearance gallery manifest](assets/screenshots/v2.5.0/manifest.json) records exact debug x86_64 emulator model-asset hashes (`model.ncnn.param` SHA-256 `de23d8459a0e0b280b33a2ff4e68758f8daa3563960f355cdf6a362908ab53d1`, `model.ncnn.bin` SHA-256 `18e0f8d1fc7e4835796ad6c0c38da990adf109c6bd5f7b9f75a41012da9ad394`). Synthetic Snap and four-sample Video smoke tests verified functional inference, not positive detection accuracy or provenance. See the [README evaluation](../README.md#evaluation--benchmarks) for actual public-image picker results and limits. No replacement model has been qualified for this source.
 
 ## Known Limitations & Mitigation
 

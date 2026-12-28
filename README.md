@@ -8,7 +8,7 @@
 [![App source license](https://img.shields.io/badge/App_source-Apache_2.0-blue.svg?style=flat-square)](LICENSE)
 [![Hugging Face Model](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Model-yellow)](https://huggingface.co/tahadhiab/shelf-pulse-ai)
 [![Platform](https://img.shields.io/badge/Platform-Android_8.0+_(API_26+)-brightgreen.svg)](https://developer.android.com)
-[![NDK](https://img.shields.io/badge/NDK-r27_C++17-orange.svg)](https://developer.android.com/ndk)
+[![NDK](https://img.shields.io/badge/NDK-30.0.16248370_C++17-orange.svg)](https://developer.android.com/ndk)
 
 > **Experimental counting.** In [two emulator smoke tests](docs/BENCHMARKS.md), the detector counted 0 detergent facings where reviewers counted 2, and 10 maple syrup facings where reviewers counted 8. Check counts manually before saving.
 >
