@@ -667,22 +667,39 @@ fun SnapVerifyScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        // Row 1: Mode Toggle & Language Switcher
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (manualOnly) Text(stringResource(R.string.manual_photo_title),
-                                color = Color(palette.page.foreground), fontWeight = FontWeight.Bold)
-                            else SegmentedModeToggle(
-                                currentMode = uiState.scanMode,
-                                onModeSelected = { if (allowNewScan) viewModel.setScanMode(it) },
-                                enabled = allowNewScan,
-                                adaptive = true
+                        // Expanded manual review has a finite-width, stacked header layout.
+                        // A first unweighted title in a narrow Row can starve the language
+                        // control when font scale grows. Keep both fully measurable.
+                        if (expandedManualReview) {
+                            Text(
+                                stringResource(R.string.manual_photo_title),
+                                modifier = Modifier.fillMaxWidth(),
+                                color = Color(palette.page.foreground),
+                                fontWeight = FontWeight.Bold
                             )
+                            LanguageSwitcherTopBarButton(
+                                modifier = Modifier.align(Alignment.Start)
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                                useAdaptivePalette = true
+                            )
+                        } else {
+                            // Row 1: Mode Toggle & Language Switcher
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (manualOnly) Text(stringResource(R.string.manual_photo_title),
+                                    color = Color(palette.page.foreground), fontWeight = FontWeight.Bold)
+                                else SegmentedModeToggle(
+                                    currentMode = uiState.scanMode,
+                                    onModeSelected = { if (allowNewScan) viewModel.setScanMode(it) },
+                                    enabled = allowNewScan,
+                                    adaptive = true
+                                )
 
-                            LanguageSwitcherTopBarButton(useAdaptivePalette = true)
+                                LanguageSwitcherTopBarButton(useAdaptivePalette = true)
+                            }
                         }
 
                         if (manualOnly) {
