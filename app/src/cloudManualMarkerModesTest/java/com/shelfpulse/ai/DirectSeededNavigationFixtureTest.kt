@@ -41,6 +41,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 /** Actual navigation accessibility on a synthetic in-memory manual draft; no real picker or camera. */
 @RunWith(AndroidJUnit4::class)
@@ -52,7 +53,7 @@ class DirectSeededNavigationFixtureTest {
     private enum class FailureKind { TIMEOUT, SECURITY, ASSERTION, ILLEGAL_STATE, ILLEGAL_ARGUMENT, OTHER }
     private enum class FailurePhase {
         SETUP, HOST_AND_APPEARANCE, SEED_WINDOW, SEED_BITMAP, SEED_ADMISSION,
-        NAVIGATION_ROUTES, COMPLETE, FINISH_ACTIVITY, CLEANUP_FINAL
+        NAVIGATION_ROUTES, VISUAL_CAPTURE, COMPLETE, FINISH_ACTIVITY, CLEANUP_FINAL
     }
     private data class FailureSnapshot(
         val origin: FailureOrigin, val phase: FailurePhase, val kind: FailureKind,
@@ -584,12 +585,63 @@ class DirectSeededNavigationFixtureTest {
             unchanged()
             Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_DRAFT_RETAINED $language $profile $theme")
 
-            // Bounded direct-seed proof only; no screenshot or artifact.
-            // Record the final actual visible target geometry as scalar values.
-            val finalBounds = checkTabs(NavigationTab.SNAP_VERIFY)
-            finalBounds.forEach { (tab, rect) ->
-                Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_SEEDED_RECT $language $profile $theme ${tab.name} $rect")
+            phase = FailurePhase.VISUAL_CAPTURE
+            // Artifact comes only from this real app-owned synthetic seeded
+            // review. Neither a mock view nor a later screenshot substitutes
+            // for the measured state. Label fit still needs visual inspection.
+            data class ActiveWindowProof(val id: Int, val bounds: Rect)
+            fun captureWindowProof(): ActiveWindowProof? {
+                if (!safeWindow() || !sameLiveOwner()) return null
+                val root = instrumentation.uiAutomation.rootInActiveWindow ?: return null
+                return try {
+                    val r = Rect()
+                    root.getBoundsInScreen(r)
+                    if (root.packageName?.toString() != app.packageName || !root.isVisibleToUser ||
+                        root.windowId < 0 || r.width() <= 0 || r.height() <= 0 ||
+                        r.left < 0 || r.top < 0 || r.right > device.displayWidth ||
+                        r.bottom > device.displayHeight) null
+                    else ActiveWindowProof(root.windowId, r)
+                } finally { root.recycle() }
             }
+            await("own focused review with hidden IME before exact capture") { captureWindowProof() != null }
+            compose.waitForIdle()
+            instrumentation.waitForIdleSync()
+            device.waitForIdle()
+            unchanged()
+            val windowBefore = requireNotNull(captureWindowProof())
+            val before = checkTabs(NavigationTab.SNAP_VERIFY)
+            check(before.values.all { windowBefore.bounds.contains(it) } &&
+                captureWindowProof() == windowBefore)
+            val shot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+            try {
+                check(!shot.isRecycled && shot.width == expectedWidth * 2 &&
+                    shot.height == expectedHeight * 2)
+                val after = checkTabs(NavigationTab.SNAP_VERIFY)
+                val windowAfter = requireNotNull(captureWindowProof())
+                check(before == after && windowBefore == windowAfter &&
+                    after.values.all { windowAfter.bounds.contains(it) })
+                unchanged()
+                check(captureWindowProof() == windowBefore &&
+                    kotlin.math.abs(host.resources.configuration.fontScale - expectedFont) < .001f)
+                val gallery = File(app.filesDir, "direct-seeded-navigation-gallery")
+                check(gallery.mkdir() && gallery.isDirectory && gallery.list().orEmpty().isEmpty())
+                val name = "$language-$profile-$theme-navigation.png"
+                val file = File(gallery, name)
+                check(!file.exists())
+                java.io.FileOutputStream(file).use { out ->
+                    check(shot.compress(Bitmap.CompressFormat.PNG, 100, out))
+                }
+                check(file.isFile && file.length() in 24..4_000_000 &&
+                    gallery.list().orEmpty().toSet() == setOf(name))
+                unchanged()
+                check(captureWindowProof() == windowBefore &&
+                    checkTabs(NavigationTab.SNAP_VERIFY) == before)
+                after.forEach { (tab, rect) ->
+                    Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_SEEDED_RECT $language $profile $theme ${tab.name} $rect")
+                }
+                Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_CAPTURE_WINDOW $language $profile $theme id=${windowBefore.id} ${windowBefore.bounds}")
+                Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_CAPTURE $language $profile $theme")
+            } finally { shot.recycle() }
             unchanged()
             check(safeWindow() && kotlin.math.abs(host.resources.configuration.fontScale - expectedFont) < .001f)
             Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_NO_SAVE $language $profile $theme")
@@ -604,7 +656,8 @@ class DirectSeededNavigationFixtureTest {
                 Log.i("ShelfPulseMarkerQA", "SHELFPULSE_NAV_PRIMARY $language $profile $theme phase=${evidence.phase} kind=${evidence.kind}")
             } catch (_: Throwable) { /* Never mask the primary classification. */ }
         } finally {
-            // No external media or file exists to clean up. The disposable
+            // No external media exists to clean up. The only fixture PNG is local for
+            // the exact controlled artifact transfer after success. The disposable
             // Activity owns its accepted in-memory draft.
             var cleanupFailure: FailureSnapshot? = null
             try { instrumentation.runOnMainSync { activity?.finish() } }

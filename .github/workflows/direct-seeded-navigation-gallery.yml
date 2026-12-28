@@ -1,0 +1,417 @@
+name: ShelfPulse direct-seeded navigation visual matrix
+
+on:
+  push:
+    branches: [test/cloud-direct-seeded-navigation-gallery-20261228]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shelfpulse-direct-seeded-navigation-gallery-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  cpu-smoke:
+    if: github.repository == 'tahadeab-ai/shelf-pulse-ai'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: en
+            profile: compact
+            theme: light
+          - language: en
+            profile: compact
+            theme: dark
+          - language: ar
+            profile: compact
+            theme: light
+          - language: ar
+            profile: compact
+            theme: dark
+          - language: en
+            profile: normal
+            theme: light
+          - language: ar
+            profile: normal
+            theme: dark
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Prove exact verified direct-seed parent and unchanged production source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-list --parents -n 1 HEAD | wc -w)" = 2
+          test "$(git rev-parse HEAD^)" = 5dec6c8e10ce7ec34e875898824cd0ccf92b6538
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 9c2a5860c928f49611c7d052956374b38c4db1ee
+          test "$(git rev-parse HEAD~2)" = cb840b805a37ae6d2ef2390b3805cd265b4b6f72
+          test "$(git rev-parse 'HEAD~2^{tree}')" = cbf16de6a18c26ea21f8493d0f4e2fbee9bf1bb4
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD^ HEAD | sort)" = "$(printf '%s\n' \
+            .github/workflows/direct-seeded-navigation-gallery.yml \
+            app/src/cloudManualMarkerModesTest/java/com/shelfpulse/ai/DirectSeededNavigationFixtureTest.kt | sort)"
+          test "$(git rev-parse HEAD^:app/src/cloudManualMarkerModesTest/java/com/shelfpulse/ai/DirectSeededNavigationFixtureTest.kt)" = e0906d3f84e7b7e4891ac97717aebf274fda9c13
+          test "$(git rev-parse HEAD:app/src/cloudManualMarkerModesTest/java/com/shelfpulse/ai/DirectSeededNavigationFixtureTest.kt)" = 88ffb8f7670b9cb5f55bbde079dfb874f4529f5f
+          test "$(git rev-parse HEAD:.github/workflows/direct-seeded-navigation-proof.yml)" = 437fcbd9c511d24cb1fdbbb197917fc9b2c75f8e
+          test "$(git rev-parse HEAD:app/build.gradle.kts)" = cf0c349e16c1c7fa8263f1a2b4e51b863fe7b203
+          test "$(git ls-tree -r --name-only HEAD app/src/cloudManualMarkerModesTest | wc -l)" = 1
+          test "$(git rev-parse HEAD:app/src/main/java/com/shelfpulse/ai/ui/MainActivity.kt)" = c9a518b0e3725cad79a99e40b947cfa7ebc4e334
+          test "$(git rev-parse HEAD:app/src/main/java/com/shelfpulse/ai/ui/AdaptiveNavigationLabels.kt)" = 0f2854764bb18c661106f3aa4e9b5f8ab4427d79
+          test "$(git rev-parse HEAD:app/src/test/java/com/shelfpulse/ai/ui/AdaptiveNavigationLabelsTest.kt)" = 0ac3ec9ea883bb0a00354dc969d5ddcb5b2e6b0c
+          test "$(git rev-parse HEAD:app/src/test/java/com/shelfpulse/ai/HistoryAccessibilityStringsTest.kt)" = 2c68d1bbb5841c7647f861e6732b73456f3bbf0d
+          test "$(git rev-parse HEAD:app/src/main/res/values/strings.xml)" = 9ef1f76540a3b72d9b2af64a5b51d79c7ede34ce
+          test "$(git rev-parse HEAD:app/src/main/res/values-ar/strings.xml)" = b369aa9c8e97af153c631a241809a6efac3ad0bb
+          git diff --exit-code HEAD^ HEAD -- app/src/main app/src/test app/build.gradle.kts gradle .github/workflows/direct-seeded-navigation-proof.yml .github/workflows/android-ci.yml
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          cache-read-only: true
+      - name: Prepare pinned native SDKs only (no models)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/fetch_native_deps.sh
+          test -f app/src/main/cpp/third_party/ncnn-android-vulkan/x86_64/lib/cmake/ncnn/ncnnConfig.cmake
+          test -d app/src/main/cpp/third_party/opencv-mobile-android/sdk/native/staticlibs/x86_64
+          test -z "$(find app/src/main/assets/models -type f ! -name .gitkeep -print)"
+      - name: Prepare headless Android emulator
+        shell: bash
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          if ! ldconfig -p | grep 'libpulse.so.0' >/dev/null; then
+            sources=/etc/apt/sources.list.d/ubuntu.sources
+            apt_ubuntu=(-o "Dir::Etc::sourcelist=$sources" -o 'Dir::Etc::sourceparts=-')
+            sudo apt-get "${apt_ubuntu[@]}" -q update
+            sudo apt-get "${apt_ubuntu[@]}" -qy --no-install-recommends install libpulse0
+          fi
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          : "${sdk:?Android SDK unavailable}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print | sort -V | tail -n 1)"
+          fi
+          test -x "$manager"
+          system_image='system-images;android-35;google_apis;x86_64'
+          if [[ ! -x "$sdk/emulator/emulator" ]] || ! "$sdk/emulator/emulator" -version; then
+            "$manager" --sdk_root="$sdk" --install emulator
+          fi
+          "$manager" --sdk_root="$sdk" --install "$system_image"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "${manager%/*}/avdmanager" create avd --force --name shelfpulse_cpu_smoke \
+            --package "$system_image" --path "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.avd" <<< no
+          test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
+          "$sdk/emulator/emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
+      - name: Assemble isolated model-free emulator APK and instrumentation
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -PshelfpulseManualMarkerFixture=true -PmodelFree=true
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          tests=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          test -s "$apk" && test -s "$tests"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          "$sdk/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.shelfpulse.ai.emulator' versionCode='15' versionName='2.5.1'"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/shelfpulse-apk-paths.txt"
+          grep -Fxq 'lib/x86_64/lib_shelfpulse_native.so' "$RUNNER_TEMP/shelfpulse-apk-paths.txt"
+          if grep -Eq 'assets/models/|model\.ncnn\.|^lib/arm64-v8a/' "$RUNNER_TEMP/shelfpulse-apk-paths.txt"; then exit 1; fi
+          "$sdk/build-tools/35.0.0/aapt" dump badging "$tests" | grep -F "package: name='com.shelfpulse.ai.emulator.test'"
+          python3 - "$apk" "$tests" <<'PY'
+          import re, sys, zipfile
+          needle = b'Lcom/shelfpulse/ai/DirectSeededNavigationFixtureTest;'
+          def contains(path):
+              with zipfile.ZipFile(path) as z:
+                  dex = [name for name in z.namelist() if re.fullmatch(r'classes[0-9]*\.dex', name)]
+                  assert dex
+                  return any(needle in z.read(name) for name in dex)
+          assert not contains(sys.argv[1]) and contains(sys.argv[2]), 'Test fixture leaked or missing'
+          print('SHELFPULSE_NAV_TEST_DEX_ISOLATED')
+          PY
+          sha256sum "$apk" "$tests"
+      - name: Run actual direct-seeded navigation visual matrix offline (${{ matrix.language }}, ${{ matrix.theme }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          emulator="$sdk/emulator/emulator"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          test -s "$ANDROID_AVD_HOME/shelfpulse_cpu_smoke.ini"
+          "$emulator" -list-avds | grep -Fxq shelfpulse_cpu_smoke
+          adb_bin="$sdk/platform-tools/adb"
+          emulator_log="$RUNNER_TEMP/shelfpulse-emulator.log"
+          serial=emulator-5554
+          adb() { "$adb_bin" -s "$serial" "$@"; }
+          "$adb_bin" start-server
+          "$emulator" -accel-check
+          camera_args=(-camera-back none -camera-front none)
+          "$emulator" -avd shelfpulse_cpu_smoke -port 5554 -no-window -no-audio \
+            -no-boot-anim -no-snapshot -gpu swiftshader -accel on "${camera_args[@]}" > "$emulator_log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 75); do
+            kill -0 "$pid"
+            if [[ "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          ensure_offline() {
+            for attempt in $(seq 1 12); do
+              if timeout 5 "$adb_bin" -s "$serial" shell cmd connectivity airplane-mode enable &&
+                 timeout 5 "$adb_bin" -s "$serial" shell cmd wifi set-wifi-enabled disabled &&
+                 timeout 5 "$adb_bin" -s "$serial" shell settings put global mobile_data 0 &&
+                 timeout 5 "$adb_bin" -s "$serial" shell svc data disable; then
+                airplane="$(timeout 5 "$adb_bin" -s "$serial" shell settings get global airplane_mode_on | tr -d '\r')"
+                wifi_status="$(timeout 5 "$adb_bin" -s "$serial" shell cmd wifi status | tr -d '\r')"
+                mobile_data="$(timeout 5 "$adb_bin" -s "$serial" shell settings get global mobile_data | tr -d '\r')"
+                default_network="$(timeout 5 "$adb_bin" -s "$serial" shell dumpsys connectivity | tr -d '\r' | grep -F 'Active default network:' || true)"
+                if [[ "$airplane" == 1 && "$mobile_data" == 0 ]] && grep -Fxq 'Wifi is disabled' <<< "$wifi_status" &&
+                   [[ "$(grep -Ec '^Active default network: (none|null)$' <<< "$default_network")" == 1 ]] &&
+                   [[ "$(grep -c 'Active default network:' <<< "$default_network")" == 1 ]]; then
+                  echo 'Fixture airplane mode enabled; Wi-Fi service and mobile data disabled'
+                  return 0
+                fi
+              fi
+              sleep 2
+            done
+            echo 'Fixture could not verify airplane mode, disabled Wi-Fi and disabled mobile data' >&2
+            return 1
+          }
+          ensure_offline
+          profile=${{ matrix.profile }}
+          case "$profile" in
+            compact) display=720x1280; display_dp=360x640; width_dp=360; font_scale=2.0 ;;
+            normal) display=960x1920; display_dp=480x960; width_dp=480; font_scale=1.0 ;;
+            *) exit 1 ;;
+          esac
+          adb shell wm size "$display"
+          adb shell wm density 320
+          adb shell wm size | tr -d '\r' | grep -Fx "Override size: $display"
+          adb shell wm density | tr -d '\r' | grep -Fx 'Override density: 320'
+          theme=${{ matrix.theme }}
+          if [[ "$theme" == light ]]; then night=no; else night=yes; fi
+          adb shell cmd uimode night "$night"
+          adb shell settings put system font_scale "$font_scale"
+          adb shell settings get system font_scale | tr -d '\r' | grep -Fx "$font_scale"
+          adb shell settings put system accelerometer_rotation 0
+          adb shell settings put system user_rotation 0
+          app=com.shelfpulse.ai.emulator
+          adb install --no-streaming app/build/outputs/apk/debug/app-debug.apk
+          adb shell input keyevent 82
+          adb install --no-streaming app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          language=${{ matrix.language }}
+          for isolated_case in "$language"; do
+            adb shell am force-stop "$app"
+            adb shell pm clear "$app" | tr -d '\r' | grep -Fx 'Success'
+            ensure_offline
+            adb shell pm revoke "$app" android.permission.CAMERA
+            adb shell cmd locale set-app-locales "$app" --user 0 --locales en
+            adb shell cmd locale get-app-locales "$app" --user 0 | tr -d '\r' | grep -F "are [en]"
+            adb shell am force-stop "$app"
+            # Wake and dismiss only the disposable emulator's non-secure keyguard.
+            # Foreground package still must match the real app inside the test.
+            adb shell input keyevent KEYCODE_WAKEUP
+            adb shell wm dismiss-keyguard
+            adb shell input keyevent 82
+            adb logcat -c
+            report="$RUNNER_TEMP/private-navigation-report.txt"
+            report_err="$RUNNER_TEMP/private-navigation-stderr.txt"
+            status=0
+            # The runner can emit messages from platform/framework setup before
+            # our test catches them. Keep both streams local and never print or
+            # upload them. Only exact allowlisted classifications leave the job.
+            timeout 420 "$adb_bin" -s "$serial" shell am instrument -w -r \
+              -e fixtureLocale "$language" \
+              -e fixtureProfile "$profile" -e fixtureTheme "$theme" \
+              -e class com.shelfpulse.ai.DirectSeededNavigationFixtureTest#proveSeededNavigation \
+              "$app.test/androidx.test.runner.AndroidJUnitRunner" 2>"$report_err" | tr -d '\r' > "$report" || status=$?
+            proof="$RUNNER_TEMP/private-navigation-proof.txt"
+            adb logcat -d -v raw -s ShelfPulseMarkerQA:I > "$proof" 2>/dev/null || true
+            kinds='(NONE|TIMEOUT|SECURITY|ASSERTION|ILLEGAL_STATE|ILLEGAL_ARGUMENT|OTHER)'
+            primary_phases='(SETUP|HOST_AND_APPEARANCE|SEED_WINDOW|SEED_BITMAP|SEED_ADMISSION|NAVIGATION_ROUTES|VISUAL_CAPTURE|COMPLETE)'
+            cleanup_phases='(NONE|FINISH_ACTIVITY|CLEANUP_FINAL)'
+            rect='Rect[(][0-9]+, [0-9]+ - [0-9]+, [0-9]+[)]'
+            allowed_primary="^SHELFPULSE_NAV_PRIMARY $language $profile $theme phase=$primary_phases kind=$kinds$"
+            allowed_final="^SHELFPULSE_NAV_CLEANUP_FINAL $language $profile $theme primary=$kinds cleanup=$kinds cleanupPhase=$cleanup_phases$"
+            allowed_seed="^SHELFPULSE_NAV_DIRECT_SEED $language $profile $theme liveOwner=true generationAdvanced=true points=17$"
+            allowed_selected="^SHELFPULSE_NAV_SELECTED $language $profile $theme (SNAP_VERIFY|LIVE_SCAN|VIDEO_AUDIT|HISTORY)$"
+            allowed_draft="^SHELFPULSE_NAV_DRAFT_RETAINED $language $profile $theme$"
+            allowed_rect="^SHELFPULSE_NAV_SEEDED_RECT $language $profile $theme (SNAP_VERIFY|LIVE_SCAN|VIDEO_AUDIT|HISTORY) $rect$"
+            allowed_window="^SHELFPULSE_NAV_CAPTURE_WINDOW $language $profile $theme id=[0-9]+ $rect$"
+            allowed_capture="^SHELFPULSE_NAV_CAPTURE $language $profile $theme$"
+            allowed_no_save="^SHELFPULSE_NAV_NO_SAVE $language $profile $theme$"
+            allowed_theme="^SHELFPULSE_NAV_THEME_VERIFIED $language $theme$"
+            allowed_config="^SHELFPULSE_COMPACT_CONFIG $language profile=$profile displayDp=$display_dp fontScale=${font_scale/./[.]} appWidthDp=$width_dp appHeightDp=[0-9]+$"
+            allowed_rtl='^SHELFPULSE_MARKER_AR_ACTUAL_LANGUAGE_RTL ar$'
+            # Only fixed enum/value grammar. Raw local reports are not printed.
+            grep -E "$allowed_primary|$allowed_final|$allowed_seed|$allowed_selected|$allowed_draft|$allowed_rect|$allowed_window|$allowed_capture|$allowed_no_save|$allowed_theme|$allowed_config|$allowed_rtl" "$proof" || true
+            case "$status" in
+              0) exit_kind=ZERO ;;
+              124) exit_kind=TIMEOUT ;;
+              *) exit_kind=NONZERO ;;
+            esac
+            result=FAIL
+            if [[ "$status" == 0 ]] &&
+               [[ "$(grep -Fxc 'INSTRUMENTATION_STATUS_CODE: 0' "$report" || true)" == 1 ]] &&
+               [[ "$(grep -Fxc 'OK (1 test)' "$report" || true)" == 1 ]] &&
+               [[ "$(grep -Fxc 'INSTRUMENTATION_CODE: -1' "$report" || true)" == 1 ]] &&
+               ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Short Msg:|INSTRUMENTATION_STATUS_CODE: -2' "$report"; then
+              result=PASS
+            fi
+            printf 'SHELFPULSE_NAV_INSTRUMENTATION %s %s %s exit=%s result=%s\n' "$language" "$profile" "$theme" "$exit_kind" "$result"
+            ensure_offline
+            test "$result" = PASS
+            test "$(grep -Fxc "SHELFPULSE_NAV_PRIMARY $language $profile $theme phase=COMPLETE kind=NONE" "$proof")" = 1
+            test "$(grep -Ecx "$allowed_theme" "$proof")" = 1
+            test "$(grep -Ecx "$allowed_config" "$proof")" = 1
+            test "$(grep -Ecx "$allowed_seed" "$proof")" = 1
+            if [[ "$language" == ar ]]; then
+              test "$(grep -Ecx "$allowed_rtl" "$proof")" = 1
+            else
+              test "$(grep -Ecx "$allowed_rtl" "$proof" || true)" = 0
+            fi
+            expected="$(for tab in SNAP_VERIFY LIVE_SCAN VIDEO_AUDIT HISTORY SNAP_VERIFY; do printf 'SHELFPULSE_NAV_SELECTED %s %s %s %s\n' "$language" "$profile" "$theme" "$tab"; done)"
+            actual="$(grep -E "$allowed_selected" "$proof" || true)"
+            test "$actual" = "$expected"
+            seed_line="$(grep -nE "$allowed_seed" "$proof" | cut -d: -f1)"
+            first_route_line="$(grep -nE "$allowed_selected" "$proof" | sed -n '1s/:.*//p')"
+            test "$seed_line" -lt "$first_route_line"
+            test "$(grep -Ecx "$allowed_draft" "$proof")" = 1
+            test "$(grep -Ecx "$allowed_capture" "$proof")" = 1
+            test "$(grep -Ecx "$allowed_window" "$proof")" = 1
+            test "$(grep -Ecx "$allowed_no_save" "$proof")" = 1
+            test "$(grep -Fxc "SHELFPULSE_NAV_CLEANUP_FINAL $language $profile $theme primary=NONE cleanup=NONE cleanupPhase=NONE" "$proof")" = 1
+          done
+          # The sole app-private synthetic capture is accessed only after all
+          # instrumentation/evidence gates pass. Never export logs or APKs.
+          gallery="$RUNNER_TEMP/direct-seeded-navigation-gallery"
+          mkdir "$gallery"
+          [[ "$language" == en || "$language" == ar ]]
+          [[ "$profile" == compact || "$profile" == normal ]]
+          [[ "$theme" == light || "$theme" == dark ]]
+          name="$language-$profile-$theme-navigation.png"
+          adb exec-out run-as "$app" cat "files/direct-seeded-navigation-gallery/$name" > "$gallery/$name" 2>/dev/null
+          test -s "$gallery/$name"
+          python3 - "$gallery" "$language" "$profile" "$theme" "$proof" <<'PY'
+          import hashlib, json, os, pathlib, re, struct, sys, zlib
+          root=pathlib.Path(sys.argv[1])
+          language,profile,theme,proof=sys.argv[2:]
+          assert language in ("ar","en") and profile in ("compact","normal") and theme in ("light","dark")
+          width,height=(720,1280) if profile=="compact" else (960,1920)
+          tabs=("SNAP_VERIFY","LIVE_SCAN","VIDEO_AUDIT","HISTORY")
+          prefix=re.escape(f"{language} {profile} {theme} ")
+          coords=r"Rect\((\d+), (\d+) - (\d+), (\d+)\)"
+          target=re.compile(r"^SHELFPULSE_NAV_SEEDED_RECT "+prefix+r"(SNAP_VERIFY|LIVE_SCAN|VIDEO_AUDIT|HISTORY) "+coords+r"$")
+          window_pattern=re.compile(r"^SHELFPULSE_NAV_CAPTURE_WINDOW "+prefix+r"id=(\d+) "+coords+r"$")
+          bounds={}
+          window=None
+          with open(proof,encoding="utf-8") as log:
+              for line in log:
+                  line=line.rstrip("\n")
+                  match=target.fullmatch(line)
+                  if match:
+                      tab=match.group(1)
+                      rect=list(map(int,match.groups()[1:]))
+                      assert tab not in bounds
+                      assert 0<=rect[0]<rect[2]<=width and 0<=rect[1]<rect[3]<=height
+                      assert rect[2]-rect[0]>=96 and rect[3]-rect[1]>=96
+                      bounds[tab]=rect
+                  match=window_pattern.fullmatch(line)
+                  if match:
+                      assert window is None
+                      window_id=int(match.group(1))
+                      rect=list(map(int,match.groups()[1:]))
+                      assert 0<=rect[0]<rect[2]<=width and 0<=rect[1]<rect[3]<=height
+                      window={"id":window_id,"rect_px":rect}
+          assert window is not None and set(bounds)==set(tabs)
+          wr=window["rect_px"]
+          for i,a in enumerate(tabs):
+              ra=bounds[a]
+              assert wr[0]<=ra[0] and wr[1]<=ra[1] and wr[2]>=ra[2] and wr[3]>=ra[3]
+              for b in tabs[i+1:]:
+                  rb=bounds[b]
+                  assert ra[2]<=rb[0] or rb[2]<=ra[0] or ra[3]<=rb[1] or rb[3]<=ra[1]
+          centers=[(bounds[tab][0]+bounds[tab][2])/2 for tab in tabs]
+          assert all(a>b if language=="ar" else a<b for a,b in zip(centers,centers[1:]))
+          name=f"{language}-{profile}-{theme}-navigation.png"
+          assert sorted(p.name for p in root.iterdir())==[name]
+          png=root/name
+          assert png.is_file() and not png.is_symlink()
+          payload=png.read_bytes()
+          assert 24<=len(payload)<=4_000_000 and payload[:8]==b"\x89PNG\r\n\x1a\n"
+          assert payload[12:16]==b"IHDR" and struct.unpack(">II",payload[16:24])==(width,height)
+          # Validate the original PNG container without re-encoding it.
+          position=8
+          chunks=[]
+          while position<len(payload):
+              assert position+12<=len(payload)
+              size=struct.unpack(">I",payload[position:position+4])[0]
+              kind=payload[position+4:position+8]
+              end=position+12+size
+              assert end<=len(payload)
+              assert kind in {b"IHDR",b"IDAT",b"IEND",b"sRGB",b"gAMA",b"cHRM",b"pHYs"}
+              assert zlib.crc32(payload[position+4:end-4])&0xffffffff==struct.unpack(">I",payload[end-4:end])[0]
+              chunks.append(kind)
+              position=end
+              if kind==b"IEND":
+                  assert size==0 and position==len(payload)
+                  break
+          assert chunks[0]==b"IHDR" and chunks[-1]==b"IEND" and b"IDAT" in chunks
+          assert chunks.count(b"IHDR")==1 and chunks.count(b"IEND")==1
+          def sha(file):
+              return hashlib.sha256(file.read_bytes()).hexdigest()
+          expected_labels={
+              ("en","compact"):["Snap","Live","Video","Log"],
+              ("ar","compact"):["التقاط","مباشر","فيديو","السجل"],
+              ("en","normal"):["Snap & Verify","Live Scan","Video Audit","History"],
+              ("ar","normal"):["التقاط وتحقق","مسح مباشر","تدقيق الفيديو","السجل"]
+          }
+          manifest={
+              "source":"cb840b805a37ae6d2ef2390b3805cd265b4b6f72",
+              "tree":"cbf16de6a18c26ea21f8493d0f4e2fbee9bf1bb4",
+              "fixture":os.environ["GITHUB_SHA"],
+              "run_id":os.environ["GITHUB_RUN_ID"],
+              "device_profile":profile,
+              "locale":language,
+              "appearance":theme,
+              "layout_direction":"RTL" if language=="ar" else "LTR",
+              "font_scale":2.0 if profile=="compact" else 1.0,
+              "scope":"Original offline API35 debug emulator capture at 320dpi of real navigation and an app-owned in-memory synthetic draft; direct seed, no picker/physical capture/model/real save or source-photo retention claim.",
+              "geometry_scope":"Exact same active own window ID/bounds, selectable target geometry and retained synthetic bitmap checked before/after capture; no IME or foreign focus.",
+              "visual_label_expectation_in_destination_order":expected_labels[(language,profile)],
+              "visual_fit":"Requires independent inspection of original PNG; semantic and geometric checks do not prove text fit.",
+              "limitations":"Update badge runtime state not exercised; no network or physical-device claim.",
+              "selected_route":list(tabs)+["SNAP_VERIFY"],
+              "capture_window":window,
+              "navigation_target_rects_px":bounds,
+              "apk_sha256":sha(pathlib.Path("app/build/outputs/apk/debug/app-debug.apk")),
+              "test_apk_sha256":sha(pathlib.Path("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")),
+              "screenshot":{"filename":name,"sha256":sha(png),"bytes":len(payload),"width":width,"height":height}
+          }
+          (root/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n",encoding="utf-8")
+          assert sorted(p.name for p in root.iterdir())==sorted([name,"manifest.json"])
+          print("SHELFPULSE_NAV_SEEDED_GEOMETRY_AND_ORIGINAL_PNG_PASS")
+          PY
+      - name: Retain only original synthetic PNG and manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: shelfpulse-direct-seeded-navigation-cb840b8-${{ matrix.language }}-${{ matrix.profile }}-${{ matrix.theme }}
+          path: |
+            ${{ runner.temp }}/direct-seeded-navigation-gallery/${{ matrix.language }}-${{ matrix.profile }}-${{ matrix.theme }}-navigation.png
+            ${{ runner.temp }}/direct-seeded-navigation-gallery/manifest.json
+          if-no-files-found: error
+          retention-days: 1
