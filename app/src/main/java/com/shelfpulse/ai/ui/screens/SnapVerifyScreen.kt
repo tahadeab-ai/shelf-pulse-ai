@@ -41,8 +41,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import com.shelfpulse.ai.R
 import com.shelfpulse.ai.domain.model.ManualMarkerMode
+import com.shelfpulse.ai.domain.model.ManualMarkerTap
+import com.shelfpulse.ai.domain.model.routeManualMarkerTap
+import com.shelfpulse.ai.domain.model.resolveManualMarkerReview
+import com.shelfpulse.ai.domain.model.matchesManualMarkerEditSnapshot
 import com.shelfpulse.ai.data.sync.SyncAuditWorker
 import com.shelfpulse.ai.data.sync.SyncPreferences
 import com.shelfpulse.ai.ui.components.BarcodeScanSheet
@@ -50,6 +55,7 @@ import com.shelfpulse.ai.ui.components.CompactDepthStepper
 import com.shelfpulse.ai.ui.components.ImageImportHelper
 import com.shelfpulse.ai.ui.components.InteractiveBoundingBoxCanvas
 import com.shelfpulse.ai.ui.components.LanguageSwitcherTopBarButton
+import com.shelfpulse.ai.ui.components.ManualMarkerControlsDialog
 import com.shelfpulse.ai.ui.theme.*
 import com.shelfpulse.ai.ui.viewmodel.PhotoScanStatus
 import com.shelfpulse.ai.ui.viewmodel.ScanMode
@@ -86,9 +92,15 @@ fun SnapVerifyScreen(
 
     var showSaveDialog by remember(uiState.generation) { mutableStateOf(false) }
     val manualMarkerMode = uiState.manualMarkerMode
+    // A token is renewed on each dialog edit; stale callbacks cannot replay an action.
+    var markerDialogTicket by remember(uiState.generation) { mutableStateOf<Any?>(null) }
+    val renderedMarkerDialogTicket = markerDialogTicket
     // Freeze the exact rendered owner, not a delegated state getter that may advance before recomposition.
     val renderedManualGeneration = uiState.generation
     val renderedManualDetections = if (manualOnly) uiState.visibleDetections else emptyList()
+    val renderedManualBitmap = if (manualOnly) uiState.capturedBitmap?.takeUnless { it.isRecycled } else null
+    val renderedManualWidth = renderedManualBitmap?.width ?: 0
+    val renderedManualHeight = renderedManualBitmap?.height ?: 0
     var showBarcodeSheet by remember { mutableStateOf(false) }
     var shelfInput by remember { mutableStateOf("") }
     var notesInput by remember { mutableStateOf("") }
@@ -120,14 +132,29 @@ fun SnapVerifyScreen(
     fun pickerBusy(): Boolean = photoPicker.busy()
     var importJob by remember { mutableStateOf<Job?>(null) }
     var importPending by remember { mutableStateOf(false) }
-    fun saveBlocked(): Boolean = pickerBusy() || importPending || importAttempts.hasPending
+    fun saveBlocked(ignoreMarkerDialog: Boolean = false): Boolean = pickerBusy() || importPending ||
+        importAttempts.hasPending || (!ignoreMarkerDialog && markerDialogTicket != null)
     // Stale onClick/pointer callbacks must not edit a replaced or committing draft.
-    fun canEditManualMarkers(): Boolean {
+    fun canEditManualMarkers(expectedDialogTicket: Any? = null): Boolean {
         val current = viewModel.uiState.value
         return manualOnly && cameraLifetime.active && latestAllowNewScan && !showSaveDialog &&
-            !saveBlocked() && current.generation !in viewModel.savingDrafts.value &&
-            current.generation == renderedManualGeneration && current.isManualReview && current.canCommitReview &&
-            current.visibleDetections == renderedManualDetections && current.manualMarkerMode == manualMarkerMode
+            (expectedDialogTicket == null || (!showBarcodeSheet &&
+                lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))) &&
+            !saveBlocked(ignoreMarkerDialog = expectedDialogTicket != null) && current.generation !in viewModel.savingDrafts.value &&
+            current.isManualReview && current.canCommitReview &&
+            renderedManualBitmap != null && current.capturedBitmap === renderedManualBitmap &&
+            !renderedManualBitmap.isRecycled && renderedManualWidth > 0 && renderedManualHeight > 0 &&
+            renderedManualBitmap.width == renderedManualWidth && renderedManualBitmap.height == renderedManualHeight &&
+            matchesManualMarkerEditSnapshot(renderedManualGeneration, current.generation,
+                renderedManualDetections, current.visibleDetections, expectedDialogTicket, markerDialogTicket,
+                manualMarkerMode, current.manualMarkerMode)
+    }
+    val manualMarkerDialogAvailable = manualOnly && allowNewScan && uiState.isManualReview &&
+        uiState.canCommitReview && !isSavingDraft && !pickerOutstanding && !importPending &&
+        !showSaveDialog && !showBarcodeSheet && renderedManualBitmap != null &&
+        !renderedManualBitmap.isRecycled && renderedManualWidth > 0 && renderedManualHeight > 0
+    LaunchedEffect(renderedMarkerDialogTicket, manualMarkerDialogAvailable) {
+        if (!manualMarkerDialogAvailable && markerDialogTicket === renderedMarkerDialogTicket) markerDialogTicket = null
     }
     var importErrorGeneration by remember { mutableStateOf<Long?>(null) }
     val pickerRetryNotice = photoPicker.retryNoticeGeneration == uiState.generation
@@ -641,9 +668,7 @@ fun SnapVerifyScreen(
                         if (manualOnly) {
                             Text(stringResource(R.string.manual_photo_instructions),
                                 color = Color(palette.page.foreground), fontSize = 12.sp)
-                            val markerControlsEnabled = allowNewScan && uiState.isManualReview &&
-                                uiState.canCommitReview && !isSavingDraft && !pickerOutstanding &&
-                                !importPending && !showSaveDialog
+                            val markerControlsEnabled = manualMarkerDialogAvailable && markerDialogTicket == null
                             Row(
                                 modifier = Modifier.fillMaxWidth().selectableGroup(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -680,9 +705,21 @@ fun SnapVerifyScreen(
                                     }
                                 }
                             }
-                            Text(stringResource(if (manualMarkerMode == ManualMarkerMode.ADD)
-                                R.string.manual_marker_add_help else R.string.manual_marker_review_help),
-                                color = Color(palette.page.foreground), fontSize = 12.sp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(stringResource(if (manualMarkerMode == ManualMarkerMode.ADD)
+                                    R.string.manual_marker_add_help else R.string.manual_marker_review_help),
+                                    modifier = Modifier.weight(1f),
+                                    color = Color(palette.page.foreground), fontSize = 12.sp)
+                                TextButton(
+                                    onClick = { if (canEditManualMarkers()) markerDialogTicket = Any() },
+                                    enabled = markerControlsEnabled,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) { Text(stringResource(R.string.manual_marker_controls)) }
+                            }
                         }
 
                         // Row 2: Shelf Depth Multiplier Stepper & Live Units Badge
@@ -982,7 +1019,7 @@ fun SnapVerifyScreen(
                             frameHeight = bitmap.height,
                             isInteractive = !manualOnly || (allowNewScan && uiState.isManualReview &&
                                 uiState.canCommitReview && !isSavingDraft && !pickerOutstanding &&
-                                !importPending && !showSaveDialog),
+                                !importPending && !showSaveDialog && markerDialogTicket == null),
                             showLabels = uiState.showLabels,
                             selectedBoxIndex = uiState.selectedBoxIndex,
                             onTapBox = { index ->
@@ -1163,6 +1200,44 @@ fun SnapVerifyScreen(
                 CircularProgressIndicator(color = Emerald500)
             }
             }
+        }
+
+        if (manualOnly && renderedMarkerDialogTicket != null && manualMarkerDialogAvailable) {
+            val renderedMode = manualMarkerMode
+            ManualMarkerControlsDialog(
+                mode = renderedMode,
+                detections = renderedManualDetections,
+                enabled = manualMarkerDialogAvailable,
+                onDismiss = {
+                    if (markerDialogTicket === renderedMarkerDialogTicket) markerDialogTicket = null
+                },
+                onAdd = { x, y ->
+                    if (renderedMode != ManualMarkerMode.ADD ||
+                        !canEditManualMarkers(renderedMarkerDialogTicket)) ManualMarkerTap.Ignore
+                    else when (val action = routeManualMarkerTap(renderedMode, renderedManualDetections, x, y,
+                        renderedManualWidth, renderedManualHeight)) {
+                        ManualMarkerTap.Add -> {
+                            markerDialogTicket = Any()
+                            viewModel.addManualMarker(x, y)
+                            action
+                        }
+                        ManualMarkerTap.AlreadyMarked -> action
+                        else -> ManualMarkerTap.Ignore
+                    }
+                },
+                onReview = { markerId, expectedExcluded ->
+                    if (renderedMode != ManualMarkerMode.REVIEW ||
+                        !canEditManualMarkers(renderedMarkerDialogTicket)) false
+                    else {
+                        val index = resolveManualMarkerReview(renderedManualDetections, markerId, expectedExcluded)
+                        if (index == null) false else {
+                            markerDialogTicket = Any()
+                            viewModel.toggleBoxExclusion(index)
+                            true
+                        }
+                    }
+                }
+            )
         }
 
         // Save Session and Barcode dialogs retain their legacy Material3 theme.

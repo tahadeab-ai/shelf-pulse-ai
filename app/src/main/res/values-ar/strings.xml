@@ -324,6 +324,24 @@
     <string name="manual_marker_add_help">اضغط على كل واجهة لإضافة علامة، حتى بجوار علامة أخرى. لا تُضاف النقطة نفسها مرتين.</string>
     <string name="manual_marker_review_help">اضغط على علامة لاستبعادها أو استعادتها. الضغط على مساحة فارغة لا يضيف علامة.</string>
     <string name="manual_marker_duplicate">هذه النقطة محددة بالفعل. اضغط على نقطة مختلفة أو استخدم مراجعة العلامات.</string>
+    <string name="manual_marker_controls">أدوات العلامات</string>
+    <string name="manual_marker_coordinate_help" formatted="false">أدخل إحداثيات معروفة للصورة من 0 إلى 10000 (100 = 1%). نقطة الأصل أعلى اليسار. تزداد X نحو اليمين الفعلي وY نحو الأسفل. لا تحدد هذه الأداة المنتجات.</string>
+    <string name="manual_marker_x">X (0–10000)</string>
+    <string name="manual_marker_y">Y (0–10000)</string>
+    <string name="manual_marker_coordinate_invalid">أدخل أعدادًا صحيحة من 0 إلى 10000.</string>
+    <string name="manual_marker_review_empty">لا توجد علامات للمراجعة.</string>
+    <string name="manual_marker_number">العلامة %1$d</string>
+    <string name="manual_marker_center">النقطة: X %1$d، Y %2$d (0–10000)</string>
+    <string name="manual_marker_excluded">مستبعدة من العدّ</string>
+    <string name="manual_marker_included">مشمولة في العدّ</string>
+    <string name="manual_marker_restore_number">استعادة العلامة %1$d</string>
+    <string name="manual_marker_exclude_number">استبعاد العلامة %1$d</string>
+    <string name="manual_marker_restored">تمت استعادة العلامة إلى العدّ.</string>
+    <string name="manual_marker_added">تمت إضافة العلامة.</string>
+    <string name="manual_marker_coordinate_duplicate">هذه النقطة محددة بالفعل.</string>
+    <string name="manual_marker_action_stale">تغيّرت المسودة أو لم تعد متاحة. لم تتغيّر أي علامة.</string>
+    <string name="manual_marker_add_point">إضافة نقطة</string>
+    <string name="manual_marker_close">إغلاق</string>
     <string name="manual_products_marked">علامات يدوية</string>
     <string name="manual_confirm_title">تأكيد العد اليدوي</string>
     <string name="manual_confirm_body">أكد العد بنفسك، بما في ذلك الصفر. هذا جرد يدوي محلي بدون استدلال أو مزامنة تلقائية.</string>
