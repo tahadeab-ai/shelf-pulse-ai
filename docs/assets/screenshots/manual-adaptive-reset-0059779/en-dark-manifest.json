@@ -1,0 +1,58 @@
+{
+  "source": "00597799e014596905811c00ba28aa33c80fc8c4",
+  "tree": "09d9b58766687bcad5c1498d1021dd7a6feeee82",
+  "fixture": "9243f0455d48c0d0d3613fa76cddd5c83571301b",
+  "run_id": "52369312409",
+  "locale": "en",
+  "layout_direction": "LTR",
+  "shell_appearance": "dark",
+  "appearance_scope": "adaptive shell and adjacent Reset control; fixed image viewport/HUD and unrelated legacy dialogs remain dark",
+  "geometry_scope": "captured synthetic image pixel bounds from the exact PNG raster; Reset bounds measured on the same actual screen state after raster acquisition, before compression",
+  "capture": "unedited same-raster PNG from actual offline API35 x86_64 debug emulator; 720x1280 at 320 dpi (360x640dp); fontScale 2.0; keyboard hidden; synthetic magenta square and cyan patch; no saved inventory or inference",
+  "apk_sha256": "1e6d173a0ae22ed106ea4c40154e3385fc4df88e51c8eb1c161e7d9d1c2880aa",
+  "test_apk_sha256": "83e2783780f2a034e5626bedde7eb1f8a2c612130e4c75520a447862ac298531",
+  "screenshots": [
+    {
+      "filename": "en-dark-reset-disabled.png",
+      "sha256": "87927ba358aa7528266cd7e82b7994f1eecccbfeb0a477f819d942e48198726f",
+      "bytes": 54134,
+      "width": 720,
+      "height": 1280,
+      "reset_state": "disabled",
+      "captured_image_rect_px": [
+        132,
+        328,
+        588,
+        784
+      ],
+      "reset_rect_px": [
+        320,
+        791,
+        696,
+        898
+      ],
+      "gap_px": 7
+    },
+    {
+      "filename": "en-dark-reset-enabled.png",
+      "sha256": "584999ca856611e912db4603009669195c278deec42d29567e2949102b7689aa",
+      "bytes": 53894,
+      "width": 720,
+      "height": 1280,
+      "reset_state": "enabled",
+      "captured_image_rect_px": [
+        0,
+        328,
+        720,
+        784
+      ],
+      "reset_rect_px": [
+        320,
+        791,
+        696,
+        898
+      ],
+      "gap_px": 7
+    }
+  ]
+}
