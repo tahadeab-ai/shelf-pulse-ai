@@ -13,6 +13,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -33,6 +35,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -633,7 +637,18 @@ fun SnapVerifyScreen(
             // Captured Freeze Frame: Clean 3-Zone Column Layout
             val bitmap = uiState.capturedBitmap ?: return@Box
 
-            Column(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+            // Keep the normal three-zone layout; only a manual review in a short
+            // window or with enlarged text needs an independently scrollable page.
+            // A finite image height avoids both a collapsed canvas and weights
+            // measured against infinite scroll constraints.
+            val expandedManualReview = manualOnly &&
+                (maxHeight < 540.dp || LocalDensity.current.fontScale >= 1.5f)
+            val manualReviewViewportHeight = (maxHeight * 0.5f).coerceIn(120.dp, 280.dp)
+            val manualReviewScroll = rememberScrollState()
+            Column(modifier = if (expandedManualReview) Modifier.fillMaxSize()
+                .verticalScroll(manualReviewScroll).testTag("manual_review_scroll")
+                else Modifier.fillMaxSize()) {
                 // ZONE A: DEDICATED RESULT CONTROLS (not drawn over the image)
                 Surface(
                     color = Color(palette.page.background),
@@ -705,20 +720,31 @@ fun SnapVerifyScreen(
                                     }
                                 }
                             }
-                            Row(
+                            val help: @Composable (Modifier) -> Unit = { helpModifier ->
+                                Text(stringResource(if (manualMarkerMode == ManualMarkerMode.ADD)
+                                    R.string.manual_marker_add_help else R.string.manual_marker_review_help),
+                                    modifier = helpModifier,
+                                    color = Color(palette.page.foreground), fontSize = 12.sp)
+                            }
+                            val controls: @Composable (Modifier) -> Unit = { controlModifier ->
+                                TextButton(
+                                    onClick = { if (canEditManualMarkers()) markerDialogTicket = Any() },
+                                    enabled = markerControlsEnabled,
+                                    modifier = controlModifier.heightIn(min = 48.dp)
+                                ) { Text(stringResource(R.string.manual_marker_controls)) }
+                            }
+                            if (expandedManualReview) {
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    help(Modifier.fillMaxWidth())
+                                    controls(Modifier.fillMaxWidth())
+                                }
+                            } else Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(stringResource(if (manualMarkerMode == ManualMarkerMode.ADD)
-                                    R.string.manual_marker_add_help else R.string.manual_marker_review_help),
-                                    modifier = Modifier.weight(1f),
-                                    color = Color(palette.page.foreground), fontSize = 12.sp)
-                                TextButton(
-                                    onClick = { if (canEditManualMarkers()) markerDialogTicket = Any() },
-                                    enabled = markerControlsEnabled,
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                ) { Text(stringResource(R.string.manual_marker_controls)) }
+                                help(Modifier.weight(1f))
+                                controls(Modifier)
                             }
                         }
 
@@ -976,8 +1002,8 @@ fun SnapVerifyScreen(
 
                 LegacyShelfPulseContent {
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
+                    modifier = (if (expandedManualReview) Modifier.height(manualReviewViewportHeight)
+                        else Modifier.weight(1f))
                         .background(Slate900)
                         .fillMaxWidth()
                         .clipToBounds()
@@ -1185,6 +1211,7 @@ fun SnapVerifyScreen(
                         }
                     }
                 }
+            }
             }
         }
 
