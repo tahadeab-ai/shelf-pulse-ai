@@ -5,9 +5,13 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val shelfPulseGalleryFixture = providers.gradleProperty("shelfpulseGalleryFixture").map { it == "true" }.orElse(false)
 val modelFreeBuild = providers.gradleProperty("modelFree").orNull == "true"
 
 android {
+    if (shelfPulseGalleryFixture.get()) {
+        sourceSets.getByName("androidTest").java.srcDir("src/cloudGalleryImportTest/java")
+    }
     namespace = "com.shelfpulse.ai"
     compileSdk = 35
     ndkVersion = "30.0.16248370"
@@ -25,7 +29,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
-            abiFilters.add("arm64-v8a")
+            abiFilters.add(if (shelfPulseGalleryFixture.get()) "x86_64" else "arm64-v8a")
         }
 
         externalNativeBuild {
@@ -58,6 +62,7 @@ android {
             )
         }
         debug {
+            if (shelfPulseGalleryFixture.get()) applicationIdSuffix = ".emulator"
             isDebuggable = true
         }
     }
@@ -84,6 +89,7 @@ android {
     }
 
     packaging {
+        if (shelfPulseGalleryFixture.get()) jniLibs.useLegacyPackaging = true
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -97,6 +103,11 @@ android {
 }
 
 dependencies {
+    if (shelfPulseGalleryFixture.get()) {
+        androidTestImplementation("androidx.test.ext:junit:1.2.1")
+        androidTestImplementation("androidx.test:runner:1.6.2")
+        androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+    }
     // Core & Lifecycle
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
