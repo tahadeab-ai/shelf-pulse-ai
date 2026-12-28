@@ -9,6 +9,7 @@ import android.net.Uri
 import androidx.camera.core.*
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,6 +17,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.*
@@ -34,6 +37,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -41,6 +45,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -75,7 +80,7 @@ private data class BoundSnapCamera(
     val hasFlash: Boolean
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun SnapVerifyScreen(
     viewModel: SnapVerifyViewModel,
@@ -1001,26 +1006,60 @@ fun SnapVerifyScreen(
                 var offsetY by remember { mutableFloatStateOf(0f) }
 
                 LegacyShelfPulseContent {
+                val imageGestures = if (expandedManualReview) {
+                    // The compact/large-text review lives inside verticalScroll.
+                    // Keep a one-finger drag available to that parent at 1x, while
+                    // permitting pinch-to-zoom and image panning when enlarged.
+                    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+                    fun applyTransform(zoom: Float, panX: Float, panY: Float, viewport: IntSize) {
+                        if (viewport.width <= 0 || viewport.height <= 0) return
+                        scale = (scale * zoom).coerceIn(1f, 4f)
+                        if (scale > 1f) {
+                            val maxOffsetX = (viewport.width * (scale - 1f)) / 2f
+                            val maxOffsetY = (viewport.height * (scale - 1f)) / 2f
+                            offsetX = (offsetX + panX).coerceIn(-maxOffsetX, maxOffsetX)
+                            offsetY = (offsetY + panY).coerceIn(-maxOffsetY, maxOffsetY)
+                        } else {
+                            offsetX = 0f
+                            offsetY = 0f
+                        }
+                    }
+                    val transformState = rememberTransformableState { zoom, pan, _ ->
+                        applyTransform(zoom, pan.x, pan.y, viewportSize)
+                    }
+                    Modifier
+                        .onSizeChanged { actual ->
+                            viewportSize = actual
+                            // Keep the existing bounds valid after a viewport resize.
+                            applyTransform(1f, 0f, 0f, actual)
+                        }
+                        .transformable(
+                            state = transformState,
+                            canPan = { scale > 1f && viewportSize.width > 0 && viewportSize.height > 0 }
+                        )
+                } else {
+                    Modifier.pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            scale = (scale * zoom).coerceIn(1f, 4f)
+                            if (scale > 1f) {
+                                val maxOffsetX = (size.width * (scale - 1f)) / 2f
+                                val maxOffsetY = (size.height * (scale - 1f)) / 2f
+                                offsetX = (offsetX + pan.x).coerceIn(-maxOffsetX, maxOffsetX)
+                                offsetY = (offsetY + pan.y).coerceIn(-maxOffsetY, maxOffsetY)
+                            } else {
+                                offsetX = 0f
+                                offsetY = 0f
+                            }
+                        }
+                    }
+                }
                 Box(
                     modifier = (if (expandedManualReview) Modifier.height(manualReviewViewportHeight)
                         else Modifier.weight(1f))
                         .background(Slate900)
                         .fillMaxWidth()
                         .clipToBounds()
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                scale = (scale * zoom).coerceIn(1f, 4f)
-                                if (scale > 1f) {
-                                    val maxOffsetX = (size.width * (scale - 1f)) / 2f
-                                    val maxOffsetY = (size.height * (scale - 1f)) / 2f
-                                    offsetX = (offsetX + pan.x).coerceIn(-maxOffsetX, maxOffsetX)
-                                    offsetY = (offsetY + pan.y).coerceIn(-maxOffsetY, maxOffsetY)
-                                } else {
-                                    offsetX = 0f
-                                    offsetY = 0f
-                                }
-                            }
-                        }
+                        .then(imageGestures)
                 ) {
                     Box(
                         modifier = Modifier
