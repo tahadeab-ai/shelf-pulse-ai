@@ -14,6 +14,7 @@ import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.domain.model.DetectionResult
 import com.shelfpulse.ai.domain.model.InventorySession
 import com.shelfpulse.ai.domain.model.MANUAL_SNAP_MODE
+import com.shelfpulse.ai.domain.model.MANUAL_MARKER_HALF_SIZE
 import com.shelfpulse.ai.domain.model.ShelfScanRecord
 import com.shelfpulse.ai.domain.model.Telemetry
 import com.shelfpulse.ai.nativebridge.ShelfPulseNativeEngine
@@ -320,7 +321,7 @@ class SnapVerifyViewModel(
     fun addManualMarker(imgX: Float, imgY: Float) {
         _uiState.update { current ->
             if (!current.canSaveResult) return@update current
-            val markerHalfSize = 0.025f
+            val markerHalfSize = MANUAL_MARKER_HALF_SIZE
             val manualDetection = DetectionResult(
                 x1 = (imgX - markerHalfSize).coerceIn(0f, 1f),
                 y1 = (imgY - markerHalfSize).coerceIn(0f, 1f),

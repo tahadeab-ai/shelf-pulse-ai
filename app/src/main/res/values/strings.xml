@@ -318,6 +318,11 @@
     <string name="history_items_with_depth">%1$d items (%2$d×%3$d)</string>
     <string name="manual_photo_title">Manual photo review • No AI</string>
     <string name="manual_photo_instructions">Mark each visible facing yourself. No model ran, and zero markers is not an AI result.</string>
+    <string name="manual_marker_add">Add markers</string>
+    <string name="manual_marker_review">Review markers</string>
+    <string name="manual_marker_add_help">Tap each facing to add a marker, even next to another. An identical point is not added twice.</string>
+    <string name="manual_marker_review_help">Tap a marker to exclude or restore it. Empty areas do not add markers.</string>
+    <string name="manual_marker_duplicate">That point is already marked. Tap a different point or use Review markers.</string>
     <string name="manual_products_marked">Manually marked</string>
     <string name="manual_confirm_title">Confirm manual count</string>
     <string name="manual_confirm_body">Confirm the count yourself, including zero. This is a local manual audit with no AI inference or automatic sync.</string>

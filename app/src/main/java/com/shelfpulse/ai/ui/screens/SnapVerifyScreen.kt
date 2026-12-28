@@ -14,6 +14,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,12 +35,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.shelfpulse.ai.R
+import com.shelfpulse.ai.domain.model.ManualMarkerMode
 import com.shelfpulse.ai.data.sync.SyncAuditWorker
 import com.shelfpulse.ai.data.sync.SyncPreferences
 import com.shelfpulse.ai.ui.components.BarcodeScanSheet
@@ -81,6 +85,10 @@ fun SnapVerifyScreen(
     val isSavingDraft = uiState.generation in savingDrafts
 
     var showSaveDialog by remember(uiState.generation) { mutableStateOf(false) }
+    var manualMarkerMode by remember(uiState.generation) { mutableStateOf(ManualMarkerMode.ADD) }
+    // Freeze the exact rendered owner, not a delegated state getter that may advance before recomposition.
+    val renderedManualGeneration = uiState.generation
+    val renderedManualDetections = if (manualOnly) uiState.visibleDetections else emptyList()
     var showBarcodeSheet by remember { mutableStateOf(false) }
     var shelfInput by remember { mutableStateOf("") }
     var notesInput by remember { mutableStateOf("") }
@@ -113,6 +121,14 @@ fun SnapVerifyScreen(
     var importJob by remember { mutableStateOf<Job?>(null) }
     var importPending by remember { mutableStateOf(false) }
     fun saveBlocked(): Boolean = pickerBusy() || importPending || importAttempts.hasPending
+    // Stale onClick/pointer callbacks must not edit a replaced or committing draft.
+    fun canEditManualMarkers(): Boolean {
+        val current = viewModel.uiState.value
+        return manualOnly && cameraLifetime.active && latestAllowNewScan && !showSaveDialog &&
+            !saveBlocked() && current.generation !in viewModel.savingDrafts.value &&
+            current.generation == renderedManualGeneration && current.isManualReview && current.canCommitReview &&
+            current.visibleDetections == renderedManualDetections
+    }
     var importErrorGeneration by remember { mutableStateOf<Long?>(null) }
     val pickerRetryNotice = photoPicker.retryNoticeGeneration == uiState.generation
     val importError = importErrorGeneration == uiState.generation
@@ -622,8 +638,50 @@ fun SnapVerifyScreen(
                             LanguageSwitcherTopBarButton(useAdaptivePalette = true)
                         }
 
-                        if (manualOnly) Text(stringResource(R.string.manual_photo_instructions),
-                            color = Color(palette.page.foreground), fontSize = 12.sp)
+                        if (manualOnly) {
+                            Text(stringResource(R.string.manual_photo_instructions),
+                                color = Color(palette.page.foreground), fontSize = 12.sp)
+                            val markerControlsEnabled = allowNewScan && uiState.isManualReview &&
+                                uiState.canCommitReview && !isSavingDraft && !pickerOutstanding &&
+                                !importPending && !showSaveDialog
+                            Row(
+                                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                for (mode in ManualMarkerMode.entries) {
+                                    val selected = mode == manualMarkerMode
+                                    Surface(
+                                        color = Color(if (selected) palette.primaryAction.background else palette.surface.background),
+                                        contentColor = Color(if (!markerControlsEnabled) palette.mutedText
+                                            else if (selected) palette.primaryAction.foreground else palette.surface.foreground),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.controlOutline)),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                            .selectable(
+                                                selected = selected,
+                                                enabled = markerControlsEnabled,
+                                                role = Role.RadioButton,
+                                                onClick = { if (canEditManualMarkers()) manualMarkerMode = mode }
+                                            )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                                        ) {
+                                            if (selected) Icon(Icons.Default.Check, contentDescription = null,
+                                                modifier = Modifier.size(16.dp))
+                                            Text(stringResource(if (mode == ManualMarkerMode.ADD)
+                                                R.string.manual_marker_add else R.string.manual_marker_review),
+                                                fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+                            Text(stringResource(if (manualMarkerMode == ManualMarkerMode.ADD)
+                                R.string.manual_marker_add_help else R.string.manual_marker_review_help),
+                                color = Color(palette.page.foreground), fontSize = 12.sp)
+                        }
 
                         // Row 2: Shelf Depth Multiplier Stepper & Live Units Badge
                         Row(
@@ -920,12 +978,30 @@ fun SnapVerifyScreen(
                             detections = uiState.visibleDetections,
                             frameWidth = bitmap.width,
                             frameHeight = bitmap.height,
-                            isInteractive = true,
+                            isInteractive = !manualOnly || (allowNewScan && uiState.isManualReview &&
+                                uiState.canCommitReview && !isSavingDraft && !pickerOutstanding &&
+                                !importPending && !showSaveDialog),
                             showLabels = uiState.showLabels,
                             selectedBoxIndex = uiState.selectedBoxIndex,
-                            onTapBox = { index -> viewModel.toggleBoxExclusion(index) },
-                            onTapEmptyArea = { x, y -> viewModel.addManualMarker(x, y) },
-                            modifier = Modifier.fillMaxSize()
+                            onTapBox = { index ->
+                                if (!manualOnly || (manualMarkerMode == ManualMarkerMode.REVIEW && canEditManualMarkers())) {
+                                    viewModel.toggleBoxExclusion(index)
+                                }
+                            },
+                            onTapEmptyArea = { x, y ->
+                                if (!manualOnly || (manualMarkerMode == ManualMarkerMode.ADD && canEditManualMarkers())) {
+                                    viewModel.addManualMarker(x, y)
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            manualMarkerMode = if (manualOnly) manualMarkerMode else null,
+                            manualDraftIdentity = if (manualOnly) renderedManualGeneration else null,
+                            onManualDuplicateTap = {
+                                if (manualMarkerMode == ManualMarkerMode.ADD && canEditManualMarkers()) {
+                                    android.widget.Toast.makeText(context, R.string.manual_marker_duplicate,
+                                        android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
                         )
                     }
 
