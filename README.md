@@ -149,7 +149,7 @@ Deep engineering breakdowns (CameraX RGBA preprocessing, box unpadding, SAHI til
 
 Android cloud backup and device-to-device transfer are disabled. Use **History → Encrypted inventory backup** to create a passphrase-protected `.spia` archive (12–256 chars) covering sessions, linked scans, catalog, and photos (excluding sync credentials and delivery jobs).
 
-- **Limits:** 10,000 sessions, 500,000 records, 100,000 catalog entries, 8 MiB encoded metadata, 16 MiB per photo, 2 GiB total photo bytes. Restore requires an empty inventory and catalog.
+- **Limits:** 10,000 sessions, 500,000 records, 100,000 catalog entries, 8 MiB encoded metadata, 16 MiB per photo, 2 GiB total photo bytes. Restore requires an empty inventory and catalog. These whole-inventory archive limits do not cap normal inventory saves. An over-budget export is rejected without creating a partial backup; the bilingual dialog identifies the measured count or estimated byte/storage budget and its limit. Keep the local inventory intact; do not delete records to fit the archive budget. Partitioned/incremental archives and partial restore are not implemented. CSV/PDF reports are not restorable backups.
 - **One-time signing migration from `v2.4.0`:** The previously published APK used a temporary CI debug certificate. A persistent release certificate cannot update it in place; preserve inventory before uninstalling. CSV/JSON/PDF reports are **not** restorable `.spia` archives.
 - **OTA updates:** History → App updates checks `release.json` over validated unmetered Wi-Fi with size, SHA-256, and signing identity verification. See [docs/OTA_UPDATES.md](docs/OTA_UPDATES.md).
 
