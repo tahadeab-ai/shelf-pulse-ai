@@ -1,0 +1,94 @@
+{
+  "source": "fc46cfd02cf431ed67eef806ac8b001faa2d33e0",
+  "tree": "0b34ff0e27c9f31fb696d327fdf832b4b63511a7",
+  "header_scope": "Compact stacked title, language control and description checked for full visibility, 48dp chip, <=16dp gaps, mirrored start alignment and same snapshot before/after capture; normal existing Row checked for full title, language and description visibility; compact-only 48dp language-target requirement.",
+  "fixture": "2cd1071818369aaa736ef5d81bd7cd41de6b13e6",
+  "run_id": "52433079118",
+  "device_profile": "normal",
+  "locale": "en",
+  "appearance": "light",
+  "layout_direction": "LTR",
+  "font_scale": 1.0,
+  "scope": "Original offline API35 debug emulator capture at 320dpi of real navigation and an app-owned in-memory synthetic draft; direct seed, no picker/physical capture/model/real save or source-photo retention claim.",
+  "geometry_scope": "Exact same active own window ID/bounds, selectable target geometry and retained synthetic bitmap checked before/after capture; no IME or foreign focus.",
+  "visual_label_expectation_in_destination_order": [
+    "Snap & Verify",
+    "Live Scan",
+    "Video Audit",
+    "History"
+  ],
+  "visual_fit": "Requires independent inspection of original PNG; semantic and geometric checks do not prove text fit.",
+  "limitations": "Update badge runtime state not exercised; no network or physical-device claim.",
+  "selected_route": [
+    "SNAP_VERIFY",
+    "LIVE_SCAN",
+    "VIDEO_AUDIT",
+    "HISTORY",
+    "SNAP_VERIFY"
+  ],
+  "capture_window": {
+    "id": 10,
+    "rect_px": [
+      0,
+      0,
+      960,
+      1920
+    ]
+  },
+  "navigation_target_rects_px": {
+    "SNAP_VERIFY": [
+      0,
+      1712,
+      228,
+      1872
+    ],
+    "LIVE_SCAN": [
+      244,
+      1712,
+      472,
+      1872
+    ],
+    "VIDEO_AUDIT": [
+      488,
+      1712,
+      716,
+      1872
+    ],
+    "HISTORY": [
+      732,
+      1712,
+      960,
+      1872
+    ]
+  },
+  "header_rects_px": {
+    "TITLE": [
+      32,
+      80,
+      439,
+      128
+    ],
+    "LANGUAGE": [
+      784,
+      68,
+      928,
+      140
+    ],
+    "DESCRIPTION": [
+      32,
+      156,
+      928,
+      252
+    ]
+  },
+  "apk_sha256": "4fc8a2fe5412cf72daa7ea059c2377418281a2dbfbea03d22141f811418b1046",
+  "test_apk_sha256": "d78a215751a5e9528c809fbdf5f7359eb41a31c35ebc5020b88664f78a805c97",
+  "png_container_validation": "Strict RGB/RGBA 8-bit; sBIT absent or exactly 8 per channel; fixed allowlist, CRC, singleton ancillary chunks before IDAT and contiguous IDAT.",
+  "screenshot": {
+    "filename": "en-normal-light-navigation.png",
+    "sha256": "ae64a0da8220fa47df84816e6cb7e291b5812321b0e64fd35cdb4b5a263f1b63",
+    "bytes": 126882,
+    "width": 960,
+    "height": 1920
+  }
+}

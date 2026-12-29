@@ -1,0 +1,392 @@
+{
+  "source": "fc46cfd02cf431ed67eef806ac8b001faa2d33e0",
+  "tree": "0b34ff0e27c9f31fb696d327fdf832b4b63511a7",
+  "fixture": "2cd1071818369aaa736ef5d81bd7cd41de6b13e6",
+  "workflow_run": "https://github.com/tahadeab-ai/shelf-pulse-ai/actions/runs/52433079118",
+  "scope": "Offline debug API35 x86_64, 320dpi, app-owned synthetic in-memory test bitmap; original PNG audit independent of workflow. Four representative files retained in repository to avoid duplicate appearance-only captures; Actions artifacts expire according to their short retention schedule.",
+  "verification": [
+    "All six actual jobs succeeded: 17 live seed pixel probes, three FULL header nodes, five ordered actual navigation selections, four target rectangles, retained draft, no-save, zero instrumentation exit, clean primary/cleanup, PNG gate.",
+    "All six downloaded ZIP byte lengths and SHA256 matched GitHub artifact metadata; exactly one original PNG and one manifest each with ZIP CRC.",
+    "All six manifest source/tree/fixture/run, locale/appearance/profile/RTL, PNG size/dimensions/SHA256, strict PNG chunks and CRCs, RGB8 sBIT, decompressed scanline sizes and filter bytes, full header/target geometry and original visual inspection passed.",
+    "Large-text header and nav labels legible at the captured top of a scrollable manual view; no simultaneous below-fold control claim. The normal synthetic image is not a product photo or AI result."
+  ],
+  "limitations": "No model, camera, picker, network, saved inventory, signed release, TalkBack, physical handset, or complete accessibility certification.",
+  "profiles": [
+    {
+      "profile": "ar-compact-dark",
+      "job_id": 162197244539,
+      "artifact_id": 18106039993,
+      "artifact_zip_bytes": 121410,
+      "artifact_zip_digest": "sha256:33e12a02400284a54fd985d593e6a128e091432a97b7be22b10d29abeacc6844",
+      "manifest_sha256": "87efcb87086f2d77fc09b90fcfeec709515cce7710d205c5b63470f8b4430be9",
+      "screenshot": {
+        "filename": "ar-compact-dark-navigation.png",
+        "sha256": "9b3fefbafa6f909bfc710b7b7e3e1f55a810f9221527a943d4ceb9cbe24bd412",
+        "bytes": 123788,
+        "width": 720,
+        "height": 1280
+      },
+      "header_rects_px": {
+        "TITLE": [
+          32,
+          68,
+          688,
+          248
+        ],
+        "LANGUAGE": [
+          506,
+          264,
+          688,
+          384
+        ],
+        "DESCRIPTION": [
+          32,
+          400,
+          688,
+          688
+        ]
+      },
+      "navigation_target_rects_px": {
+        "SNAP_VERIFY": [
+          552,
+          1070,
+          720,
+          1232
+        ],
+        "LIVE_SCAN": [
+          368,
+          1070,
+          536,
+          1232
+        ],
+        "VIDEO_AUDIT": [
+          184,
+          1070,
+          352,
+          1232
+        ],
+        "HISTORY": [
+          0,
+          1070,
+          168,
+          1232
+        ]
+      },
+      "selected_original": true,
+      "manifest_path": "ar-compact-dark-manifest.json"
+    },
+    {
+      "profile": "ar-compact-light",
+      "job_id": 162197244727,
+      "artifact_id": 18108351902,
+      "artifact_zip_bytes": 125343,
+      "artifact_zip_digest": "sha256:bba2cdf049ab745db1f26201e596a6873c8ff03d0756d1751cf2178d07cc0da1",
+      "manifest_sha256": "8e4e397acdfead0dd9202d02caa17df8d2f12f1ec5de8fa42f2fd5e84b55d240",
+      "screenshot": {
+        "filename": "ar-compact-light-navigation.png",
+        "sha256": "103e58a12483f0ec3d1720ef2dbc7dcdc3d7ae70871af2788b3e421933dcf395",
+        "bytes": 127810,
+        "width": 720,
+        "height": 1280
+      },
+      "header_rects_px": {
+        "TITLE": [
+          32,
+          68,
+          688,
+          248
+        ],
+        "LANGUAGE": [
+          506,
+          264,
+          688,
+          384
+        ],
+        "DESCRIPTION": [
+          32,
+          400,
+          688,
+          688
+        ]
+      },
+      "navigation_target_rects_px": {
+        "SNAP_VERIFY": [
+          552,
+          1070,
+          720,
+          1232
+        ],
+        "LIVE_SCAN": [
+          368,
+          1070,
+          536,
+          1232
+        ],
+        "VIDEO_AUDIT": [
+          184,
+          1070,
+          352,
+          1232
+        ],
+        "HISTORY": [
+          0,
+          1070,
+          168,
+          1232
+        ]
+      },
+      "selected_original": false
+    },
+    {
+      "profile": "ar-normal-dark",
+      "job_id": 162197244629,
+      "artifact_id": 18108700873,
+      "artifact_zip_bytes": 119199,
+      "artifact_zip_digest": "sha256:20a5b12e828d705a1111f1f25bac0996297690f6736a32650af7614cf0da3006",
+      "manifest_sha256": "a2227027ac0997f5909495154ba480752c53705bec682f93949734246fc60c69",
+      "screenshot": {
+        "filename": "ar-normal-dark-navigation.png",
+        "sha256": "1bbe57f021746a4ed5faf34074de3437f822668fb3ab3635a6a95ca4a9fc30c6",
+        "bytes": 125596,
+        "width": 960,
+        "height": 1920
+      },
+      "header_rects_px": {
+        "TITLE": [
+          405,
+          77,
+          928,
+          131
+        ],
+        "LANGUAGE": [
+          32,
+          68,
+          159,
+          140
+        ],
+        "DESCRIPTION": [
+          63,
+          156,
+          898,
+          204
+        ]
+      },
+      "navigation_target_rects_px": {
+        "SNAP_VERIFY": [
+          732,
+          1712,
+          960,
+          1872
+        ],
+        "LIVE_SCAN": [
+          488,
+          1712,
+          716,
+          1872
+        ],
+        "VIDEO_AUDIT": [
+          244,
+          1712,
+          472,
+          1872
+        ],
+        "HISTORY": [
+          0,
+          1712,
+          228,
+          1872
+        ]
+      },
+      "selected_original": true,
+      "manifest_path": "ar-normal-dark-manifest.json"
+    },
+    {
+      "profile": "en-compact-dark",
+      "job_id": 162197244272,
+      "artifact_id": 18108665407,
+      "artifact_zip_bytes": 86380,
+      "artifact_zip_digest": "sha256:be328a7248a7210a8c32e1f2bb7fe95b07058e8dd01a3c371fb312cc904ee46f",
+      "manifest_sha256": "8d488b2b4cb112da8a5f28a9956163b87e01eda0fe89f25d2f1a48071d62db10",
+      "screenshot": {
+        "filename": "en-compact-dark-navigation.png",
+        "sha256": "8d8616a779f2758fb1683483dbb1711d3159ca6e8d82c8e5d61a9049d190d813",
+        "bytes": 89183,
+        "width": 720,
+        "height": 1280
+      },
+      "header_rects_px": {
+        "TITLE": [
+          32,
+          68,
+          688,
+          236
+        ],
+        "LANGUAGE": [
+          32,
+          252,
+          251,
+          372
+        ],
+        "DESCRIPTION": [
+          32,
+          388,
+          688,
+          772
+        ]
+      },
+      "navigation_target_rects_px": {
+        "SNAP_VERIFY": [
+          0,
+          1072,
+          168,
+          1232
+        ],
+        "LIVE_SCAN": [
+          184,
+          1072,
+          352,
+          1232
+        ],
+        "VIDEO_AUDIT": [
+          368,
+          1072,
+          536,
+          1232
+        ],
+        "HISTORY": [
+          552,
+          1072,
+          720,
+          1232
+        ]
+      },
+      "selected_original": false
+    },
+    {
+      "profile": "en-compact-light",
+      "job_id": 162197244677,
+      "artifact_id": 18108077109,
+      "artifact_zip_bytes": 86620,
+      "artifact_zip_digest": "sha256:5eda24856cb2857850c12507e1e42a69520b11ce53588ee67eaf8970864060e0",
+      "manifest_sha256": "b661503f51e6be59aac897be0e3761cc3d747374b260f867c621e09837ee53d8",
+      "screenshot": {
+        "filename": "en-compact-light-navigation.png",
+        "sha256": "91a49da95ed7b2286cffa88294dd44a3d037c55030f17c59737d67a072dde09d",
+        "bytes": 89288,
+        "width": 720,
+        "height": 1280
+      },
+      "header_rects_px": {
+        "TITLE": [
+          32,
+          68,
+          688,
+          236
+        ],
+        "LANGUAGE": [
+          32,
+          252,
+          251,
+          372
+        ],
+        "DESCRIPTION": [
+          32,
+          388,
+          688,
+          772
+        ]
+      },
+      "navigation_target_rects_px": {
+        "SNAP_VERIFY": [
+          0,
+          1072,
+          168,
+          1232
+        ],
+        "LIVE_SCAN": [
+          184,
+          1072,
+          352,
+          1232
+        ],
+        "VIDEO_AUDIT": [
+          368,
+          1072,
+          536,
+          1232
+        ],
+        "HISTORY": [
+          552,
+          1072,
+          720,
+          1232
+        ]
+      },
+      "selected_original": true,
+      "manifest_path": "en-compact-light-manifest.json"
+    },
+    {
+      "profile": "en-normal-light",
+      "job_id": 162197244548,
+      "artifact_id": 18106724488,
+      "artifact_zip_bytes": 120425,
+      "artifact_zip_digest": "sha256:323a7be92c15f5c2d637aa070b99be52f29d367c7888cf1d87bbc0c0bba96976",
+      "manifest_sha256": "f351e9733e2357dd8a50a795f57e5a13f327c3c4d7b6ae9124374640a4b8964d",
+      "screenshot": {
+        "filename": "en-normal-light-navigation.png",
+        "sha256": "ae64a0da8220fa47df84816e6cb7e291b5812321b0e64fd35cdb4b5a263f1b63",
+        "bytes": 126882,
+        "width": 960,
+        "height": 1920
+      },
+      "header_rects_px": {
+        "TITLE": [
+          32,
+          80,
+          439,
+          128
+        ],
+        "LANGUAGE": [
+          784,
+          68,
+          928,
+          140
+        ],
+        "DESCRIPTION": [
+          32,
+          156,
+          928,
+          252
+        ]
+      },
+      "navigation_target_rects_px": {
+        "SNAP_VERIFY": [
+          0,
+          1712,
+          228,
+          1872
+        ],
+        "LIVE_SCAN": [
+          244,
+          1712,
+          472,
+          1872
+        ],
+        "VIDEO_AUDIT": [
+          488,
+          1712,
+          716,
+          1872
+        ],
+        "HISTORY": [
+          732,
+          1712,
+          960,
+          1872
+        ]
+      },
+      "selected_original": true,
+      "manifest_path": "en-normal-light-manifest.json"
+    }
+  ]
+}
