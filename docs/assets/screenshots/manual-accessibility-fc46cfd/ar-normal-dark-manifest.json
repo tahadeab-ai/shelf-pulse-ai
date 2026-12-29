@@ -1,0 +1,94 @@
+{
+  "source": "fc46cfd02cf431ed67eef806ac8b001faa2d33e0",
+  "tree": "0b34ff0e27c9f31fb696d327fdf832b4b63511a7",
+  "header_scope": "Compact stacked title, language control and description checked for full visibility, 48dp chip, <=16dp gaps, mirrored start alignment and same snapshot before/after capture; normal existing Row checked for full title, language and description visibility; compact-only 48dp language-target requirement.",
+  "fixture": "2cd1071818369aaa736ef5d81bd7cd41de6b13e6",
+  "run_id": "52433079118",
+  "device_profile": "normal",
+  "locale": "ar",
+  "appearance": "dark",
+  "layout_direction": "RTL",
+  "font_scale": 1.0,
+  "scope": "Original offline API35 debug emulator capture at 320dpi of real navigation and an app-owned in-memory synthetic draft; direct seed, no picker/physical capture/model/real save or source-photo retention claim.",
+  "geometry_scope": "Exact same active own window ID/bounds, selectable target geometry and retained synthetic bitmap checked before/after capture; no IME or foreign focus.",
+  "visual_label_expectation_in_destination_order": [
+    "\u0627\u0644\u062a\u0642\u0627\u0637 \u0648\u062a\u062d\u0642\u0642",
+    "\u0645\u0633\u062d \u0645\u0628\u0627\u0634\u0631",
+    "\u062a\u062f\u0642\u064a\u0642 \u0627\u0644\u0641\u064a\u062f\u064a\u0648",
+    "\u0627\u0644\u0633\u062c\u0644"
+  ],
+  "visual_fit": "Requires independent inspection of original PNG; semantic and geometric checks do not prove text fit.",
+  "limitations": "Update badge runtime state not exercised; no network or physical-device claim.",
+  "selected_route": [
+    "SNAP_VERIFY",
+    "LIVE_SCAN",
+    "VIDEO_AUDIT",
+    "HISTORY",
+    "SNAP_VERIFY"
+  ],
+  "capture_window": {
+    "id": 11,
+    "rect_px": [
+      0,
+      0,
+      960,
+      1920
+    ]
+  },
+  "navigation_target_rects_px": {
+    "SNAP_VERIFY": [
+      732,
+      1712,
+      960,
+      1872
+    ],
+    "LIVE_SCAN": [
+      488,
+      1712,
+      716,
+      1872
+    ],
+    "VIDEO_AUDIT": [
+      244,
+      1712,
+      472,
+      1872
+    ],
+    "HISTORY": [
+      0,
+      1712,
+      228,
+      1872
+    ]
+  },
+  "header_rects_px": {
+    "TITLE": [
+      405,
+      77,
+      928,
+      131
+    ],
+    "LANGUAGE": [
+      32,
+      68,
+      159,
+      140
+    ],
+    "DESCRIPTION": [
+      63,
+      156,
+      898,
+      204
+    ]
+  },
+  "apk_sha256": "994b040a23cdac4e32f3d2a0dc0b4fabe80fef0f247177bc21e72c8f425dcdfb",
+  "test_apk_sha256": "a62ef8809c8fed656537f04daef5512e060210525f444e3300aef4d443d1bad2",
+  "png_container_validation": "Strict RGB/RGBA 8-bit; sBIT absent or exactly 8 per channel; fixed allowlist, CRC, singleton ancillary chunks before IDAT and contiguous IDAT.",
+  "screenshot": {
+    "filename": "ar-normal-dark-navigation.png",
+    "sha256": "1bbe57f021746a4ed5faf34074de3437f822668fb3ab3635a6a95ca4a9fc30c6",
+    "bytes": 125596,
+    "width": 960,
+    "height": 1920
+  }
+}
