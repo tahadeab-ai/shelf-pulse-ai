@@ -366,4 +366,6 @@
     <string name="report_timezone_search">البحث بالمدينة أو المنطقة أو التوقيت</string>
     <string name="report_timezone_no_results">لا توجد مناطق زمنية مطابقة.</string>
     <string name="report_timezone_save_failed">تعذر حفظ المنطقة الزمنية. حاول مجددًا.</string>
+    <string name="report_timezone_description_compact">للتقارير فقط. تبقى السجلات الأصلية وJSON كما هي.</string>
+    <string name="report_timezone_search_compact">ابحث عن التوقيت</string>
 </resources>

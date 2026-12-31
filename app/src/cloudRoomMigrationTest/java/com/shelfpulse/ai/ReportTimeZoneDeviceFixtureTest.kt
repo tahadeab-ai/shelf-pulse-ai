@@ -260,7 +260,13 @@ class ReportTimeZoneDeviceFixtureTest {
                     assertTrue("Error must remain inside the dialog", windowBounds.contains(messageBounds))
                     waitFor("time-zone search") { it.isEditable && it.isEnabled }
                     val device = activity.getString(R.string.report_timezone_device)
-                    waitFor(device) { textMatches(it, device) && actionOwner(it) != null }
+                    val deviceRow = waitFor(device) { textMatches(it, device) && actionOwner(it) != null }
+                    val owner = checkNotNull(actionOwner(deviceRow))
+                    val ownerBounds = Rect().also(owner::getBoundsInScreen)
+                    // Do not count a clipped label or a partial touch target as a working option.
+                    val minTouchPx = (48f * activity.resources.displayMetrics.density).toInt()
+                    assertTrue("Device option must retain its 48dp target", ownerBounds.height() >= minTouchPx)
+                    assertTrue("Device option must be fully within the dialog", windowBounds.contains(ownerBounds))
                     assertEquals("Rendered failure must not persist anything", prior, storage.read())
                 } finally { instrumentation.runOnMainSync { activity.finish() } }
             }

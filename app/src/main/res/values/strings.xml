@@ -365,4 +365,6 @@
     <string name="report_timezone_search">Search city, region or offset</string>
     <string name="report_timezone_no_results">No matching time zones.</string>
     <string name="report_timezone_save_failed">Could not save the time zone. Please try again.</string>
+    <string name="report_timezone_description_compact">Reports only. Original records and JSON stay unchanged.</string>
+    <string name="report_timezone_search_compact">Search time zones</string>
 </resources>

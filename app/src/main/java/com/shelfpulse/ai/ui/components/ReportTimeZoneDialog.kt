@@ -15,6 +15,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.shelfpulse.ai.R
 import com.shelfpulse.ai.domain.model.ReportTimeZone
 import java.util.Date
@@ -58,21 +60,25 @@ internal fun ReportTimeZoneDialog(
     val showDevice = normalized.isEmpty() || deviceLabel.contains(normalized, ignoreCase = true) ||
         deviceZone.id.contains(normalized, ignoreCase = true) ||
         ReportTimeZone.offsetLabel(deviceZone, now).contains(normalized, ignoreCase = true)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.report_timezone_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.report_timezone_description),
+    val configuration = LocalConfiguration.current
+    // A narrow/high-font or short viewport needs more usable height than an
+    // AlertDialog's title/content/footer padding permits. Keep all options
+    // accessible in a full-width dialog without shrinking text or touch targets.
+    val compact = configuration.screenHeightDp < 600 ||
+        (configuration.screenWidthDp < 400 && configuration.fontScale >= 1.2f)
+    val pickerBody: @Composable (Modifier, Boolean) -> Unit = { modifier, compactBody ->
+            Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(if (compactBody) 6.dp else 8.dp)) {
+                Text(stringResource(if (compactBody) R.string.report_timezone_description_compact else R.string.report_timezone_description),
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(value = query, onValueChange = { query = it },
                     enabled = !saving, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text(stringResource(R.string.report_timezone_search)) })
+                    label = { Text(stringResource(if (compactBody) R.string.report_timezone_search_compact else R.string.report_timezone_search)) })
                 if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (failed) Text(stringResource(R.string.report_timezone_save_failed),
                     color = MaterialTheme.colorScheme.error)
                 // Reserve space for the status and search before measuring the scrolling results.
-                LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 280.dp).selectableGroup()) {
+                val resultsModifier = Modifier.fillMaxWidth().weight(1f, fill = compactBody)
+                LazyColumn((if (compactBody) resultsModifier else resultsModifier.heightIn(max = 280.dp)).selectableGroup()) {
                     if (showDevice) {
                         item(key = "device") {
                             ZoneOption(deviceLabel, "${deviceZone.id} • ${ReportTimeZone.offsetLabel(deviceZone, now)}",
@@ -89,11 +95,29 @@ internal fun ReportTimeZoneDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss, enabled = !saving) { Text(stringResource(android.R.string.cancel)) }
+    }
+    if (compact) {
+        Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stringResource(R.string.report_timezone_title), style = MaterialTheme.typography.titleLarge)
+                    pickerBody(Modifier.fillMaxWidth().weight(1f), true)
+                    TextButton(onClick = onDismiss, enabled = !saving, modifier = Modifier.align(Alignment.End)) {
+                        Text(stringResource(android.R.string.cancel))
+                    }
+                }
+            }
         }
-    )
+    } else {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(stringResource(R.string.report_timezone_title)) },
+            text = { pickerBody(Modifier.fillMaxWidth(), false) },
+            confirmButton = {
+                TextButton(onClick = onDismiss, enabled = !saving) { Text(stringResource(android.R.string.cancel)) }
+            }
+        )
+    }
 }
 
 @Composable
