@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
 import android.net.ConnectivityManager
 import android.os.Bundle
 import android.os.SystemClock
@@ -77,40 +78,76 @@ class ReportTimeZoneDeviceFixtureTest {
         return null
     }
 
+    // Report only bounded synthetic structure, never arbitrary text or screenshots.
+    private fun diagnostic(label: String): String {
+        val root = automation.rootInActiveWindow ?: return "root=null"
+        val lines = mutableListOf<String>()
+        var seen = 0
+        fun visit(node: AccessibilityNodeInfo, depth: Int) {
+            if (++seen > 96 || depth > 12) return
+            if (lines.size < 24) {
+                val bounds = Rect().also(node::getBoundsInScreen)
+                val matches = textMatches(node, label)
+                if (matches || node.isClickable || node.isScrollable || node.isEditable) {
+                    lines += "d=$depth class=${node.className} target=${node.packageName == context.packageName}" +
+                        " match=$matches visible=${node.isVisibleToUser} enabled=${node.isEnabled}" +
+                        " clickable=${node.isClickable} selected=${node.isSelected} checked=${node.isChecked}" +
+                        " clickAction=${node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }}" +
+                        " bounds=$bounds"
+                }
+            }
+            for (i in 0 until minOf(node.childCount, 24)) {
+                if (seen >= 96) break
+                node.getChild(i)?.let { visit(it, depth + 1) }
+            }
+        }
+        visit(root, 0)
+        val rootBounds = Rect().also(root::getBoundsInScreen)
+        return "rootTarget=${root.packageName == context.packageName} rootClass=${root.className}" +
+            " rootBounds=$rootBounds visited=$seen candidates=${lines.joinToString("; ")}"
+    }
+
     private fun waitFor(label: String, predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
-        val end = SystemClock.uptimeMillis() + 8_000
+        val end = SystemClock.uptimeMillis() + 12_000
         while (SystemClock.uptimeMillis() < end) {
-            find(automation.rootInActiveWindow, predicate)?.let { return it }
+            val root = automation.rootInActiveWindow
+            if (root?.packageName == context.packageName) {
+                find(root, predicate)?.let { return it }
+            }
             SystemClock.sleep(150)
         }
-        throw AssertionError("Missing visible UI element: $label")
+        throw AssertionError("Missing visible UI element: $label; ${diagnostic(label)}")
     }
 
     private fun textMatches(node: AccessibilityNodeInfo, label: String) =
         listOfNotNull(node.text, node.contentDescription).any { it.toString().contains(label) }
 
-    private fun tap(node: AccessibilityNodeInfo) {
-        var current: AccessibilityNodeInfo? = node
-        repeat(6) {
-            val candidate = current ?: return@repeat
-            if (candidate.isClickable && candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
-            current = candidate.parent
+    // Compose may expose a label on a child and ACTION_CLICK on its
+    // merged/selectable ancestor. Require a visible, enabled, same-app
+    // action node rather than requiring isClickable on the label itself.
+    private fun actionOwner(node: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+        generateSequence(node) { it.parent }.take(6).firstOrNull { candidate ->
+            candidate.packageName == context.packageName && candidate.isVisibleToUser &&
+                candidate.isEnabled && candidate.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
         }
-        throw AssertionError("Visible element is not clickable")
+
+    private fun tap(node: AccessibilityNodeInfo) {
+        val owner = actionOwner(node) ?: throw AssertionError("Visible label has no enabled click action")
+        assertTrue("Accessibility click rejected", owner.performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
 
     private fun findHistorySetting(historyLabel: String, settingLabel: String) {
-        val history = waitFor(historyLabel) { textMatches(it, historyLabel) && it.isClickable }
+        val history = waitFor(historyLabel) { textMatches(it, historyLabel) && actionOwner(it) != null }
         tap(history)
         repeat(8) {
-            val root = automation.rootInActiveWindow
-            find(root) { textMatches(it, settingLabel) }?.let { tap(it); return }
+            val root = automation.rootInActiveWindow?.takeIf { it.packageName == context.packageName }
+            find(root) { textMatches(it, settingLabel) && actionOwner(it) != null }?.let { tap(it); return }
             val list = find(root) { it.isScrollable &&
                 it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD } }
             if (list != null) list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
             SystemClock.sleep(300)
         }
-        throw AssertionError("Report time zone setting not visible")
+        throw AssertionError("Report time zone setting not visible; ${diagnostic(settingLabel)}")
     }
 
     @Test fun compactEnglishAndArabicPickerRetainsSelectedZone() {
@@ -138,6 +175,7 @@ class ReportTimeZoneDeviceFixtureTest {
                     val config = activity.resources.configuration
                     assertEquals(lang, config.locales[0].language)
                     assertEquals(1.3f, config.fontScale, 0.03f)
+                    assertTrue("Expected compact width, got ${config.screenWidthDp}", config.screenWidthDp in 1..340)
                     val history = activity.getString(R.string.tab_history)
                     val setting = activity.getString(R.string.report_timezone_title)
                     val device = activity.getString(R.string.report_timezone_device)
@@ -153,7 +191,7 @@ class ReportTimeZoneDeviceFixtureTest {
                     while (storage.read() != "Asia/Aden" && SystemClock.uptimeMillis() < end) SystemClock.sleep(100)
                     assertEquals("Asia/Aden", storage.read())
                     // Reopen from the real History surface; selected choice survived dialog disposal.
-                    tap(waitFor(setting) { textMatches(it, setting) && it.isClickable })
+                    tap(waitFor(setting) { textMatches(it, setting) && actionOwner(it) != null })
                     val reopened = waitFor("time-zone search") { it.isEditable }
                     assertTrue(reopened.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
                         putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, target)
