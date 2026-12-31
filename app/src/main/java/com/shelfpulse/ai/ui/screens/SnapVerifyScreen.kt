@@ -111,8 +111,9 @@ fun SnapVerifyScreen(
     val renderedManualWidth = renderedManualBitmap?.width ?: 0
     val renderedManualHeight = renderedManualBitmap?.height ?: 0
     var showBarcodeSheet by remember { mutableStateOf(false) }
-    var shelfInput by remember { mutableStateOf("") }
-    var notesInput by remember { mutableStateOf("") }
+    // Freeze the generation rendered by this dialog. Its fields are owned
+    // by the ViewModel draft, not a screen-local remember that outlives photos.
+    val renderedMetadataGeneration = uiState.generation
 
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     val cameraLifetime = remember { CameraScreenLifetime() }
@@ -1453,8 +1454,8 @@ fun SnapVerifyScreen(
                         }
 
                         OutlinedTextField(
-                            value = shelfInput,
-                            onValueChange = { shelfInput = it },
+                            value = uiState.reviewShelfLocation,
+                            onValueChange = { viewModel.setReviewShelfLocation(renderedMetadataGeneration, it) },
                             label = { Text(stringResource(R.string.lbl_shelf_aisle)) },
                             placeholder = { Text(stringResource(R.string.hint_shelf_aisle)) },
                             colors = OutlinedTextFieldDefaults.colors(
@@ -1468,8 +1469,8 @@ fun SnapVerifyScreen(
                         )
 
                         OutlinedTextField(
-                            value = notesInput,
-                            onValueChange = { notesInput = it },
+                            value = uiState.reviewOperatorNotes,
+                            onValueChange = { viewModel.setReviewOperatorNotes(renderedMetadataGeneration, it) },
                             label = { Text(stringResource(R.string.lbl_notes)) },
                             placeholder = { Text(stringResource(R.string.hint_notes)) },
                             colors = OutlinedTextFieldDefaults.colors(
@@ -1490,8 +1491,7 @@ fun SnapVerifyScreen(
                             val initialStatus = syncAdmission?.status ?: "LOCAL_ONLY"
 
                             val accepted = viewModel.saveSession(
-                                shelfLocation = shelfInput,
-                                notes = notesInput,
+                                expectedGeneration = renderedMetadataGeneration,
                                 initialSyncStatus = initialStatus,
                                 syncConnectionId = syncAdmission?.connectionId,
                                 syncRecipientLabel = syncAdmission?.recipientLabel,
