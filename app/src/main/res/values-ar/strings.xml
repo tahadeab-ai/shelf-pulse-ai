@@ -360,4 +360,10 @@
     <string name="snap_import_failed">تعذّر استيراد الصورة. اختر صورة أخرى أو حاول مجددًا.</string>
     <string name="manual_enable_camera">تفعيل الكاميرا</string>
     <string name="manual_save_uncertain">تعذّر التحقق من نتيجة الحفظ. راجع سجل الجرد قبل بدء مراجعة جديدة؛ لا تكرر هذا العد.</string>
+    <string name="report_timezone_title">المنطقة الزمنية للتقارير</string>
+    <string name="report_timezone_description">تؤثر في التواريخ المعروضة وتقارير CSV وPDF والصور فقط. تبقى بيانات الجرد وJSON الأصلية كما هي.</string>
+    <string name="report_timezone_device">اتباع توقيت الجهاز</string>
+    <string name="report_timezone_search">البحث بالمدينة أو المنطقة أو التوقيت</string>
+    <string name="report_timezone_no_results">لا توجد مناطق زمنية مطابقة.</string>
+    <string name="report_timezone_save_failed">تعذر حفظ المنطقة الزمنية. حاول مجددًا.</string>
 </resources>

@@ -13,6 +13,8 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import com.shelfpulse.ai.R
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
+import com.shelfpulse.ai.data.storage.ReportTimeZoneStorage
+import com.shelfpulse.ai.domain.model.ReportTimeZone
 import com.shelfpulse.ai.domain.model.InventorySession
 import com.shelfpulse.ai.domain.model.MANUAL_SNAP_MODE
 import com.shelfpulse.ai.domain.model.ShelfScanRecord
@@ -31,8 +33,8 @@ internal class MissingProofPhotoException : IOException("No readable photo is av
 
 object ExportManager {
 
-    fun generateCsvString(session: InventorySession, records: List<ShelfScanRecord>): String {
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+    fun generateCsvString(session: InventorySession, records: List<ShelfScanRecord>, zone: TimeZone = TimeZone.getDefault()): String {
+        val dateFormat = ReportTimeZone.formatter("yyyy-MM-dd HH:mm:ss Z", Locale.US, zone)
         val dateString = dateFormat.format(Date(session.timestamp))
 
         val sb = StringBuilder()
@@ -74,8 +76,8 @@ object ExportManager {
         return sb.toString()
     }
 
-    fun generateAllSessionsCsvString(sessions: List<InventorySession>): String {
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+    fun generateAllSessionsCsvString(sessions: List<InventorySession>, zone: TimeZone = TimeZone.getDefault()): String {
+        val dateFormat = ReportTimeZone.formatter("yyyy-MM-dd HH:mm:ss Z", Locale.US, zone)
         val sb = StringBuilder()
         // Prepend UTF-8 BOM for Microsoft Excel compatibility
         sb.append("\uFEFF")
@@ -171,7 +173,7 @@ object ExportManager {
     fun exportCsv(context: Context, session: InventorySession, records: List<ShelfScanRecord>): Uri {
         val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val file = File(exportsDir, "shelfpulse_session_${session.id}_${session.timestamp}.csv")
-        val content = generateCsvString(session, records)
+        val content = generateCsvString(session, records, ReportTimeZoneStorage(context).resolve())
 
         FileOutputStream(file).use { out ->
             out.write(content.toByteArray(StandardCharsets.UTF_8))
@@ -185,7 +187,7 @@ object ExportManager {
         val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val timestamp = System.currentTimeMillis()
         val file = File(exportsDir, "shelfpulse_store_summary_$timestamp.csv")
-        val content = generateAllSessionsCsvString(sessions)
+        val content = generateAllSessionsCsvString(sessions, ReportTimeZoneStorage(context).resolve())
 
         FileOutputStream(file).use { out ->
             out.write(content.toByteArray(StandardCharsets.UTF_8))
@@ -211,7 +213,8 @@ object ExportManager {
     fun createAnnotatedBitmap(
         baseBitmap: Bitmap,
         session: InventorySession,
-        records: List<ShelfScanRecord>
+        records: List<ShelfScanRecord>,
+        zone: TimeZone = TimeZone.getDefault()
     ): Bitmap {
         val workingBitmap = baseBitmap.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(workingBitmap)
@@ -248,7 +251,7 @@ object ExportManager {
         }
 
         // Bottom Watermark Bar
-        val barHeight = (h * 0.05f).coerceIn(40f, 90f)
+        val barHeight = (h * 0.05f).coerceIn(40f, 90f).coerceAtMost(h)
         val barPaint = Paint().apply {
             color = 0xDD0F172A.toInt() // dark translucent slate
             style = Paint.Style.FILL
@@ -258,17 +261,34 @@ object ExportManager {
         val textPaint = Paint().apply {
             color = 0xFFF1F5F9.toInt()
             isAntiAlias = true
-            textSize = (barHeight * 0.40f).coerceIn(14f, 32f)
+            textSize = (barHeight * 0.30f).coerceAtMost(28f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
 
-        val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(session.timestamp))
+        val dateStr = ReportTimeZone.formatter("yyyy-MM-dd HH:mm Z", Locale.US, zone).format(Date(session.timestamp))
         val skuStr = session.productName?.let { " • $it" } ?: ""
         val sourceName = if (session.mode == MANUAL_SNAP_MODE) "ShelfPulse Manual (no AI)" else "ShelfPulse AI"
-        val watermarkText = "$sourceName • ${session.shelfLocation} • Count: ${session.totalCount}$skuStr • $dateStr"
-        canvas.drawText(watermarkText, 20f, h - (barHeight * 0.32f), textPaint)
+        val watermarkText = "$sourceName • ${session.shelfLocation} • Count: ${session.totalCount}$skuStr"
+        val inset = minOf(20f, w * 0.04f)
+        // Reserve a full-width, independent line for the time. Long labels must not
+        // obscure the date or force its text size to shrink with the label.
+        val lineHeight = barHeight / 2f
+        drawFittedWatermarkLine(canvas, textPaint, watermarkText, inset, h - barHeight, w - 2 * inset, lineHeight)
+        drawFittedWatermarkLine(canvas, textPaint, dateStr, inset, h - lineHeight, w - 2 * inset, lineHeight)
 
         return workingBitmap
+    }
+
+    internal fun drawFittedWatermarkLine(canvas: Canvas, paint: Paint, text: String, left: Float,
+        top: Float, availableWidth: Float, lineHeight: Float) {
+        val fitted = Paint(paint)
+        val width = fitted.measureText(text)
+        val height = fitted.fontMetrics.bottom - fitted.fontMetrics.top
+        val scale = minOf(1f, availableWidth / width.coerceAtLeast(1f), lineHeight / height.coerceAtLeast(1f))
+        fitted.textSize *= scale
+        val metrics = fitted.fontMetrics
+        val baseline = top + (lineHeight - (metrics.bottom - metrics.top)) / 2f - metrics.top
+        canvas.drawText(text, left, baseline, fitted)
     }
 
     fun exportAnnotatedImage(
@@ -288,7 +308,7 @@ object ExportManager {
         val baseBmp = bitmap ?: SessionPhotoStore.loadPhoto(session.photoPath)
             ?: throw MissingProofPhotoException()
         try {
-            val workingBitmap = createAnnotatedBitmap(baseBmp, session, records)
+            val workingBitmap = createAnnotatedBitmap(baseBmp, session, records, ReportTimeZoneStorage(context).resolve())
             try {
                 return AnnotatedShareCache.create(context.cacheDir, session.id,
                     encode = { out ->
@@ -316,9 +336,10 @@ object ExportManager {
         val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val file = File(exportsDir, "shelfpulse_session_${session.id}_report.pdf")
 
+        val zone = ReportTimeZoneStorage(context).resolve()
         val baseBmp = snapshotBitmap ?: SessionPhotoStore.loadPhoto(session.photoPath)
         val imageToEmbed = if (baseBmp != null) {
-            createAnnotatedBitmap(baseBmp, session, records)
+            createAnnotatedBitmap(baseBmp, session, records, zone)
         } else null
 
         val document = PdfDocument()
@@ -349,7 +370,7 @@ object ExportManager {
         }
         canvas.drawText("Retail Inventory Audit & Visual Verification Report", 30f, 56f, subTitlePaint)
 
-        val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(session.timestamp))
+        val dateStr = ReportTimeZone.formatter("yyyy-MM-dd HH:mm:ss Z", Locale.US, zone).format(Date(session.timestamp))
         val datePaint = Paint().apply {
             color = 0xFF94A3B8.toInt()
             textSize = 10f

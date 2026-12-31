@@ -1,0 +1,176 @@
+package com.shelfpulse.ai
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.ConnectivityManager
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.shelfpulse.ai.data.export.ExportManager
+import com.shelfpulse.ai.data.storage.ReportTimeZoneStorage
+import com.shelfpulse.ai.domain.model.InventorySession
+import com.shelfpulse.ai.domain.model.ReportTimeZone
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.time.Instant
+
+/** Synthetic, model-free device assertions. Run only on a disposable offline QA emulator. */
+@RunWith(AndroidJUnit4::class)
+class ReportTimeZoneDeviceFixtureTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val automation = instrumentation.uiAutomation
+
+    private fun requireFixture() {
+        check(BuildConfig.MODEL_FREE && context.packageName == "com.shelfpulse.ai.emulator")
+        check(context.getSystemService(ConnectivityManager::class.java)?.activeNetwork == null)
+        check((context.applicationContext as ShelfPulseApplication).nativeEngine.modelReady.value.not())
+        check(File("/proc/self/maps").useLines { lines -> lines.none { it.contains("lib_shelfpulse_native.so") } })
+    }
+
+    @Test fun narrowPhotoPreservesIndependentTimestampLine() {
+        requireFixture()
+        val original = Bitmap.createBitmap(120, 200, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
+        val session = InventorySession(id = 1, timestamp = Instant.parse("2026-03-08T07:00:00Z").toEpochMilli(),
+            shelfLocation = "Shelf", totalCount = 0)
+        val zone = ReportTimeZone.resolve("America/New_York")
+        val short = ExportManager.createAnnotatedBitmap(original, session, emptyList(), zone)
+        val long = ExportManager.createAnnotatedBitmap(original, session.copy(shelfLocation = "Long label ".repeat(70)),
+            emptyList(), zone)
+        val other = ExportManager.createAnnotatedBitmap(original, session, emptyList(), ReportTimeZone.resolve("Asia/Aden"))
+        try {
+            assertEquals(original.width, long.width)
+            assertEquals(original.height, long.height)
+            assertEquals(Color.BLACK, original.getPixel(5, 190))
+            var bright = 0
+            var changed = 0
+            for (y in 180 until 200) for (x in 0 until 120) {
+                val pixel = short.getPixel(x, y)
+                assertEquals(pixel, long.getPixel(x, y))
+                if (Color.red(pixel) > 150) bright++
+                if (pixel != other.getPixel(x, y)) changed++
+            }
+            assertTrue("Date glyphs must be visible in their own line", bright > 0)
+            assertTrue("Changing time zone must change the rendered date line", changed > 0)
+        } finally {
+            short.recycle(); long.recycle(); other.recycle(); original.recycle()
+        }
+    }
+
+    private fun shell(command: String): String =
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
+            .bufferedReader().use { it.readText() }.trim()
+
+    private fun find(root: AccessibilityNodeInfo?, predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        if (root == null) return null
+        if (root.isVisibleToUser && predicate(root)) return root
+        for (i in 0 until root.childCount) find(root.getChild(i), predicate)?.let { return it }
+        return null
+    }
+
+    private fun waitFor(label: String, predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
+        val end = SystemClock.uptimeMillis() + 8_000
+        while (SystemClock.uptimeMillis() < end) {
+            find(automation.rootInActiveWindow, predicate)?.let { return it }
+            SystemClock.sleep(150)
+        }
+        throw AssertionError("Missing visible UI element: $label")
+    }
+
+    private fun textMatches(node: AccessibilityNodeInfo, label: String) =
+        listOfNotNull(node.text, node.contentDescription).any { it.toString().contains(label) }
+
+    private fun tap(node: AccessibilityNodeInfo) {
+        var current: AccessibilityNodeInfo? = node
+        repeat(6) {
+            val candidate = current ?: return@repeat
+            if (candidate.isClickable && candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+            current = candidate.parent
+        }
+        throw AssertionError("Visible element is not clickable")
+    }
+
+    private fun findHistorySetting(historyLabel: String, settingLabel: String) {
+        val history = waitFor(historyLabel) { textMatches(it, historyLabel) && it.isClickable }
+        tap(history)
+        repeat(8) {
+            val root = automation.rootInActiveWindow
+            find(root) { textMatches(it, settingLabel) }?.let { tap(it); return }
+            val list = find(root) { it.isScrollable &&
+                it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD } }
+            if (list != null) list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+            SystemClock.sleep(300)
+        }
+        throw AssertionError("Report time zone setting not visible")
+    }
+
+    @Test fun compactEnglishAndArabicPickerRetainsSelectedZone() {
+        requireFixture()
+        val storage = ReportTimeZoneStorage(context)
+        val prior = storage.read()
+        val oldFont = shell("settings get system font_scale")
+        val oldSize = Regex("Override size: (\\d+x\\d+)").find(shell("wm size"))?.groupValues?.get(1)
+        val oldDensity = Regex("Override density: (\\d+)").find(shell("wm density"))?.groupValues?.get(1)
+        val oldLocales = AppCompatDelegate.getApplicationLocales()
+        val app = context.applicationContext as ShelfPulseApplication
+        try {
+            check(runBlocking { storage.save(null) })
+            shell("wm size 480x800")
+            shell("wm density 240")
+            shell("settings put system font_scale 1.3")
+            for ((lang, target) in listOf("en" to "Aden", "ar" to "عدن")) {
+                instrumentation.runOnMainSync {
+                    AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(lang))
+                }
+                val activity = instrumentation.startActivitySync(Intent(context, com.shelfpulse.ai.ui.MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                try {
+                    instrumentation.waitForIdleSync()
+                    val config = activity.resources.configuration
+                    assertEquals(lang, config.locales[0].language)
+                    assertEquals(1.3f, config.fontScale, 0.03f)
+                    val history = activity.getString(R.string.tab_history)
+                    val setting = activity.getString(R.string.report_timezone_title)
+                    val device = activity.getString(R.string.report_timezone_device)
+                    check(runBlocking { storage.save(null) })
+                    findHistorySetting(history, setting)
+                    waitFor(device) { textMatches(it, device) }
+                    val edit = waitFor("time-zone search") { it.isEditable }
+                    assertTrue(edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, target)
+                    }))
+                    tap(waitFor("Asia/Aden") { textMatches(it, "Asia/Aden") })
+                    val end = SystemClock.uptimeMillis() + 8_000
+                    while (storage.read() != "Asia/Aden" && SystemClock.uptimeMillis() < end) SystemClock.sleep(100)
+                    assertEquals("Asia/Aden", storage.read())
+                    // Reopen from the real History surface; selected choice survived dialog disposal.
+                    tap(waitFor(setting) { textMatches(it, setting) && it.isClickable })
+                    val reopened = waitFor("time-zone search") { it.isEditable }
+                    assertTrue(reopened.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, target)
+                    }))
+                    val row = waitFor("selected Asia/Aden") { textMatches(it, "Asia/Aden") }
+                    generateSequence(row) { it.parent }.take(4).any { it.isChecked || it.isSelected }
+                        .also { assertTrue("Retained zone must be selected", it) }
+                    assertEquals("Asia/Aden", storage.read())
+                } finally { instrumentation.runOnMainSync { activity.finish() } }
+            }
+            check(!app.nativeEngine.modelReady.value)
+        } finally {
+            check(runBlocking { storage.save(prior) })
+            instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(oldLocales) }
+            shell(if (oldFont == "null") "settings delete system font_scale" else "settings put system font_scale $oldFont")
+            shell(if (oldSize == null) "wm size reset" else "wm size $oldSize")
+            shell(if (oldDensity == null) "wm density reset" else "wm density $oldDensity")
+        }
+    }
+}
