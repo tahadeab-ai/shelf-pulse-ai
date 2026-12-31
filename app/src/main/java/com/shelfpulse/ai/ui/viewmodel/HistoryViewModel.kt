@@ -13,6 +13,7 @@ import com.shelfpulse.ai.data.export.AnnotatedShareCache
 import com.shelfpulse.ai.data.export.AnnotatedShareCacheFullException
 import com.shelfpulse.ai.data.export.ExportManager
 import com.shelfpulse.ai.data.export.MissingProofPhotoException
+import com.shelfpulse.ai.data.export.PdfNotesCapacityException
 import com.shelfpulse.ai.data.repository.InventoryRepository
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.data.sync.HttpSyncConnector
@@ -124,6 +125,11 @@ class HistoryViewModel(
             } catch (_: AnnotatedShareCacheFullException) {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(context, context.getString(R.string.export_annotated_cache_full), Toast.LENGTH_LONG).show()
+                }
+                return@launch
+            } catch (_: PdfNotesCapacityException) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, context.getString(R.string.export_pdf_notes_capacity), Toast.LENGTH_LONG).show()
                 }
                 return@launch
             } catch (_: MissingProofPhotoException) {
