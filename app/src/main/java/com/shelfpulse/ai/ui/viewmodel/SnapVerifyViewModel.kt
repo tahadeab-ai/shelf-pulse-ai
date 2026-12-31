@@ -71,6 +71,9 @@ data class SnapVerifyUiState(
     val linkedBrand: String? = null,
     val linkedExpectedStock: Int? = null,
     val linkedUnitPrice: Double? = null,
+    // Typed report metadata belongs to this exact in-memory photo draft.
+    internal val reviewShelfLocation: String = "",
+    internal val reviewOperatorNotes: String = "",
     // In-memory UI selection owned by the exact photo generation; never persisted.
     internal val manualMarkerModeGeneration: Long? = null,
     internal val manualMarkerModeSelection: ManualMarkerMode = ManualMarkerMode.ADD
@@ -255,6 +258,7 @@ class SnapVerifyViewModel(
         inferenceJob?.cancel()
         _uiState.value = current.copy(
             generation = current.generation + 1, capturedBitmap = bitmap,
+            reviewShelfLocation = "", reviewOperatorNotes = "",
             scanStatus = PhotoScanStatus.MANUAL_REVIEW, detections = emptyList(),
             telemetry = Telemetry(targetResolution = 0, tileCount = 0),
             selectedBoxIndex = null, isSaved = false, lastSavedSessionId = null,
@@ -275,6 +279,7 @@ class SnapVerifyViewModel(
         _uiState.update {
             it.copy(
                 generation = it.generation + 1,
+                reviewShelfLocation = "", reviewOperatorNotes = "",
                 capturedBitmap = bitmap,
                 scanMode = mode,
                 scanStatus = PhotoScanStatus.RUNNING,
@@ -359,9 +364,25 @@ class SnapVerifyViewModel(
     }
 
     @MainThread
+    internal fun setReviewShelfLocation(expectedGeneration: Long, value: String) =
+        updateReviewMetadata(expectedGeneration) { it.copy(reviewShelfLocation = value) }
+
+    @MainThread
+    internal fun setReviewOperatorNotes(expectedGeneration: Long, value: String) =
+        updateReviewMetadata(expectedGeneration) { it.copy(reviewOperatorNotes = value) }
+
+    @MainThread
+    private fun updateReviewMetadata(expectedGeneration: Long, edit: (SnapVerifyUiState) -> SnapVerifyUiState) {
+        _uiState.update { current ->
+            if (current.generation != expectedGeneration || !current.canCommitReview ||
+                current.generation in _savingDrafts.value) current
+            else edit(current)
+        }
+    }
+
+    @MainThread
     fun saveSession(
-        shelfLocation: String,
-        notes: String,
+        expectedGeneration: Long,
         initialSyncStatus: String = "LOCAL_ONLY",
         context: Context? = null,
         syncConnectionId: String? = null,
@@ -369,7 +390,10 @@ class SnapVerifyViewModel(
         onComplete: (Long) -> Unit = {}
     ): Boolean {
         val captured = _uiState.value
-        if (!captured.canCommitReview || captured.generation in _savingDrafts.value) return false
+        // A delayed dialog callback must not commit whichever capture happens
+        // to be current. Capture its exact generation and metadata together.
+        if (captured.generation != expectedGeneration || !captured.canCommitReview ||
+            captured.generation in _savingDrafts.value) return false
         val state = captured.copy(saveFailed = false)
         val confirmation = processCatalogWriteFence.confirm()
         _savingDrafts.update { it + state.generation }
@@ -388,9 +412,9 @@ class SnapVerifyViewModel(
                             val frontCount = validDetections.size
                             val depth = state.depthMultiplier.coerceIn(1, 20)
                             val session = InventorySession(
-                                shelfLocation = shelfLocation.ifBlank { "Unspecified Shelf" },
+                                shelfLocation = state.reviewShelfLocation.ifBlank { "Unspecified Shelf" },
                                 totalCount = frontCount * depth,
-                                operatorNotes = notes,
+                                operatorNotes = state.reviewOperatorNotes,
                                 mode = if (state.isManualReview) MANUAL_SNAP_MODE else when (state.scanMode) {
                                     ScanMode.SAHI_2X2 -> "SNAP_VERIFY_SAHI_2X2"
                                     ScanMode.SAHI_3X3 -> "SNAP_VERIFY_SAHI_3X3"
