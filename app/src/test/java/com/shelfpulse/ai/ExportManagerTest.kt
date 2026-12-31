@@ -11,6 +11,7 @@ import org.json.JSONObject
 import org.junit.Test
 import org.junit.Assert.assertThrows
 import java.io.File
+import java.util.TimeZone
 
 class ExportManagerTest {
 
@@ -111,6 +112,33 @@ class ExportManagerTest {
         assertThat(csv).contains("Item #,Class ID,Confidence,Track ID,Type,X1,Y1,X2,Y2,SKU ID")
         assertThat(csv).contains("AUTO_DETECT")
         assertThat(csv).contains("MANUAL_ADD")
+    }
+
+    @Test
+    fun generateJsonString_dateIsoUsesUtcRegardlessOfDeviceTimeZone() {
+        val timestamp = 1710000000123L
+        val session = InventorySession(
+            id = 203,
+            timestamp = timestamp,
+            shelfLocation = "Manual shelf",
+            totalCount = 0,
+            mode = MANUAL_SNAP_MODE
+        )
+        val originalZone = TimeZone.getDefault()
+        try {
+            for (zoneId in listOf("Asia/Aden", "America/New_York")) {
+                TimeZone.setDefault(TimeZone.getTimeZone(zoneId))
+                assertThat(TimeZone.getDefault().id).isEqualTo(zoneId)
+                val root = JSONObject(ExportManager.generateJsonString(session, emptyList()))
+                val sessionJson = root.getJSONObject("session")
+                assertThat(root.getString("schemaVersion")).isEqualTo("2.1")
+                assertThat(sessionJson.getLong("timestamp")).isEqualTo(timestamp)
+                assertThat(sessionJson.getString("dateIso")).isEqualTo("2024-03-09T16:00:00.123Z")
+                assertThat(sessionJson.getString("mode")).isEqualTo(MANUAL_SNAP_MODE)
+            }
+        } finally {
+            TimeZone.setDefault(originalZone)
+        }
     }
 
     @Test
