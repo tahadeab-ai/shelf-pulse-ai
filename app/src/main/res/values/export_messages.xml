@@ -4,4 +4,5 @@
     <string name="export_failed_generic">Could not export or share the report. Please try again.</string>
     <string name="export_pdf_photo_absent">PHOTO EVIDENCE NOT AVAILABLE - no shelf image in this report.</string>
     <string name="export_annotated_cache_full">The temporary image-share limit was reached. Choose PDF, CSV or JSON, or try again when older shares expire.</string>
+    <string name="history_photo_unavailable">Saved shelf photo is unavailable.</string>
 </resources>

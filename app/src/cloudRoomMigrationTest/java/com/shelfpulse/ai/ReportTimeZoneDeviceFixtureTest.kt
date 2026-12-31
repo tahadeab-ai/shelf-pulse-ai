@@ -14,6 +14,12 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.shelfpulse.ai.ui.components.ReportTimeZoneDialog
 import java.util.TimeZone
 import java.util.UUID
@@ -22,11 +28,17 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.shelfpulse.ai.data.export.ExportManager
 import com.shelfpulse.ai.data.storage.ReportTimeZoneStorage
+import com.shelfpulse.ai.data.storage.SessionPhotoStore
+import com.shelfpulse.ai.ui.screens.HistoryPhotoPreview
+import com.shelfpulse.ai.ui.screens.HistoryPhotoPreviewBody
+import com.shelfpulse.ai.ui.screens.loadHistoryPhotoPreview
+import com.shelfpulse.ai.ui.theme.Slate900
 import com.shelfpulse.ai.domain.model.InventorySession
 import com.shelfpulse.ai.domain.model.ReportTimeZone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import com.shelfpulse.ai.ui.viewmodel.runBulkCsvShare
 import org.junit.Assert.*
 import org.junit.Test
@@ -148,6 +160,99 @@ class ReportTimeZoneDeviceFixtureTest {
         } finally {
             // Delete only the unique directory this fixture created.
             check(fixtureRoot.deleteRecursively())
+        }
+        requireFixture()
+    }
+
+    /** Real Android missing/corrupt/valid photo decoding and the actual preview
+     * content transitioning out of loading; no live inventory or real evidence. */
+    @Test fun historyPhotoReadFailureEndsLoadingInBothLanguages() {
+        requireFixture()
+        val root = File(context.cacheDir, "history-photo-fixture-${UUID.randomUUID()}")
+        check(root.mkdir())
+        val oldFont = shell("settings get system font_scale")
+        val oldSize = Regex("Override size: (\\d+x\\d+)").find(shell("wm size"))?.groupValues?.get(1)
+        val oldDensity = Regex("Override density: (\\d+)").find(shell("wm density"))?.groupValues?.get(1)
+        val oldLocales = AppCompatDelegate.getApplicationLocales()
+        try {
+            val missing = File(root, "missing.jpg")
+            val corrupt = File(root, "corrupt.jpg").apply { writeText("not a JPEG") }
+            val valid = File(root, "valid.jpg")
+            val bitmap = Bitmap.createBitmap(32, 24, Bitmap.Config.ARGB_8888)
+            try {
+                bitmap.eraseColor(Color.BLACK)
+                valid.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it)) }
+            } finally { bitmap.recycle() }
+            runBlocking(Dispatchers.IO) {
+                assertSame(HistoryPhotoPreview.Unavailable,
+                    loadHistoryPhotoPreview { SessionPhotoStore.loadPhoto(missing.absolutePath) })
+                assertSame(HistoryPhotoPreview.Unavailable,
+                    loadHistoryPhotoPreview { SessionPhotoStore.loadThumbnail(corrupt.absolutePath, 320, 180) })
+                val ready = loadHistoryPhotoPreview { SessionPhotoStore.loadPhoto(valid.absolutePath) }
+                assertTrue("Valid evidence must remain previewable", ready is HistoryPhotoPreview.Ready)
+                val decoded = (ready as HistoryPhotoPreview.Ready).bitmap
+                try { assertEquals(32, decoded.width); assertEquals(24, decoded.height) }
+                finally { decoded.recycle() }
+                assertSame(HistoryPhotoPreview.Unavailable,
+                    loadHistoryPhotoPreview { throw IllegalStateException("synthetic read failure") })
+                val cancellation = CancellationException("fixture cancellation")
+                val caught = try {
+                    loadHistoryPhotoPreview { throw cancellation }
+                    null
+                } catch (e: CancellationException) { e }
+                assertSame(cancellation, caught)
+            }
+
+            shell("wm size 480x800")
+            shell("wm density 240")
+            shell("settings put system font_scale 1.3")
+            for (lang in listOf("en", "ar")) {
+                instrumentation.runOnMainSync {
+                    AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(lang))
+                }
+                val activity = instrumentation.startActivitySync(Intent(context, com.shelfpulse.ai.ui.MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                    as com.shelfpulse.ai.ui.MainActivity
+                try {
+                    instrumentation.waitForIdleSync()
+                    val config = activity.resources.configuration
+                    assertEquals(lang, config.locales[0].language)
+                    assertEquals(1.3f, config.fontScale, 0.03f)
+                    assertTrue(config.screenWidthDp in 1..340)
+                    instrumentation.runOnMainSync {
+                        activity.setContent {
+                            MaterialTheme {
+                                Surface(color = Slate900) {
+                                    var preview by remember { mutableStateOf<HistoryPhotoPreview>(HistoryPhotoPreview.Loading) }
+                                    LaunchedEffect(Unit) {
+                                        preview = loadHistoryPhotoPreview {
+                                            withContext(Dispatchers.IO) {
+                                                SessionPhotoStore.loadPhoto(corrupt.absolutePath)
+                                            }
+                                        }
+                                    }
+                                    HistoryPhotoPreviewBody(preview)
+                                }
+                            }
+                        }
+                    }
+                    val expected = activity.getString(R.string.history_photo_unavailable)
+                    val notice = waitFor(expected) { textMatches(it, expected) }
+                    val bounds = Rect().also(notice::getBoundsInScreen)
+                    val window = checkNotNull(automation.rootInActiveWindow)
+                    assertEquals(context.packageName, window.packageName.toString())
+                    assertTrue(!bounds.isEmpty && Rect().also(window::getBoundsInScreen).contains(bounds))
+                    assertNull("A completed unreadable photo is not still loading", find(window) {
+                        it.className?.toString() == "android.widget.ProgressBar" || it.rangeInfo != null
+                    })
+                } finally { instrumentation.runOnMainSync { activity.finish() } }
+            }
+        } finally {
+            instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(oldLocales) }
+            shell(if (oldFont == "null") "settings delete system font_scale" else "settings put system font_scale $oldFont")
+            shell(if (oldSize == null) "wm size reset" else "wm size $oldSize")
+            shell(if (oldDensity == null) "wm density reset" else "wm density $oldDensity")
+            check(root.deleteRecursively())
         }
         requireFixture()
     }
