@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 internal class MissingProofPhotoException : IOException("No readable photo is available for this session")
 
@@ -110,7 +111,9 @@ object ExportManager {
         val sessionObj = JSONObject()
         sessionObj.put("id", session.id)
         sessionObj.put("timestamp", session.timestamp)
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        val dateFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
         sessionObj.put("dateIso", dateFormat.format(Date(session.timestamp)))
         sessionObj.put("shelfLocation", session.shelfLocation)
         sessionObj.put("frontFacings", session.frontFacings)
