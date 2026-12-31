@@ -96,7 +96,76 @@ jobs:
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           "$sdk/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.shelfpulse.ai.emulator' versionCode='15' versionName='2.5.1'"
           "$sdk/build-tools/35.0.0/aapt" dump badging "$tests" | grep -F "package: name='com.shelfpulse.ai.emulator.test'"
-          "$sdk/build-tools/35.0.0/aapt" dump badging "$tests" | grep -F "instrumentation: name='androidx.test.runner.AndroidJUnitRunner' targetPackage='com.shelfpulse.ai.emulator'"
+          test_manifest="$RUNNER_TEMP/shelfpulse-pdf-test-manifest.txt"
+          "$sdk/build-tools/35.0.0/aapt2" dump xmltree --file AndroidManifest.xml "$tests" > "$test_manifest"
+          test -s "$test_manifest"
+          python3 - "$test_manifest" <<'PY'
+          import re
+          import sys
+
+          # AAPT2 prints Android's namespace URI, whereas some SDK builds use
+          # the android prefix. Verify the exact runner and target only on the
+          # root's unique instrumentation element.
+          element_pattern = re.compile(r'^(\s*)E:\s+([^\s(]+)')
+          relevant_attr = re.compile(
+              r'^(\s*)A:\s+(?:android:|http://schemas.android.com/apk/res/android:)'
+              r'(?:name|targetPackage)\b'
+          )
+          attr_pattern = re.compile(
+              r'^\s*A:\s+(?:android:|http://schemas.android.com/apk/res/android:)'
+              r'(name|targetPackage)\((0x[0-9a-fA-F]+)\)="([^"]+)"(?:\s+\(Raw:\s+"([^"]*)"\))?\s*$'
+          )
+          expected = {
+              "name": ("0x01010003", "androidx.test.runner.AndroidJUnitRunner"),
+              "targetPackage": ("0x01010021", "com.shelfpulse.ai.emulator"),
+          }
+
+          def verify(lines):
+              elements = []
+              instrumentations = []
+              roots = 0
+              for line in lines:
+                  match = element_pattern.match(line)
+                  if match:
+                      depth = len(match.group(1))
+                      tag = match.group(2)
+                      while elements and elements[-1][0] >= depth:
+                          elements.pop()
+                      if not elements:
+                          roots += 1
+                          if roots != 1 or tag != "manifest":
+                              raise ValueError("Expected one manifest root")
+                      if tag == "instrumentation":
+                          if [name for _, name, _ in elements] != ["manifest"]:
+                              raise ValueError("Instrumentation is not a direct manifest child")
+                          attributes = {}
+                          instrumentations.append(attributes)
+                      else:
+                          attributes = None
+                      elements.append((depth, tag, attributes))
+                      continue
+                  if not elements or elements[-1][1] != "instrumentation":
+                      continue
+                  relevant = relevant_attr.match(line)
+                  if relevant:
+                      attr = attr_pattern.match(line)
+                      if not attr or len(relevant.group(1)) <= elements[-1][0]:
+                          raise ValueError("Malformed instrumentation attribute")
+                      name, resource_id, value, raw = attr.groups()
+                      attributes = elements[-1][2]
+                      if name in attributes or (raw is not None and raw != value):
+                          raise ValueError("Ambiguous instrumentation attribute")
+                      attributes[name] = (resource_id.lower(), value)
+              if roots != 1 or instrumentations != [expected]:
+                  raise ValueError("Unexpected or missing instrumentation runner/target")
+
+          try:
+              with open(sys.argv[1], encoding="utf-8") as manifest:
+                  verify(manifest)
+          except ValueError as error:
+              raise SystemExit(str(error))
+          print("Verified exact test APK instrumentation runner and target package")
+          PY
           unzip -Z1 "$apk" > "$RUNNER_TEMP/shelfpulse-apk-paths.txt"
           grep -Fxq 'lib/x86_64/lib_shelfpulse_native.so' "$RUNNER_TEMP/shelfpulse-apk-paths.txt"
           if grep -Eq 'assets/models/|model\.ncnn\.|^lib/arm64-v8a/' "$RUNNER_TEMP/shelfpulse-apk-paths.txt"; then exit 1; fi

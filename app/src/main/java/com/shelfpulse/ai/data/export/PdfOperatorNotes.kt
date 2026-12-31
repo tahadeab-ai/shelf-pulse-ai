@@ -1,6 +1,7 @@
 package com.shelfpulse.ai.data.export
 
 import android.graphics.Canvas
+import android.graphics.text.LineBreaker
 import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
@@ -35,9 +36,12 @@ internal object PdfOperatorNotes {
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
             .setIncludePad(true)
-            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
             .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
             .setLineSpacing(2f, 1f)
+        // StaticLayout.Builder has used SIMPLE by default since API 23.
+        // The current constant belongs to the API 29 LineBreaker class.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            builder.setBreakStrategy(LineBreaker.BREAK_STRATEGY_SIMPLE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) builder.setUseLineSpacingFromFallbacks(true)
         val layout = builder.build()
         if (layout.lineCount <= 0 || layout.getLineStart(0) != 0 ||
