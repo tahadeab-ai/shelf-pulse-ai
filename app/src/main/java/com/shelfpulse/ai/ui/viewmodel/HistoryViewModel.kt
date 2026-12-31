@@ -1,5 +1,6 @@
 package com.shelfpulse.ai.ui.viewmodel
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -14,6 +15,7 @@ import com.shelfpulse.ai.data.export.AnnotatedShareCacheFullException
 import com.shelfpulse.ai.data.export.ExportManager
 import com.shelfpulse.ai.data.export.MissingProofPhotoException
 import com.shelfpulse.ai.data.export.PdfNotesCapacityException
+import com.shelfpulse.ai.data.export.ReportShareCacheFullException
 import com.shelfpulse.ai.data.repository.InventoryRepository
 import com.shelfpulse.ai.data.storage.SessionPhotoStore
 import com.shelfpulse.ai.data.sync.HttpSyncConnector
@@ -42,15 +44,43 @@ internal suspend fun <T> runBulkCsvShare(
     createReport: () -> T,
     launchShare: suspend (T) -> Unit,
     onFailure: suspend () -> Unit
+) = runBulkCsvShare(createReport, launchShare, onFailure, onFailure)
+
+internal suspend fun <T> runBulkCsvShare(
+    createReport: () -> T,
+    launchShare: suspend (T) -> Unit,
+    onFailure: suspend () -> Unit,
+    onCapacityFailure: suspend () -> Unit
+) = runBulkCsvShareWithFailure(createReport, launchShare, { onFailure() }, onCapacityFailure)
+
+internal suspend fun <T> runBulkCsvShareWithFailure(
+    createReport: () -> T,
+    launchShare: suspend (T) -> Unit,
+    onFailure: suspend (Exception) -> Unit,
+    onCapacityFailure: suspend () -> Unit
 ) {
     try {
         val report = createReport()
         launchShare(report)
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
-    } catch (_: Exception) {
-        onFailure()
+    } catch (_: ReportShareCacheFullException) {
+        onCapacityFailure()
+    } catch (failure: Exception) {
+        onFailure(failure)
     }
+}
+
+/** Once dispatch was attempted, an ordinary Runtime/Binder error is not proof
+ * that the receiver did not obtain the URI. Retain that exact report until TTL. */
+internal fun shouldReclaimTextReportAfterFailure(dispatchAttempted: Boolean, failure: Exception): Boolean =
+    failure !is kotlinx.coroutines.CancellationException &&
+        (!dispatchAttempted || failure is ActivityNotFoundException || failure is SecurityException)
+
+internal fun <T> reclaimTextReportAfterFailure(
+    share: AnnotatedShareCache.Owned<T>, dispatchAttempted: Boolean, failure: Exception
+) {
+    if (shouldReclaimTextReportAfterFailure(dispatchAttempted, failure)) share.reclaimAfterLaunchFailure()
 }
 
 enum class ExportFormat {
@@ -110,14 +140,16 @@ class HistoryViewModel(
         snapshotBitmap: Bitmap? = null
     ) {
         viewModelScope.launch(Dispatchers.IO) {
-            var annotatedShare: AnnotatedShareCache.Owned<Uri>? = null
+            var ownedShare: AnnotatedShareCache.Owned<Uri>? = null
             val uri: Uri = try {
                 val records = repository.getRecordsForSession(session.id)
                 when (format) {
-                    ExportFormat.CSV -> ExportManager.exportCsv(context, session, records)
-                    ExportFormat.JSON -> ExportManager.exportJson(context, session, records)
+                    ExportFormat.CSV -> ExportManager.createCsvShare(context, session, records)
+                        .also { ownedShare = it }.value
+                    ExportFormat.JSON -> ExportManager.createJsonShare(context, session, records)
+                        .also { ownedShare = it }.value
                     ExportFormat.ANNOTATED_IMAGE -> ExportManager.createAnnotatedImageShare(context, snapshotBitmap, session, records)
-                        .also { annotatedShare = it }.value
+                        .also { ownedShare = it }.value
                     ExportFormat.PDF -> ExportManager.exportPdfReport(context, session, records, snapshotBitmap)
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -125,6 +157,11 @@ class HistoryViewModel(
             } catch (_: AnnotatedShareCacheFullException) {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(context, context.getString(R.string.export_annotated_cache_full), Toast.LENGTH_LONG).show()
+                }
+                return@launch
+            } catch (_: ReportShareCacheFullException) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, context.getString(R.string.export_text_cache_full), Toast.LENGTH_LONG).show()
                 }
                 return@launch
             } catch (_: PdfNotesCapacityException) {
@@ -152,6 +189,7 @@ class HistoryViewModel(
             }
 
             withContext(Dispatchers.Main) {
+                var dispatchAttempted = false
                 try {
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = mimeType
@@ -159,14 +197,22 @@ class HistoryViewModel(
                         putExtra(Intent.EXTRA_SUBJECT, "ShelfPulse Inventory Report - Session #${session.id} (${session.shelfLocation})")
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    context.startActivity(Intent.createChooser(shareIntent, "Share Inventory Report"))
+                    val chooser = Intent.createChooser(shareIntent, "Share Inventory Report")
+                    dispatchAttempted = true
+                    context.startActivity(chooser)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
-                    // A definite launch failure never granted a receiver this file.
-                    // A successful/ambiguous chooser is left alone, even on cancellation.
-                    annotatedShare?.let { share ->
-                        withContext(NonCancellable + Dispatchers.IO) { share.reclaimAfterLaunchFailure() }
+                } catch (failure: Exception) {
+                    ownedShare?.let { share ->
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            when (format) {
+                                ExportFormat.CSV, ExportFormat.JSON ->
+                                    reclaimTextReportAfterFailure(share, dispatchAttempted, failure)
+                                // Keep the earlier annotated-image lifecycle unchanged.
+                                ExportFormat.ANNOTATED_IMAGE -> share.reclaimAfterLaunchFailure()
+                                ExportFormat.PDF -> Unit
+                            }
+                        }
                     }
                     Toast.makeText(context, context.getString(R.string.export_failed_generic), Toast.LENGTH_LONG).show()
                 }
@@ -182,8 +228,11 @@ class HistoryViewModel(
         val currentSessions = sessions.value
         if (currentSessions.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            runBulkCsvShare(
-                createReport = { ExportManager.exportAllSessionsCsv(context, currentSessions) },
+            var ownedShare: AnnotatedShareCache.Owned<Uri>? = null
+            var dispatchAttempted = false
+            runBulkCsvShareWithFailure(
+                createReport = { ExportManager.createAllSessionsCsvShare(context, currentSessions)
+                    .also { ownedShare = it }.value },
                 launchShare = { uri ->
                     withContext(Dispatchers.Main) {
                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -192,12 +241,24 @@ class HistoryViewModel(
                             putExtra(Intent.EXTRA_SUBJECT, "ShelfPulse Store Summary Report - ${currentSessions.size} Sessions")
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
-                        context.startActivity(Intent.createChooser(shareIntent, "Export All Sessions CSV"))
+                        val chooser = Intent.createChooser(shareIntent, "Export All Sessions CSV")
+                        dispatchAttempted = true
+                        context.startActivity(chooser)
                     }
                 },
-                onFailure = {
+                onFailure = { failure ->
+                    ownedShare?.let { share ->
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            reclaimTextReportAfterFailure(share, dispatchAttempted, failure)
+                        }
+                    }
                     withContext(Dispatchers.Main) {
                         Toast.makeText(context, context.getString(R.string.export_failed_generic), Toast.LENGTH_LONG).show()
+                    }
+                },
+                onCapacityFailure = {
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(context, context.getString(R.string.export_text_cache_full), Toast.LENGTH_LONG).show()
                     }
                 }
             )

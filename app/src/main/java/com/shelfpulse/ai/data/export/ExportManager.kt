@@ -170,45 +170,32 @@ object ExportManager {
         return root.toString(2)
     }
 
-    fun exportCsv(context: Context, session: InventorySession, records: List<ShelfScanRecord>): Uri {
-        val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(exportsDir, "shelfpulse_session_${session.id}_${session.timestamp}.csv")
-        val content = generateCsvString(session, records, ReportTimeZoneStorage(context).resolve())
+    fun exportCsv(context: Context, session: InventorySession, records: List<ShelfScanRecord>): Uri =
+        createCsvShare(context, session, records).value
 
-        FileOutputStream(file).use { out ->
-            out.write(content.toByteArray(StandardCharsets.UTF_8))
-            out.flush()
-        }
+    internal fun createCsvShare(context: Context, session: InventorySession, records: List<ShelfScanRecord>): AnnotatedShareCache.Owned<Uri> =
+        createTextReportShare(context, AnnotatedShareCache.ReportFormat.SESSION_CSV,
+            session.id, session.timestamp, generateCsvString(session, records, ReportTimeZoneStorage(context).resolve()))
 
-        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    }
+    fun exportAllSessionsCsv(context: Context, sessions: List<InventorySession>): Uri =
+        createAllSessionsCsvShare(context, sessions).value
 
-    fun exportAllSessionsCsv(context: Context, sessions: List<InventorySession>): Uri {
-        val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val timestamp = System.currentTimeMillis()
-        val file = File(exportsDir, "shelfpulse_store_summary_$timestamp.csv")
-        val content = generateAllSessionsCsvString(sessions, ReportTimeZoneStorage(context).resolve())
+    internal fun createAllSessionsCsvShare(context: Context, sessions: List<InventorySession>): AnnotatedShareCache.Owned<Uri> =
+        createTextReportShare(context, AnnotatedShareCache.ReportFormat.STORE_CSV,
+            null, System.currentTimeMillis(), generateAllSessionsCsvString(sessions, ReportTimeZoneStorage(context).resolve()))
 
-        FileOutputStream(file).use { out ->
-            out.write(content.toByteArray(StandardCharsets.UTF_8))
-            out.flush()
-        }
+    fun exportJson(context: Context, session: InventorySession, records: List<ShelfScanRecord>): Uri =
+        createJsonShare(context, session, records).value
 
-        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    }
+    internal fun createJsonShare(context: Context, session: InventorySession, records: List<ShelfScanRecord>): AnnotatedShareCache.Owned<Uri> =
+        createTextReportShare(context, AnnotatedShareCache.ReportFormat.SESSION_JSON,
+            session.id, session.timestamp, generateJsonString(session, records))
 
-    fun exportJson(context: Context, session: InventorySession, records: List<ShelfScanRecord>): Uri {
-        val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(exportsDir, "shelfpulse_session_${session.id}_${session.timestamp}.json")
-        val content = generateJsonString(session, records)
-
-        FileOutputStream(file).use { out ->
-            out.write(content.toByteArray(StandardCharsets.UTF_8))
-            out.flush()
-        }
-
-        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    }
+    private fun createTextReportShare(context: Context, format: AnnotatedShareCache.ReportFormat,
+        sessionId: Long?, timestamp: Long, content: String): AnnotatedShareCache.Owned<Uri> =
+        AnnotatedShareCache.createReport(context.cacheDir, format, sessionId, timestamp,
+            encode = { output -> output.write(content.toByteArray(StandardCharsets.UTF_8)) },
+            publish = { file -> FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file) })
 
     fun createAnnotatedBitmap(
         baseBitmap: Bitmap,
