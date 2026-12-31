@@ -247,7 +247,10 @@ class ReportTimeZoneDeviceFixtureTest {
                     instrumentation.runOnMainSync {
                         activity.setContent {
                             MaterialTheme {
-                                ReportTimeZoneDialog(prior, TimeZone.getDefault(), saving = false, failed = true,
+                                // A selected RadioButton intentionally has no ACTION_CLICK in Compose a11y.
+                                // Use a deterministic custom render choice so the device option is unselected.
+                                // This does not alter the actual persisted preference.
+                                ReportTimeZoneDialog("Asia/Aden", TimeZone.getDefault(), saving = false, failed = true,
                                     onSelect = { error("Fixture must not persist a choice") }, onDismiss = {})
                             }
                         }
