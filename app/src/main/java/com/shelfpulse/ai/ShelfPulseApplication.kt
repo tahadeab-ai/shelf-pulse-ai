@@ -44,6 +44,8 @@ class ShelfPulseApplication : Application() {
         applicationScope.launch {
             runCatching { AnnotatedShareCache.pruneExpired(cacheDir) }
                 .onFailure { Log.w("ShelfPulseExport", "Annotated share cache cleanup incomplete") }
+            runCatching { AnnotatedShareCache.pruneExpiredReports(cacheDir) }
+                .onFailure { Log.w("ShelfPulseExport", "Text report share cache cleanup incomplete") }
         }
         applicationScope.launch {
             runCatching { PortableBackupStagingRegistry.reapOrphans(noBackupFilesDir) }

@@ -5,4 +5,5 @@
     <string name="export_pdf_photo_absent">دليل الصورة غير متاح - لا توجد صورة للرف في هذا التقرير.</string>
     <string name="export_annotated_cache_full">تم بلوغ حد تخزين الصور المؤقتة للمشاركة. اختر PDF أو CSV أو JSON، أو حاول مجددًا بعد انتهاء صلاحية الصور المؤقتة الأقدم.</string>
     <string name="history_photo_unavailable">صورة الرف المحفوظة غير متاحة.</string>
+    <string name="export_text_cache_full">تم بلوغ حد تخزين التقارير المؤقتة للمشاركة. احفظ التقارير التي تحتاج إليها، ثم حاول مجددًا بعد انتهاء صلاحية التقارير النصية الأقدم بعد 24 ساعة. بيانات الجرد محفوظة.</string>
 </resources>

@@ -13,8 +13,11 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
 
 internal class AnnotatedShareCacheFullException : IOException("Annotated image share cache limit reached")
+internal class ReportShareCacheFullException : IOException("Text report share cache limit reached")
 
-/** Owns only disposable annotated JPEG derivatives, never the original session photo. */
+/** Owns only recognized disposable share derivatives, never the original
+ * session photo, a PDF, or legacy/unknown files. JPEG and text report budgets
+ * are independent, and the existing JPEG ownership rules are unchanged. */
 internal object AnnotatedShareCache {
     internal const val TTL_MS = 24L * 60 * 60 * 1000
     internal const val MAX_BYTES = 64L * 1024 * 1024
@@ -22,6 +25,12 @@ internal object AnnotatedShareCache {
     private val ownedName = Regex(
         "shelfpulse_session_-?[0-9]{1,19}_proof_(?:-?[0-9]{1,19}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.jpg"
     )
+
+    private val reportOwnedName = Regex(
+        "shelfpulse_(?:session_-?[0-9]{1,19}_-?[0-9]{1,19}_share_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(?:csv|json)|store_summary_-?[0-9]{1,19}_share_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.csv)"
+    )
+
+    internal enum class ReportFormat { SESSION_CSV, SESSION_JSON, STORE_CSV }
 
     internal data class Policy(
         val ttlMs: Long = TTL_MS,
@@ -84,15 +93,20 @@ internal object AnnotatedShareCache {
      */
     @Synchronized
     fun pruneExpired(cacheDir: File, nowMs: Long = System.currentTimeMillis(), policy: Policy = Policy()) {
-        directory(cacheDir, create = false)?.let { inspectAndPrune(it, nowMs, policy) }
+        directory(cacheDir, create = false)?.let { inspectAndPrune(it, nowMs, policy, ownedName) }
     }
 
-    private fun inspectAndPrune(root: Path, nowMs: Long, policy: Policy): Usage {
+    @Synchronized
+    fun pruneExpiredReports(cacheDir: File, nowMs: Long = System.currentTimeMillis(), policy: Policy = Policy()) {
+        directory(cacheDir, create = false)?.let { inspectAndPrune(it, nowMs, policy, reportOwnedName) }
+    }
+
+    private fun inspectAndPrune(root: Path, nowMs: Long, policy: Policy, ownedNames: Regex): Usage {
         var files = 0
         var bytes = 0L
         Files.newDirectoryStream(root).use { entries ->
             for (path in entries) {
-                if (!ownedName.matches(path.fileName.toString())) continue
+                if (!ownedNames.matches(path.fileName.toString())) continue
                 val attrs = attributes(path) ?: continue
                 // Symlinks, directories, and unknown exports are not ours to remove.
                 if (!attrs.isRegularFile) continue
@@ -116,38 +130,78 @@ internal object AnnotatedShareCache {
         policy: Policy = Policy(),
         encode: (OutputStream) -> Unit,
         publish: (File) -> T
+    ): Owned<T> = createOwned(cacheDir, nowMs, policy, ownedName,
+        "shelfpulse_session_${sessionId}_proof_${UUID.randomUUID()}.jpg",
+        { AnnotatedShareCacheFullException() }, encode, publish)
+
+    /** Text exports never reuse a previously granted content URI. They have
+     * their own bounded policy and cannot evict or count against JPEG shares. */
+    @Synchronized
+    fun <T> createReport(
+        cacheDir: File,
+        format: ReportFormat,
+        sessionId: Long?,
+        timestamp: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        policy: Policy = Policy(),
+        encode: (OutputStream) -> Unit,
+        publish: (File) -> T
+    ): Owned<T> {
+        val uuid = UUID.randomUUID()
+        val name = when (format) {
+            ReportFormat.SESSION_CSV -> "shelfpulse_session_${requireNotNull(sessionId)}_${timestamp}_share_${uuid}.csv"
+            ReportFormat.SESSION_JSON -> "shelfpulse_session_${requireNotNull(sessionId)}_${timestamp}_share_${uuid}.json"
+            ReportFormat.STORE_CSV -> {
+                require(sessionId == null)
+                "shelfpulse_store_summary_${timestamp}_share_${uuid}.csv"
+            }
+        }
+        return createOwned(cacheDir, nowMs, policy, reportOwnedName, name,
+            { ReportShareCacheFullException() }, encode, publish)
+    }
+
+    private fun <T> createOwned(
+        cacheDir: File,
+        nowMs: Long,
+        policy: Policy,
+        ownedNames: Regex,
+        name: String,
+        limitException: () -> IOException,
+        encode: (OutputStream) -> Unit,
+        publish: (File) -> T
     ): Owned<T> {
         val root = checkNotNull(directory(cacheDir, create = true))
-        val usage = inspectAndPrune(root, nowMs, policy)
-        if (usage.files >= policy.maxFiles || usage.bytes >= policy.maxBytes) {
-            throw AnnotatedShareCacheFullException()
-        }
-        // UUID avoids replacing an existing share even while multiple callers export.
-        val path = root.resolve("shelfpulse_session_${sessionId}_proof_${UUID.randomUUID()}.jpg")
+        val usage = inspectAndPrune(root, nowMs, policy, ownedNames)
+        if (usage.files >= policy.maxFiles || usage.bytes >= policy.maxBytes) throw limitException()
+        // UUID plus exclusive creation avoids replacing a previously granted URI.
+        check(ownedNames.matches(name))
+        val path = root.resolve(name)
         Files.createFile(path)
         val original = attributes(path)
         var handedOff = false
         try {
-            if (original?.isRegularFile != true) throw IOException("Invalid annotated share file")
+            if (original?.isRegularFile != true) throw IOException(
+                if (ownedNames === ownedName) "Invalid annotated share file" else "Invalid report share file")
             val remaining = policy.maxBytes - usage.bytes
             val written = Files.newOutputStream(path, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { raw ->
-                val bounded = BoundedOutput(raw, remaining)
+                val bounded = BoundedOutput(raw, remaining, limitException)
                 try { encode(bounded) } catch (failure: Exception) {
-                    if (bounded.limitExceeded) throw AnnotatedShareCacheFullException()
+                    if (bounded.limitExceeded) throw limitException()
                     throw failure
                 }
-                if (bounded.limitExceeded) throw AnnotatedShareCacheFullException()
+                if (bounded.limitExceeded) throw limitException()
                 bounded.flush()
                 bounded.written
             }
             val completed = attributes(path)
             if (completed?.isRegularFile != true || completed.size() != written || written <= 0 ||
-                !sameFileKey(original, completed)) throw IOException("Annotated image share changed")
+                !sameFileKey(original, completed)) throw IOException(
+                    if (ownedNames === ownedName) "Annotated image share changed" else "Text report share changed")
             val result = publish(path.toFile())
             val owned = Owned(result) {
                 // The generated name is never reused; verify the exact recorded
                 // file when the filesystem also supplies an inode identity.
-                reclaim(cacheDir, path, completed)
+                reclaim(cacheDir, path, completed, ownedNames)
             }
             handedOff = true
             return owned
@@ -160,11 +214,11 @@ internal object AnnotatedShareCache {
         expected.fileKey() == null || current.fileKey() == expected.fileKey()
 
     @Synchronized
-    private fun reclaim(cacheDir: File, path: Path, expected: BasicFileAttributes) {
+    private fun reclaim(cacheDir: File, path: Path, expected: BasicFileAttributes, ownedNames: Regex) {
         // Best-effort cleanup on definite chooser launch failure; TTL covers IO failure.
         runCatching {
             val root = directory(cacheDir, create = false) ?: return
-            if (path.parent != root || !ownedName.matches(path.fileName.toString())) return
+            if (path.parent != root || !ownedNames.matches(path.fileName.toString())) return
             val current = attributes(path) ?: return
             if (current.isRegularFile && sameFileKey(expected, current) &&
                 current.size() == expected.size() && current.lastModifiedTime() == expected.lastModifiedTime()) {
@@ -181,7 +235,8 @@ internal object AnnotatedShareCache {
         }
     }
 
-    private class BoundedOutput(private val delegate: OutputStream, private val maximum: Long) : OutputStream() {
+    private class BoundedOutput(private val delegate: OutputStream, private val maximum: Long,
+        private val limitException: () -> IOException) : OutputStream() {
         var written: Long = 0
             private set
 
@@ -191,7 +246,7 @@ internal object AnnotatedShareCache {
         private fun reserve(amount: Int) {
             if (amount.toLong() > maximum - written) {
                 limitExceeded = true
-                throw AnnotatedShareCacheFullException()
+                throw limitException()
             }
         }
 
