@@ -368,4 +368,5 @@
     <string name="report_timezone_save_failed">تعذر حفظ المنطقة الزمنية. حاول مجددًا.</string>
     <string name="report_timezone_description_compact">للتقارير فقط. تبقى السجلات الأصلية وJSON كما هي.</string>
     <string name="report_timezone_search_compact">ابحث عن التوقيت</string>
+    <string name="export_pdf_notes_capacity">لا يمكن احتواء الملاحظات كاملةً بأمان في تقرير PDF. صدّر CSV أو JSON للحفاظ على النص كاملاً. بيانات الجرد محفوظة.</string>
 </resources>

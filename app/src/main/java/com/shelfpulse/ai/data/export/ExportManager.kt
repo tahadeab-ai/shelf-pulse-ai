@@ -342,11 +342,190 @@ object ExportManager {
             createAnnotatedBitmap(baseBmp, session, records, zone)
         } else null
 
-        val document = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create() // A4 (595x842 pt)
-        val page = document.startPage(pageInfo)
-        val canvas = page.canvas
+        // Plan all note pages before creating an output file. A capacity failure
+        // must never return a PDF that silently lost notes.
+        try {
+            val dateStr = ReportTimeZone.formatter("yyyy-MM-dd HH:mm:ss Z", Locale.US, zone).format(Date(session.timestamp))
+            val valuePaint = Paint().apply {
+                color = 0xFF0F172A.toInt()
+                textSize = 12f
+                isAntiAlias = true
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val notePaint = android.text.TextPaint(valuePaint)
+            val bodyPhotoHeight = imageToEmbed?.let {
+                minOf(280f, 535f * it.height.toFloat() / it.width.toFloat())
+            }
+            val breakdownY = 235f + (bodyPhotoHeight?.plus(18f) ?: 20f)
+            val firstNotesTop = breakdownY + PdfOperatorNotes.FIRST_TOP_GAP
+            val notePlan = PdfOperatorNotes.plan(session.operatorNotes, notePaint, firstNotesTop)
+            PdfReportPublication.publish(file) { output ->
+                val document = PdfDocument()
+                try {
+                    val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
+                    try {
+                        val canvas = page.canvas
+                        drawPdfHeader(canvas, dateStr)
+                        var curY = 105f
+                        val labelPaint = Paint().apply {
+                            color = 0xFF64748B.toInt()
+                            textSize = 9f
+                            isAntiAlias = true
+                            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                        }
+                        // Shelf & Session Info Box
+                        canvas.drawText("SHELF / AISLE LOCATION", 30f, curY, labelPaint)
+                        canvas.drawText(session.shelfLocation, 30f, curY + 16f, valuePaint)
 
+                        canvas.drawText("SCAN MODE & DEPTH", 220f, curY, labelPaint)
+                        val modeDepthText = if (session.depthMultiplier > 1) {
+                            "${session.mode} (Depth: ${session.depthMultiplier}×)"
+                        } else {
+                            session.mode
+                        }
+                        canvas.drawText(modeDepthText, 220f, curY + 16f, valuePaint)
+
+                        canvas.drawText("TOTAL COUNTED", 420f, curY, labelPaint)
+                        val countPaint = Paint().apply {
+                            color = 0xFF059669.toInt()
+                            textSize = 16f
+                            isAntiAlias = true
+                            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                        }
+                        val countText = if (session.depthMultiplier > 1) {
+                            "${session.totalCount} items (${session.frontFacings}×${session.depthMultiplier})"
+                        } else {
+                            "${session.totalCount} items"
+                        }
+                        canvas.drawText(countText, 420f, curY + 16f, countPaint)
+
+                        curY += 45f
+
+                        // SKU & Variance Box (Card)
+                        val cardPaint = Paint().apply { color = 0xFFF8FAFC.toInt() }
+                        val strokePaint = Paint().apply {
+                            color = 0xFFE2E8F0.toInt()
+                            style = Paint.Style.STROKE
+                            strokeWidth = 1f
+                        }
+                        canvas.drawRoundRect(30f, curY, 565f, curY + 70f, 8f, 8f, cardPaint)
+                        canvas.drawRoundRect(30f, curY, 565f, curY + 70f, 8f, 8f, strokePaint)
+
+                        val skuTitle = session.productName?.let { "$it (${session.barcode ?: "No Barcode"})" } ?: "No Barcode / SKU Linked"
+                        canvas.drawText("PRODUCT SKU / BARCODE", 45f, curY + 20f, labelPaint)
+                        canvas.drawText(skuTitle, 45f, curY + 36f, valuePaint)
+
+                        canvas.drawText("EXPECTED", 300f, curY + 20f, labelPaint)
+                        canvas.drawText("${session.expectedStock ?: "—"}", 300f, curY + 36f, valuePaint)
+
+                        canvas.drawText("VARIANCE", 390f, curY + 20f, labelPaint)
+                        val varianceVal = session.variance
+                        val varPaint = Paint().apply {
+                            color = when {
+                                varianceVal == null -> 0xFF64748B.toInt()
+                                varianceVal >= 0 -> 0xFF059669.toInt()
+                                else -> 0xFFDC2626.toInt()
+                            }
+                            textSize = 12f
+                            isAntiAlias = true
+                            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                        }
+                        val varText = when {
+                            varianceVal == null -> "—"
+                            varianceVal > 0 -> "+$varianceVal (Surplus)"
+                            varianceVal < 0 -> "$varianceVal (Shortage)"
+                            else -> "0 (Match)"
+                        }
+                        canvas.drawText(varText, 390f, curY + 36f, varPaint)
+
+                        canvas.drawText("UNIT PRICE / TOTAL VALUE", 45f, curY + 54f, labelPaint)
+                        val finText = if (session.unitPrice != null && session.totalFinancialValue != null) {
+                            String.format(Locale.US, "$%.2f / $%.2f", session.unitPrice, session.totalFinancialValue)
+                        } else {
+                            "—"
+                        }
+                        canvas.drawText(finText, 200f, curY + 54f, valuePaint)
+
+                        curY += 85f
+
+                        // Embedded Shelf Photo if present
+                        if (imageToEmbed != null) {
+                            val maxW = 535f
+                            val maxH = 280f
+                            val aspect = imageToEmbed.width.toFloat() / imageToEmbed.height.toFloat()
+                            val (destW, destH) = if (aspect >= maxW / maxH) {
+                                Pair(maxW, maxW / aspect)
+                            } else {
+                                Pair(maxH * aspect, maxH)
+                            }
+                            val startX = 30f + (maxW - destW) / 2f
+                            val srcRect = Rect(0, 0, imageToEmbed.width, imageToEmbed.height)
+                            val dstRect = RectF(startX, curY, startX + destW, curY + destH)
+
+                            canvas.drawRoundRect(dstRect, 6f, 6f, strokePaint)
+                            canvas.drawBitmap(imageToEmbed, srcRect, dstRect, null)
+                            curY += destH + 18f
+                        } else {
+                            canvas.drawText(context.getString(R.string.export_pdf_photo_absent), 30f, curY, labelPaint)
+                            curY += 20f
+                        }
+
+                        // Summary Breakdown Footer
+                        val autoCount = records.count { !it.isManual }
+                        val manualCount = records.count { it.isManual }
+                        val avgConf = if (records.isNotEmpty()) records.map { it.confidence }.average() else 0.0
+
+                        canvas.drawText(
+                            if (session.mode == MANUAL_SNAP_MODE) "Manual review: $manualCount marked facings • No AI inference"
+                            else "Audit Breakdown: $autoCount AI Detections • $manualCount Manual Additions (+1) • Avg Confidence: ${(avgConf * 100).toInt()}%",
+                            30f,
+                            curY,
+                            labelPaint
+                        )
+
+                        notePlan?.let { plan ->
+                            plan.slices.firstOrNull { it.pageNumber == 1 }?.let { slice ->
+                                canvas.drawText("OPERATOR NOTES", PdfOperatorNotes.LEFT, slice.top - 6f, labelPaint)
+                                PdfOperatorNotes.draw(canvas, plan, slice)
+                            }
+                        }
+                        drawPdfFooter(canvas)
+                    } finally {
+                        document.finishPage(page)
+                    }
+                    notePlan?.let { plan ->
+                        val continuationLabel = Paint().apply {
+                            color = 0xFF64748B.toInt()
+                            textSize = 9f
+                            isAntiAlias = true
+                            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                        }
+                        for (slice in plan.slices.filter { it.pageNumber > 1 }) {
+                            val continued = document.startPage(PdfDocument.PageInfo.Builder(595, 842, slice.pageNumber).create())
+                            try {
+                                drawPdfHeader(continued.canvas, dateStr)
+                                continued.canvas.drawText("OPERATOR NOTES (CONTINUED)", PdfOperatorNotes.LEFT, slice.top - 6f, continuationLabel)
+                                PdfOperatorNotes.draw(continued.canvas, plan, slice)
+                                drawPdfFooter(continued.canvas)
+                            } finally {
+                                document.finishPage(continued)
+                            }
+                        }
+                    }
+                    document.writeTo(output)
+                } finally {
+                    document.close()
+                }
+            }
+        } finally {
+            // This is the annotation copy, never the caller-owned source.
+            imageToEmbed?.recycle()
+        }
+
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
+
+    private fun drawPdfHeader(canvas: Canvas, dateStr: String) {
         // Background
         val bgPaint = Paint().apply { color = 0xFFFFFFFF.toInt() }
         canvas.drawRect(0f, 0f, 595f, 842f, bgPaint)
@@ -370,7 +549,6 @@ object ExportManager {
         }
         canvas.drawText("Retail Inventory Audit & Visual Verification Report", 30f, 56f, subTitlePaint)
 
-        val dateStr = ReportTimeZone.formatter("yyyy-MM-dd HH:mm:ss Z", Locale.US, zone).format(Date(session.timestamp))
         val datePaint = Paint().apply {
             color = 0xFF94A3B8.toInt()
             textSize = 10f
@@ -378,138 +556,9 @@ object ExportManager {
             textAlign = Paint.Align.RIGHT
         }
         canvas.drawText(dateStr, 565f, 44f, datePaint)
+    }
 
-        var curY = 105f
-        val labelPaint = Paint().apply {
-            color = 0xFF64748B.toInt()
-            textSize = 9f
-            isAntiAlias = true
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val valuePaint = Paint().apply {
-            color = 0xFF0F172A.toInt()
-            textSize = 12f
-            isAntiAlias = true
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-
-        // Shelf & Session Info Box
-        canvas.drawText("SHELF / AISLE LOCATION", 30f, curY, labelPaint)
-        canvas.drawText(session.shelfLocation, 30f, curY + 16f, valuePaint)
-
-        canvas.drawText("SCAN MODE & DEPTH", 220f, curY, labelPaint)
-        val modeDepthText = if (session.depthMultiplier > 1) {
-            "${session.mode} (Depth: ${session.depthMultiplier}×)"
-        } else {
-            session.mode
-        }
-        canvas.drawText(modeDepthText, 220f, curY + 16f, valuePaint)
-
-        canvas.drawText("TOTAL COUNTED", 420f, curY, labelPaint)
-        val countPaint = Paint().apply {
-            color = 0xFF059669.toInt()
-            textSize = 16f
-            isAntiAlias = true
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val countText = if (session.depthMultiplier > 1) {
-            "${session.totalCount} items (${session.frontFacings}×${session.depthMultiplier})"
-        } else {
-            "${session.totalCount} items"
-        }
-        canvas.drawText(countText, 420f, curY + 16f, countPaint)
-
-        curY += 45f
-
-        // SKU & Variance Box (Card)
-        val cardPaint = Paint().apply { color = 0xFFF8FAFC.toInt() }
-        val strokePaint = Paint().apply {
-            color = 0xFFE2E8F0.toInt()
-            style = Paint.Style.STROKE
-            strokeWidth = 1f
-        }
-        canvas.drawRoundRect(30f, curY, 565f, curY + 70f, 8f, 8f, cardPaint)
-        canvas.drawRoundRect(30f, curY, 565f, curY + 70f, 8f, 8f, strokePaint)
-
-        val skuTitle = session.productName?.let { "$it (${session.barcode ?: "No Barcode"})" } ?: "No Barcode / SKU Linked"
-        canvas.drawText("PRODUCT SKU / BARCODE", 45f, curY + 20f, labelPaint)
-        canvas.drawText(skuTitle, 45f, curY + 36f, valuePaint)
-
-        canvas.drawText("EXPECTED", 300f, curY + 20f, labelPaint)
-        canvas.drawText("${session.expectedStock ?: "—"}", 300f, curY + 36f, valuePaint)
-
-        canvas.drawText("VARIANCE", 390f, curY + 20f, labelPaint)
-        val varianceVal = session.variance
-        val varPaint = Paint().apply {
-            color = when {
-                varianceVal == null -> 0xFF64748B.toInt()
-                varianceVal >= 0 -> 0xFF059669.toInt()
-                else -> 0xFFDC2626.toInt()
-            }
-            textSize = 12f
-            isAntiAlias = true
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val varText = when {
-            varianceVal == null -> "—"
-            varianceVal > 0 -> "+$varianceVal (Surplus)"
-            varianceVal < 0 -> "$varianceVal (Shortage)"
-            else -> "0 (Match)"
-        }
-        canvas.drawText(varText, 390f, curY + 36f, varPaint)
-
-        canvas.drawText("UNIT PRICE / TOTAL VALUE", 45f, curY + 54f, labelPaint)
-        val finText = if (session.unitPrice != null && session.totalFinancialValue != null) {
-            String.format(Locale.US, "$%.2f / $%.2f", session.unitPrice, session.totalFinancialValue)
-        } else {
-            "—"
-        }
-        canvas.drawText(finText, 200f, curY + 54f, valuePaint)
-
-        curY += 85f
-
-        // Embedded Shelf Photo if present
-        if (imageToEmbed != null) {
-            val maxW = 535f
-            val maxH = 280f
-            val aspect = imageToEmbed.width.toFloat() / imageToEmbed.height.toFloat()
-            val (destW, destH) = if (aspect >= maxW / maxH) {
-                Pair(maxW, maxW / aspect)
-            } else {
-                Pair(maxH * aspect, maxH)
-            }
-            val startX = 30f + (maxW - destW) / 2f
-            val srcRect = Rect(0, 0, imageToEmbed.width, imageToEmbed.height)
-            val dstRect = RectF(startX, curY, startX + destW, curY + destH)
-
-            canvas.drawRoundRect(dstRect, 6f, 6f, strokePaint)
-            canvas.drawBitmap(imageToEmbed, srcRect, dstRect, null)
-            curY += destH + 18f
-        } else {
-            canvas.drawText(context.getString(R.string.export_pdf_photo_absent), 30f, curY, labelPaint)
-            curY += 20f
-        }
-
-        // Operator Notes
-        if (session.operatorNotes.isNotBlank()) {
-            canvas.drawText("OPERATOR NOTES", 30f, curY, labelPaint)
-            canvas.drawText(session.operatorNotes, 30f, curY + 16f, valuePaint)
-            curY += 35f
-        }
-
-        // Summary Breakdown Footer
-        val autoCount = records.count { !it.isManual }
-        val manualCount = records.count { it.isManual }
-        val avgConf = if (records.isNotEmpty()) records.map { it.confidence }.average() else 0.0
-
-        canvas.drawText(
-            if (session.mode == MANUAL_SNAP_MODE) "Manual review: $manualCount marked facings • No AI inference"
-            else "Audit Breakdown: $autoCount AI Detections • $manualCount Manual Additions (+1) • Avg Confidence: ${(avgConf * 100).toInt()}%",
-            30f,
-            curY,
-            labelPaint
-        )
-
+    private fun drawPdfFooter(canvas: Canvas) {
         // Footer Brand
         val footerPaint = Paint().apply {
             color = 0xFF94A3B8.toInt()
@@ -518,15 +567,6 @@ object ExportManager {
             textAlign = Paint.Align.CENTER
         }
         canvas.drawText("Generated by ShelfPulse AI Enterprise • 100% Offline Edge Intelligence", 297f, 820f, footerPaint)
-
-        document.finishPage(page)
-
-        FileOutputStream(file).use { out ->
-            document.writeTo(out)
-        }
-        document.close()
-
-        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
 
 }
