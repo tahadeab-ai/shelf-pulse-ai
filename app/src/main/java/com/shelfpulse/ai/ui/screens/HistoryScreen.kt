@@ -1,6 +1,5 @@
 package com.shelfpulse.ai.ui.screens
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -347,9 +346,11 @@ fun HistoryScreen(
 
     // Full-Screen / Dialog Shelf Photo Viewer
     selectedPhotoSessionForViewer?.let { session ->
-        var fullAnnotatedBmp by remember(session.id, zone.id) { mutableStateOf<Bitmap?>(null) }
-        LaunchedEffect(session.id, zone.id) {
-            fullAnnotatedBmp = viewModel.getAnnotatedPhoto(session, zone)
+        var fullPreview by remember(session.id, session.photoPath, zone.id) {
+            mutableStateOf<HistoryPhotoPreview>(HistoryPhotoPreview.Loading)
+        }
+        LaunchedEffect(session.id, session.photoPath, zone.id) {
+            fullPreview = loadHistoryPhotoPreview { viewModel.getAnnotatedPhoto(session, zone) }
         }
 
         AlertDialog(
@@ -368,26 +369,7 @@ fun HistoryScreen(
                 )
             },
             text = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 200.dp, max = 450.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val bmp = fullAnnotatedBmp
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = stringResource(R.string.dialog_view_photo),
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                        )
-                    } else {
-                        CircularProgressIndicator(color = Emerald500)
-                    }
-                }
+                HistoryPhotoPreviewBody(fullPreview)
             },
             containerColor = Slate900,
             shape = RoundedCornerShape(16.dp)
@@ -804,14 +786,18 @@ private fun SessionCard(
 
             // Saved Shelf Photo Thumbnail
             if (!session.photoPath.isNullOrBlank()) {
-                var thumbnailBitmap by remember(session.photoPath) { mutableStateOf<Bitmap?>(null) }
+                var thumbnail by remember(session.photoPath) {
+                    mutableStateOf<HistoryPhotoPreview>(HistoryPhotoPreview.Loading)
+                }
                 LaunchedEffect(session.photoPath) {
-                    withContext(Dispatchers.IO) {
-                        thumbnailBitmap = SessionPhotoStore.loadThumbnail(session.photoPath, 320, 180)
+                    thumbnail = loadHistoryPhotoPreview {
+                        withContext(Dispatchers.IO) {
+                            SessionPhotoStore.loadThumbnail(session.photoPath, 320, 180)
+                        }
                     }
                 }
 
-                thumbnailBitmap?.let { bmp ->
+                (thumbnail as? HistoryPhotoPreview.Ready)?.bitmap?.let { bmp ->
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.controlOutline)),
@@ -854,6 +840,9 @@ private fun SessionCard(
                             }
                         }
                     }
+                }
+                if (thumbnail == HistoryPhotoPreview.Unavailable) {
+                    HistoryPhotoUnavailableNotice(Color(palette.mutedText))
                 }
             }
 

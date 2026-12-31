@@ -2,7 +2,7 @@ name: ShelfPulse report model-free UI and export fixture
 
 on:
   push:
-    branches: [main, fix/report-timezone-picker, fix/bulk-csv-failure]
+    branches: [main, fix/report-timezone-picker, fix/bulk-csv-failure, fix/history-photo-preview-state]
     paths:
       - '.github/workflows/report-timezone-actual.yml'
       - 'app/src/cloudRoomMigrationTest/java/com/shelfpulse/ai/ReportTimeZoneDeviceFixtureTest.kt'
@@ -13,9 +13,12 @@ on:
       - 'app/src/main/java/com/shelfpulse/ai/ui/components/ReportTimeZoneDialog.kt'
       - 'app/src/main/java/com/shelfpulse/ai/ui/MainActivity.kt'
       - 'app/src/main/java/com/shelfpulse/ai/ui/screens/HistoryScreen.kt'
+      - 'app/src/main/java/com/shelfpulse/ai/ui/screens/HistoryPhotoPreview.kt'
       - 'app/src/main/java/com/shelfpulse/ai/ui/viewmodel/HistoryViewModel.kt'
       - 'app/src/main/res/values/strings.xml'
       - 'app/src/main/res/values-ar/strings.xml'
+      - 'app/src/main/res/values/export_messages.xml'
+      - 'app/src/main/res/values-ar/export_messages.xml'
       - 'app/src/test/java/com/shelfpulse/ai/ReportTimeZoneTest.kt'
 
 permissions:
@@ -27,7 +30,7 @@ concurrency:
 
 jobs:
   cpu-smoke:
-    if: github.repository == 'tahadeab-ai/shelf-pulse-ai' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/report-timezone-picker' || github.ref == 'refs/heads/fix/bulk-csv-failure')
+    if: github.repository == 'tahadeab-ai/shelf-pulse-ai' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/report-timezone-picker' || github.ref == 'refs/heads/fix/bulk-csv-failure' || github.ref == 'refs/heads/fix/history-photo-preview-state')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -104,7 +107,7 @@ jobs:
           grep -Fxq 'lib/x86_64/lib_shelfpulse_native.so' "$RUNNER_TEMP/shelfpulse-apk-paths.txt"
           if grep -Eq 'assets/models/|model\.ncnn\.|^lib/arm64-v8a/' "$RUNNER_TEMP/shelfpulse-apk-paths.txt"; then exit 1; fi
           git diff --exit-code HEAD -- app/schemas
-      - name: Run isolated offline timezone, watermark and bulk CSV fixtures
+      - name: Run isolated offline report timezone, watermark, CSV and photo fixtures
         shell: bash
         run: |
           set -euo pipefail
@@ -177,12 +180,13 @@ jobs:
             -e class com.shelfpulse.ai.ReportTimeZoneDeviceFixtureTest \
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report" || status=$?
           test "$status" = 0
-          grep -Fxq 'OK (4 tests)' "$report"
+          grep -Fxq 'OK (5 tests)' "$report"
           grep -Fxq 'INSTRUMENTATION_CODE: -1' "$report"
           if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Short Msg:' "$report"; then exit 1; fi
-          for test_name in narrowPhotoPreservesIndependentTimestampLine compactEnglishAndArabicPickerRetainsSelectedZone compactPickerSaveErrorRemainsVisible bulkCsvFailureAndCancellationStayWithinReportBoundary; do
+          for test_name in narrowPhotoPreservesIndependentTimestampLine compactEnglishAndArabicPickerRetainsSelectedZone compactPickerSaveErrorRemainsVisible bulkCsvFailureAndCancellationStayWithinReportBoundary historyPhotoReadFailureEndsLoadingInBothLanguages; do
             grep -Fxq "INSTRUMENTATION_STATUS: test=$test_name" "$report"
           done
           ensure_offline
           echo SHELFPULSE_REPORT_TIMEZONE_MODEL_FREE_FIXTURE_VERIFIED_NO_UPLOAD
           echo SHELFPULSE_BULK_CSV_FAILURE_FIXTURE_VERIFIED_NO_UPLOAD
+          echo SHELFPULSE_HISTORY_PHOTO_FAILURE_FIXTURE_VERIFIED_NO_UPLOAD
