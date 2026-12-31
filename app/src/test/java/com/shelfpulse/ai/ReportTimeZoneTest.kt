@@ -91,6 +91,37 @@ class ReportTimeZoneTest {
         } finally { proceed.countDown() }
     }
 
+    @Test fun explicitReselectionOfVisibleStaleChoiceWinsAfterPriorCommit() = runBlocking {
+        var raw: String? = "Asia/Aden"
+        val store = ReportTimeZonePreferenceTransaction()
+        val entered = CountDownLatch(1)
+        val proceed = CountDownLatch(1)
+        val pending = async(Dispatchers.IO) {
+            store.save("Asia/Kolkata", { raw }) { candidate ->
+                raw = candidate
+                entered.countDown()
+                check(proceed.await(5, TimeUnit.SECONDS))
+                true
+            }
+        }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val recreated = store.observe { raw }
+            val explicitlySelected = recreated.value
+            assertEquals("Asia/Aden", explicitlySelected)
+            // A tap matching the currently displayed choice must still enter the write queue.
+            val reselected = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                store.save(explicitlySelected, { raw }) { raw = it; true }
+            }
+            assertFalse(reselected.isCompleted)
+            proceed.countDown()
+            assertTrue(pending.await())
+            assertTrue(reselected.await())
+            assertEquals("Asia/Aden", raw)
+            assertEquals("Asia/Aden", recreated.value)
+        } finally { proceed.countDown() }
+    }
+
     @Test fun humanCsvDatesUseChoiceWhileCanonicalJsonRemainsUtc() {
         val epoch = at("2026-03-08T07:00:00Z")
         val session = InventorySession(id = 1, timestamp = epoch, shelfLocation = "Shelf", totalCount = 0)

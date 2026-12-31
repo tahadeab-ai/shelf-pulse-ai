@@ -11,6 +11,12 @@ on:
       - 'app/src/main/java/com/shelfpulse/ai/data/export/ExportManager.kt'
       - 'app/src/main/java/com/shelfpulse/ai/data/csv/CsvExporter.kt'
       - 'app/src/main/java/com/shelfpulse/ai/ui/components/ReportTimeZoneDialog.kt'
+      - 'app/src/main/java/com/shelfpulse/ai/ui/MainActivity.kt'
+      - 'app/src/main/java/com/shelfpulse/ai/ui/screens/HistoryScreen.kt'
+      - 'app/src/main/java/com/shelfpulse/ai/ui/viewmodel/HistoryViewModel.kt'
+      - 'app/src/main/res/values/strings.xml'
+      - 'app/src/main/res/values-ar/strings.xml'
+      - 'app/src/test/java/com/shelfpulse/ai/ReportTimeZoneTest.kt'
 
 permissions:
   contents: read
@@ -171,10 +177,10 @@ jobs:
             -e class com.shelfpulse.ai.ReportTimeZoneDeviceFixtureTest \
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report" || status=$?
           test "$status" = 0
-          grep -Fxq 'OK (2 tests)' "$report"
+          grep -Fxq 'OK (3 tests)' "$report"
           grep -Fxq 'INSTRUMENTATION_CODE: -1' "$report"
           if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Short Msg:' "$report"; then exit 1; fi
-          for test_name in narrowPhotoPreservesIndependentTimestampLine compactEnglishAndArabicPickerRetainsSelectedZone; do
+          for test_name in narrowPhotoPreservesIndependentTimestampLine compactEnglishAndArabicPickerRetainsSelectedZone compactPickerSaveErrorRemainsVisible; do
             grep -Fxq "INSTRUMENTATION_STATUS: test=$test_name" "$report"
           done
           ensure_offline

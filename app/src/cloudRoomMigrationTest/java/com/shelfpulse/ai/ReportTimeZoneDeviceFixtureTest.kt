@@ -10,6 +10,10 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import com.shelfpulse.ai.ui.components.ReportTimeZoneDialog
+import java.util.TimeZone
 import androidx.core.os.LocaleListCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -205,6 +209,62 @@ class ReportTimeZoneDeviceFixtureTest {
             check(!app.nativeEngine.modelReady.value)
         } finally {
             check(runBlocking { storage.save(prior) })
+            instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(oldLocales) }
+            shell(if (oldFont == "null") "settings delete system font_scale" else "settings put system font_scale $oldFont")
+            shell(if (oldSize == null) "wm size reset" else "wm size $oldSize")
+            shell(if (oldDensity == null) "wm density reset" else "wm density $oldDensity")
+        }
+    }
+
+    /** Render an explicit failed UI state on the isolated emulator. This verifies
+     * layout and accessibility, not a simulated persistence failure. The storage
+     * transaction failure path is independently covered in ReportTimeZoneTest. */
+    @Test fun compactPickerSaveErrorRemainsVisible() {
+        requireFixture()
+        val storage = ReportTimeZoneStorage(context)
+        val prior = storage.read()
+        val oldFont = shell("settings get system font_scale")
+        val oldSize = Regex("Override size: (\\d+x\\d+)").find(shell("wm size"))?.groupValues?.get(1)
+        val oldDensity = Regex("Override density: (\\d+)").find(shell("wm density"))?.groupValues?.get(1)
+        val oldLocales = AppCompatDelegate.getApplicationLocales()
+        try {
+            shell("wm size 480x800")
+            shell("wm density 240")
+            shell("settings put system font_scale 1.3")
+            for (lang in listOf("en", "ar")) {
+                instrumentation.runOnMainSync {
+                    AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(lang))
+                }
+                val activity = instrumentation.startActivitySync(Intent(context, com.shelfpulse.ai.ui.MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                    as com.shelfpulse.ai.ui.MainActivity
+                try {
+                    instrumentation.waitForIdleSync()
+                    val config = activity.resources.configuration
+                    assertEquals(lang, config.locales[0].language)
+                    assertEquals(1.3f, config.fontScale, 0.03f)
+                    assertTrue(config.screenWidthDp in 1..340)
+                    instrumentation.runOnMainSync {
+                        activity.setContent {
+                            MaterialTheme {
+                                ReportTimeZoneDialog(prior, TimeZone.getDefault(), saving = false, failed = true,
+                                    onSelect = { error("Fixture must not persist a choice") }, onDismiss = {})
+                            }
+                        }
+                    }
+                    val message = activity.getString(R.string.report_timezone_save_failed)
+                    val visible = waitFor(message) { textMatches(it, message) }
+                    val messageBounds = Rect().also(visible::getBoundsInScreen)
+                    val windowBounds = Rect().also(checkNotNull(automation.rootInActiveWindow)::getBoundsInScreen)
+                    assertTrue("Error must have a visible nonempty region", !messageBounds.isEmpty)
+                    assertTrue("Error must remain inside the dialog", windowBounds.contains(messageBounds))
+                    waitFor("time-zone search") { it.isEditable && it.isEnabled }
+                    val device = activity.getString(R.string.report_timezone_device)
+                    waitFor(device) { textMatches(it, device) && actionOwner(it) != null }
+                    assertEquals("Rendered failure must not persist anything", prior, storage.read())
+                } finally { instrumentation.runOnMainSync { activity.finish() } }
+            }
+        } finally {
             instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(oldLocales) }
             shell(if (oldFont == "null") "settings delete system font_scale" else "settings put system font_scale $oldFont")
             shell(if (oldSize == null) "wm size reset" else "wm size $oldSize")

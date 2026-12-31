@@ -68,7 +68,11 @@ internal fun ReportTimeZoneDialog(
                 OutlinedTextField(value = query, onValueChange = { query = it },
                     enabled = !saving, modifier = Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text(stringResource(R.string.report_timezone_search)) })
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp).selectableGroup()) {
+                if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (failed) Text(stringResource(R.string.report_timezone_save_failed),
+                    color = MaterialTheme.colorScheme.error)
+                // Reserve space for the status and search before measuring the scrolling results.
+                LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 280.dp).selectableGroup()) {
                     if (showDevice) {
                         item(key = "device") {
                             ZoneOption(deviceLabel, "${deviceZone.id} • ${ReportTimeZone.offsetLabel(deviceZone, now)}",
@@ -84,9 +88,6 @@ internal fun ReportTimeZoneDialog(
                             modifier = Modifier.padding(vertical = 8.dp)) }
                     }
                 }
-                if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (failed) Text(stringResource(R.string.report_timezone_save_failed),
-                    color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = {

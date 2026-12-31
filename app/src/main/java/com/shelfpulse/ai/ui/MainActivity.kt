@@ -182,7 +182,9 @@ class MainActivity : AppCompatActivity() {
                     onDismiss = { if (!appearanceSaving) { showAppearance = false; appearanceError = false } })
                 if (showTimeZone) ReportTimeZoneDialog(zoneId, deviceZone, zoneSaving, zoneError,
                     onSelect = { selected ->
-                        if (!zoneSaving && selected != zoneId) {
+                        // Even a displayed selection may be stale while an older Activity's save commits.
+                        // Serialize every explicit choice so the latest tap wins.
+                        if (!zoneSaving) {
                             zoneSaving = true
                             zoneError = false
                             appearanceScope.launch {
@@ -192,7 +194,7 @@ class MainActivity : AppCompatActivity() {
                                     } else zoneError = true
                                 } finally { zoneSaving = false }
                             }
-                        } else if (!zoneSaving) showTimeZone = false
+                        }
                     },
                     onDismiss = { if (!zoneSaving) { showTimeZone = false; zoneError = false } })
                 val updateStatus by app.appUpdater.state.collectAsState()
