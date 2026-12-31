@@ -58,7 +58,7 @@ internal fun ReportTimeZoneDialog(
     }
     val deviceLabel = stringResource(R.string.report_timezone_device)
     val showDevice = normalized.isEmpty() || deviceLabel.contains(normalized, ignoreCase = true) ||
-        deviceZone.id.contains(normalized, ignoreCase = true) ||
+        deviceZone.id.replace('_', ' ').contains(normalized, ignoreCase = true) ||
         ReportTimeZone.offsetLabel(deviceZone, now).contains(normalized, ignoreCase = true)
     val configuration = LocalConfiguration.current
     // A narrow/high-font or short viewport needs more usable height than an

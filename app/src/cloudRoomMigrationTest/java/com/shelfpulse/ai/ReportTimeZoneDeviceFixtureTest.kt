@@ -250,7 +250,7 @@ class ReportTimeZoneDeviceFixtureTest {
                                 // A selected RadioButton intentionally has no ACTION_CLICK in Compose a11y.
                                 // Use a deterministic custom render choice so the device option is unselected.
                                 // This does not alter the actual persisted preference.
-                                ReportTimeZoneDialog("Asia/Aden", TimeZone.getDefault(), saving = false, failed = true,
+                                ReportTimeZoneDialog("Asia/Aden", TimeZone.getTimeZone("America/New_York"), saving = false, failed = true,
                                     onSelect = { error("Fixture must not persist a choice") }, onDismiss = {})
                             }
                         }
@@ -261,8 +261,20 @@ class ReportTimeZoneDeviceFixtureTest {
                     val windowBounds = Rect().also(checkNotNull(automation.rootInActiveWindow)::getBoundsInScreen)
                     assertTrue("Error must have a visible nonempty region", !messageBounds.isEmpty)
                     assertTrue("Error must remain inside the dialog", windowBounds.contains(messageBounds))
-                    waitFor("time-zone search") { it.isEditable && it.isEnabled }
                     val device = activity.getString(R.string.report_timezone_device)
+                    val edit = waitFor("time-zone search") { it.isEditable && it.isEnabled }
+                    val query = "America/New York"
+                    assertTrue(edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, query)
+                    }))
+                    waitFor(query) { it.isEditable && it.text?.toString() == query }
+                    // Wait for the filtered custom zone option, not the device row's
+                    // detail containing the same ID. This rules out stale unfiltered UI.
+                    waitFor("filtered New York option") {
+                        textMatches(it, "America/New_York") && actionOwner(it)?.let { owner ->
+                            find(owner) { child -> textMatches(child, device) } == null
+                        } == true
+                    }
                     val deviceRow = waitFor(device) { textMatches(it, device) && actionOwner(it) != null }
                     val owner = checkNotNull(actionOwner(deviceRow))
                     val ownerBounds = Rect().also(owner::getBoundsInScreen)
