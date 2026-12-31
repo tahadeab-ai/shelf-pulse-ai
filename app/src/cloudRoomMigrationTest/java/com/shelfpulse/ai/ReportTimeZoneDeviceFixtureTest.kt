@@ -1,6 +1,8 @@
 package com.shelfpulse.ai
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -14,6 +16,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import com.shelfpulse.ai.ui.components.ReportTimeZoneDialog
 import java.util.TimeZone
+import java.util.UUID
 import androidx.core.os.LocaleListCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -21,7 +24,10 @@ import com.shelfpulse.ai.data.export.ExportManager
 import com.shelfpulse.ai.data.storage.ReportTimeZoneStorage
 import com.shelfpulse.ai.domain.model.InventorySession
 import com.shelfpulse.ai.domain.model.ReportTimeZone
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import com.shelfpulse.ai.ui.viewmodel.runBulkCsvShare
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -69,6 +75,81 @@ class ReportTimeZoneDeviceFixtureTest {
         } finally {
             short.recycle(); long.recycle(); other.recycle(); original.recycle()
         }
+    }
+
+    /** A real Android cache-write failure in a unique fixture-owned directory.
+     * The shared preparation/launch boundary, not a fake CSV exporter, handles it.
+     * No actual chooser is opened; the failure callback stands in for the Toast. */
+    @Test fun bulkCsvFailureAndCancellationStayWithinReportBoundary() {
+        requireFixture()
+        val fixtureRoot = File(context.cacheDir, "bulk-csv-failure-${UUID.randomUUID()}")
+        check(fixtureRoot.mkdir())
+        try {
+            val collision = File(fixtureRoot, "exports")
+            check(collision.createNewFile())
+            collision.writeText("fixture-owned sentinel")
+            val cacheContext = object : ContextWrapper(context) {
+                override fun getCacheDir(): File = fixtureRoot
+            }
+            val sessions = listOf(InventorySession(id = 1, shelfLocation = "Synthetic shelf", totalCount = 1))
+            var failures = 0
+            var launches = 0
+            runBlocking(Dispatchers.IO) {
+                runBulkCsvShare(
+                    createReport = { ExportManager.exportAllSessionsCsv(cacheContext, sessions) },
+                    launchShare = { launches++ },
+                    onFailure = { failures++ }
+                )
+                assertEquals(0, launches)
+                assertEquals(1, failures)
+                assertEquals("fixture-owned sentinel", collision.readText())
+                assertEquals(listOf("exports"), fixtureRoot.list()?.toList())
+
+                // A successful preparation passes its exact result to the chooser.
+                runBulkCsvShare(
+                    createReport = { "prepared" },
+                    launchShare = { assertEquals("prepared", it); launches++ },
+                    onFailure = { failures++ }
+                )
+                assertEquals(1, launches)
+                assertEquals(1, failures)
+
+                // The platform chooser can be unavailable after a successful write.
+                runBulkCsvShare(
+                    createReport = { "prepared" },
+                    launchShare = { throw ActivityNotFoundException() },
+                    onFailure = { failures++ }
+                )
+                assertEquals(2, failures)
+
+                // Do not mistake either cancellation for a user-visible failure.
+                val cancelled = CancellationException("fixture cancellation")
+                val creationCancellation = try {
+                    runBulkCsvShare<String>(
+                        createReport = { throw cancelled },
+                        launchShare = { launches++ },
+                        onFailure = { failures++ }
+                    )
+                    null
+                } catch (e: CancellationException) { e }
+                assertSame(cancelled, creationCancellation)
+                val launchCancellation = try {
+                    runBulkCsvShare(
+                        createReport = { "prepared" },
+                        launchShare = { throw cancelled },
+                        onFailure = { failures++ }
+                    )
+                    null
+                } catch (e: CancellationException) { e }
+                assertSame(cancelled, launchCancellation)
+                assertEquals(1, launches)
+                assertEquals(2, failures)
+            }
+        } finally {
+            // Delete only the unique directory this fixture created.
+            check(fixtureRoot.deleteRecursively())
+        }
+        requireFixture()
     }
 
     private fun shell(command: String): String =

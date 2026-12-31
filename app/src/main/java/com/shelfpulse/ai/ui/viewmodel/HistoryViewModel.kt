@@ -35,6 +35,23 @@ import java.util.concurrent.TimeUnit
 internal enum class SessionSyncAdmissionOutcome { REJECTED, QUEUED, QUEUED_DISPATCH_PENDING }
 internal enum class SyncSettingsOutcome { COMPLETE, FOLLOW_UP_PENDING, RECONNECT_BLOCKED }
 
+/** The complete bulk-report boundary covers preparation and chooser launch.
+ * Cancellation is not an export failure and must remain cooperative. */
+internal suspend fun <T> runBulkCsvShare(
+    createReport: () -> T,
+    launchShare: suspend (T) -> Unit,
+    onFailure: suspend () -> Unit
+) {
+    try {
+        val report = createReport()
+        launchShare(report)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        onFailure()
+    }
+}
+
 enum class ExportFormat {
     PDF,
     ANNOTATED_IMAGE,
@@ -159,20 +176,25 @@ class HistoryViewModel(
         val currentSessions = sessions.value
         if (currentSessions.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            val uri = ExportManager.exportAllSessionsCsv(context, currentSessions)
-            withContext(Dispatchers.Main) {
-                try {
-                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/csv"
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        putExtra(Intent.EXTRA_SUBJECT, "ShelfPulse Store Summary Report - ${currentSessions.size} Sessions")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            runBulkCsvShare(
+                createReport = { ExportManager.exportAllSessionsCsv(context, currentSessions) },
+                launchShare = { uri ->
+                    withContext(Dispatchers.Main) {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/csv"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, "ShelfPulse Store Summary Report - ${currentSessions.size} Sessions")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Export All Sessions CSV"))
                     }
-                    context.startActivity(Intent.createChooser(shareIntent, "Export All Sessions CSV"))
-                } catch (e: Exception) {
-                    android.util.Log.e("HistoryViewModel", "Bulk CSV share failed", e)
+                },
+                onFailure = {
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(context, context.getString(R.string.export_failed_generic), Toast.LENGTH_LONG).show()
+                    }
                 }
-            }
+            )
         }
     }
 

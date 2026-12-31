@@ -1,8 +1,8 @@
-name: ShelfPulse report timezone model-free UI fixture
+name: ShelfPulse report model-free UI and export fixture
 
 on:
   push:
-    branches: [main, fix/report-timezone-picker]
+    branches: [main, fix/report-timezone-picker, fix/bulk-csv-failure]
     paths:
       - '.github/workflows/report-timezone-actual.yml'
       - 'app/src/cloudRoomMigrationTest/java/com/shelfpulse/ai/ReportTimeZoneDeviceFixtureTest.kt'
@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   cpu-smoke:
-    if: github.repository == 'tahadeab-ai/shelf-pulse-ai' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/report-timezone-picker')
+    if: github.repository == 'tahadeab-ai/shelf-pulse-ai' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/report-timezone-picker' || github.ref == 'refs/heads/fix/bulk-csv-failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -104,7 +104,7 @@ jobs:
           grep -Fxq 'lib/x86_64/lib_shelfpulse_native.so' "$RUNNER_TEMP/shelfpulse-apk-paths.txt"
           if grep -Eq 'assets/models/|model\.ncnn\.|^lib/arm64-v8a/' "$RUNNER_TEMP/shelfpulse-apk-paths.txt"; then exit 1; fi
           git diff --exit-code HEAD -- app/schemas
-      - name: Run isolated offline timezone and narrow-watermark fixtures
+      - name: Run isolated offline timezone, watermark and bulk CSV fixtures
         shell: bash
         run: |
           set -euo pipefail
@@ -177,11 +177,12 @@ jobs:
             -e class com.shelfpulse.ai.ReportTimeZoneDeviceFixtureTest \
             "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report" || status=$?
           test "$status" = 0
-          grep -Fxq 'OK (3 tests)' "$report"
+          grep -Fxq 'OK (4 tests)' "$report"
           grep -Fxq 'INSTRUMENTATION_CODE: -1' "$report"
           if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Short Msg:' "$report"; then exit 1; fi
-          for test_name in narrowPhotoPreservesIndependentTimestampLine compactEnglishAndArabicPickerRetainsSelectedZone compactPickerSaveErrorRemainsVisible; do
+          for test_name in narrowPhotoPreservesIndependentTimestampLine compactEnglishAndArabicPickerRetainsSelectedZone compactPickerSaveErrorRemainsVisible bulkCsvFailureAndCancellationStayWithinReportBoundary; do
             grep -Fxq "INSTRUMENTATION_STATUS: test=$test_name" "$report"
           done
           ensure_offline
           echo SHELFPULSE_REPORT_TIMEZONE_MODEL_FREE_FIXTURE_VERIFIED_NO_UPLOAD
+          echo SHELFPULSE_BULK_CSV_FAILURE_FIXTURE_VERIFIED_NO_UPLOAD
