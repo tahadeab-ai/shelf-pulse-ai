@@ -57,7 +57,8 @@ import com.shelfpulse.ai.ui.viewmodel.SessionSyncAdmissionOutcome
 import com.shelfpulse.ai.ui.viewmodel.SyncSettingsOutcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
+import com.shelfpulse.ai.domain.model.ReportTimeZone
+import java.util.TimeZone
 import java.util.Date
 import java.util.Locale
 
@@ -68,7 +69,9 @@ fun HistoryScreen(
     modifier: Modifier = Modifier,
     onBackup: (() -> Unit)? = null,
     onUpdates: (() -> Unit)? = null,
-    onAppearance: (() -> Unit)? = null
+    onAppearance: (() -> Unit)? = null,
+    zone: TimeZone = TimeZone.getDefault(),
+    onTimeZone: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val palette = currentHistoryPalette()
@@ -163,6 +166,16 @@ fun HistoryScreen(
             }
         }
 
+        if (onTimeZone != null) {
+            item(key = "report-time-zone") {
+                OutlinedButton(onClick = onTimeZone, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(palette.primaryAction.background)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.controlOutline))) {
+                    Text(stringResource(R.string.report_timezone_title))
+                }
+            }
+        }
+
         if (onUpdates != null) {
             item(key = "app-updates") {
                 OutlinedButton(onClick = onUpdates, modifier = Modifier.fillMaxWidth(),
@@ -210,6 +223,7 @@ fun HistoryScreen(
             items(sessions, key = { it.id }) { session ->
                 SessionCard(
                     session = session,
+                    zone = zone,
                     onExportClick = { selectedSessionForExport = session },
                     onPhotoClick = { selectedPhotoSessionForViewer = session },
                     onDelete = { pendingDelete = session },
@@ -333,9 +347,9 @@ fun HistoryScreen(
 
     // Full-Screen / Dialog Shelf Photo Viewer
     selectedPhotoSessionForViewer?.let { session ->
-        var fullAnnotatedBmp by remember(session.id) { mutableStateOf<Bitmap?>(null) }
-        LaunchedEffect(session.id) {
-            fullAnnotatedBmp = viewModel.getAnnotatedPhoto(session)
+        var fullAnnotatedBmp by remember(session.id, zone.id) { mutableStateOf<Bitmap?>(null) }
+        LaunchedEffect(session.id, zone.id) {
+            fullAnnotatedBmp = viewModel.getAnnotatedPhoto(session, zone)
         }
 
         AlertDialog(
@@ -563,10 +577,11 @@ private fun SessionCard(
     onDelete: () -> Unit,
     onSyncClick: () -> Unit,
     onSettleRecipient: (UncertainSyncRecipient) -> Unit,
+    zone: TimeZone,
     modifier: Modifier = Modifier
 ) {
     val palette = currentHistoryPalette()
-    val dateFormat = SimpleDateFormat("MMM dd, yyyy • HH:mm", Locale.getDefault())
+    val dateFormat = ReportTimeZone.formatter("MMM dd, yyyy • HH:mm Z", Locale.getDefault(), zone)
     val formattedDate = dateFormat.format(Date(session.timestamp))
     var showPreviousDelivery by remember(session.id) { mutableStateOf(false) }
     if (showPreviousDelivery) {

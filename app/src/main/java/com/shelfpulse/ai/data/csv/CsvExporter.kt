@@ -4,7 +4,8 @@ import com.shelfpulse.ai.domain.model.InventorySession
 import com.shelfpulse.ai.domain.model.ShelfScanRecord
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
-import java.text.SimpleDateFormat
+import com.shelfpulse.ai.domain.model.ReportTimeZone
+import java.util.TimeZone
 import java.util.Date
 import java.util.Locale
 
@@ -14,9 +15,10 @@ object CsvExporter {
 
     fun exportSessionToCsvString(
         session: InventorySession,
-        records: List<ShelfScanRecord>
+        records: List<ShelfScanRecord>,
+        zone: TimeZone = TimeZone.getDefault()
     ): String {
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        val dateFormat = ReportTimeZone.formatter("yyyy-MM-dd HH:mm:ss Z", Locale.US, zone)
         val dateString = dateFormat.format(Date(session.timestamp))
 
         val sb = StringBuilder()
@@ -55,9 +57,10 @@ object CsvExporter {
     fun writeSessionCsvToStream(
         session: InventorySession,
         records: List<ShelfScanRecord>,
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        zone: TimeZone = TimeZone.getDefault()
     ) {
-        val csvContent = exportSessionToCsvString(session, records)
+        val csvContent = exportSessionToCsvString(session, records, zone)
         // Ensure raw bytes start with BOM
         outputStream.write(csvContent.toByteArray(StandardCharsets.UTF_8))
         outputStream.flush()

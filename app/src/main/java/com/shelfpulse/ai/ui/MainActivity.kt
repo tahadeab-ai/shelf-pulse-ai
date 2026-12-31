@@ -1,6 +1,10 @@
 package com.shelfpulse.ai.ui
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
@@ -53,6 +57,10 @@ import com.shelfpulse.ai.ui.theme.LegacyShelfPulseContent
 import com.shelfpulse.ai.ui.theme.LocalShelfPulseShellDark
 import com.shelfpulse.ai.ui.theme.currentAdaptivePalette
 import com.shelfpulse.ai.ui.components.AppearanceSettingsDialog
+import com.shelfpulse.ai.ui.components.ReportTimeZoneDialog
+import com.shelfpulse.ai.data.storage.ReportTimeZoneStorage
+import com.shelfpulse.ai.domain.model.ReportTimeZone
+import java.util.TimeZone
 import com.shelfpulse.ai.ui.viewmodel.HistoryViewModel
 import com.shelfpulse.ai.ui.viewmodel.PortableBackupViewModel
 import com.shelfpulse.ai.ui.viewmodel.LiveScanViewModel
@@ -120,8 +128,25 @@ class MainActivity : AppCompatActivity() {
         }
 
         val appearanceStorage = ShelfPulseThemeStorage(app)
+        val zoneStorage = ReportTimeZoneStorage(app)
         setContent {
             var appearanceMode by remember { mutableStateOf(appearanceStorage.read()) }
+            val zoneChanges = remember { zoneStorage.observe() }
+            val zoneId by zoneChanges.collectAsState()
+            var deviceZone by remember { mutableStateOf(TimeZone.getDefault()) }
+            var zoneSaving by remember { mutableStateOf(false) }
+            var zoneError by remember { mutableStateOf(false) }
+            val zone = remember(zoneId, deviceZone) { ReportTimeZone.resolve(zoneId, deviceZone) }
+            DisposableEffect(app) {
+                val receiver = object : BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) {
+                        if (intent.action == Intent.ACTION_TIMEZONE_CHANGED) deviceZone = TimeZone.getDefault()
+                    }
+                }
+                ContextCompat.registerReceiver(app, receiver, IntentFilter(Intent.ACTION_TIMEZONE_CHANGED),
+                    ContextCompat.RECEIVER_EXPORTED)
+                onDispose { app.unregisterReceiver(receiver) }
+            }
             var appearanceSaving by remember { mutableStateOf(false) }
             var appearanceError by remember { mutableStateOf(false) }
             val appearanceScope = rememberCoroutineScope()
@@ -130,6 +155,7 @@ class MainActivity : AppCompatActivity() {
                 var showBackup by rememberSaveable { mutableStateOf(false) }
                 var showUpdates by rememberSaveable { mutableStateOf(false) }
                 var showAppearance by rememberSaveable { mutableStateOf(false) }
+                var showTimeZone by rememberSaveable { mutableStateOf(false) }
                 val shellDark = LocalShelfPulseShellDark.current
                 val adaptivePalette = currentAdaptivePalette()
                 val barColor = MaterialTheme.colorScheme.background.toArgb()
@@ -154,6 +180,23 @@ class MainActivity : AppCompatActivity() {
                         }
                     },
                     onDismiss = { if (!appearanceSaving) { showAppearance = false; appearanceError = false } })
+                if (showTimeZone) ReportTimeZoneDialog(zoneId, deviceZone, zoneSaving, zoneError,
+                    onSelect = { selected ->
+                        // Even a displayed selection may be stale while an older Activity's save commits.
+                        // Serialize every explicit choice so the latest tap wins.
+                        if (!zoneSaving) {
+                            zoneSaving = true
+                            zoneError = false
+                            appearanceScope.launch {
+                                try {
+                                    if (zoneStorage.save(selected)) {
+                                        showTimeZone = false
+                                    } else zoneError = true
+                                } finally { zoneSaving = false }
+                            }
+                        }
+                    },
+                    onDismiss = { if (!zoneSaving) { showTimeZone = false; zoneError = false } })
                 val updateStatus by app.appUpdater.state.collectAsState()
                 val liveScreenToken = remember { Any() }
                 val engineReady by app.nativeEngine.modelReady.collectAsState()
@@ -389,7 +432,8 @@ class MainActivity : AppCompatActivity() {
                             when {
                                 selectedTab == NavigationTab.HISTORY -> HistoryScreen(historyViewModel,
                                     onBackup = { showBackup = true }, onUpdates = { showUpdates = true },
-                                    onAppearance = { showAppearance = true })
+                                    onAppearance = { showAppearance = true }, zone = zone,
+                                    onTimeZone = { showTimeZone = true })
                                 BuildConfig.MODEL_FREE && selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(
                                     snapViewModel,
                                     photoPicker,

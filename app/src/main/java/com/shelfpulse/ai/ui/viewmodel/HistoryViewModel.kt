@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 internal enum class SessionSyncAdmissionOutcome { REJECTED, QUEUED, QUEUED_DISPATCH_PENDING }
@@ -77,11 +78,11 @@ class HistoryViewModel(
         }
     }
 
-    suspend fun getAnnotatedPhoto(session: InventorySession): Bitmap? = withContext(Dispatchers.IO) {
+    suspend fun getAnnotatedPhoto(session: InventorySession, zone: TimeZone = TimeZone.getDefault()): Bitmap? = withContext(Dispatchers.IO) {
         val photoPath = session.photoPath ?: return@withContext null
         val baseBmp = SessionPhotoStore.loadPhoto(photoPath) ?: return@withContext null
         val records = repository.getRecordsForSession(session.id)
-        ExportManager.createAnnotatedBitmap(baseBmp, session, records)
+        ExportManager.createAnnotatedBitmap(baseBmp, session, records, zone)
     }
 
     fun exportAndShare(
