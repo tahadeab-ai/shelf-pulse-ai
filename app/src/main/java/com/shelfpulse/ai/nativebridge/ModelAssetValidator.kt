@@ -3,7 +3,6 @@ package com.shelfpulse.ai.nativebridge
 import android.content.Context
 import android.os.Build
 import android.util.Log
-import com.shelfpulse.ai.BuildConfig
 
 enum class ModelAssetFailure { REPAIR_SLOTS_EXHAUSTED }
 
@@ -25,8 +24,10 @@ object ModelAssetValidator {
     // exact verified cache is safe to reuse; an invalid cache is not overwritten.
     @Suppress("UNUSED_PARAMETER")
     fun prepareModels(context: Context, refreshPackaged: Boolean = false): ModelStatus {
-        if (BuildConfig.MODEL_FREE) return ModelStatus(isReady = false)
+        return ModelBuildProfile.current.prepareBundledIfAllowed { prepareBundled(context) }
+    }
 
+    private fun prepareBundled(context: Context): ModelStatus {
         return try {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
             val version = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode

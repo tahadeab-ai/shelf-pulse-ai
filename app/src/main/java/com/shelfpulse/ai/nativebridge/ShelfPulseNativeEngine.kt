@@ -2,7 +2,6 @@ package com.shelfpulse.ai.nativebridge
 
 import android.graphics.Bitmap
 import android.util.Log
-import com.shelfpulse.ai.BuildConfig
 import com.shelfpulse.ai.domain.model.DetectionResult
 import com.shelfpulse.ai.domain.model.Telemetry
 import java.nio.ByteBuffer
@@ -13,10 +12,11 @@ class ShelfPulseNativeEngine internal constructor(
     nativeRequested: Boolean,
     loadNative: () -> Unit
 ) {
-    // A manual-only binary must not load the NCNN library, even accidentally
-    // through an engine constructor used by an otherwise inactive AI screen.
-    // The build flag cannot be overridden by an internal caller.
-    private val nativeEnabled = nativeRequested && !BuildConfig.MODEL_FREE
+    // Manual-only and dormant downloadable-engine profiles may compile
+    // the library, but cannot load or dispatch the legacy native path.
+    // A future exact downloaded-pair + smoke admission is separate;
+    // an internal caller cannot override the build profile.
+    private val nativeEnabled = nativeRequested && ModelBuildProfile.current.permitsLegacyNativeDispatch
 
     constructor() : this(true, { nativeLibraryInitialization })
 

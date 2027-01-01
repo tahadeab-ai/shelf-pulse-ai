@@ -8,6 +8,16 @@ plugins {
 
 val shelfPulseRoomMigrationFixture = providers.gradleProperty("shelfpulseRoomMigrationFixture").map { it == "true" }.orElse(false)
 val modelFreeBuild = providers.gradleProperty("modelFree").orNull == "true"
+val downloadableEngineBuild = providers.gradleProperty("downloadableEngine").orNull == "true"
+
+require(!(modelFreeBuild && downloadableEngineBuild)) {
+    "Manual-only and downloadable-engine development profiles are mutually exclusive"
+}
+// The new profile is a dormant, unsigned-development lane until the
+// separate signed-download, pair admission and native smoke gates qualify.
+require(!downloadableEngineBuild || providers.gradleProperty("otaUnsigned").orNull == "true") {
+    "Downloadable-engine development requires the unsigned packaging gate"
+}
 
 require(!shelfPulseRoomMigrationFixture.get() ||
     (modelFreeBuild && gradle.startParameter.taskNames == listOf(":app:assembleDebug", ":app:assembleDebugAndroidTest"))) {
@@ -28,10 +38,15 @@ android {
         minSdk = 26
         targetSdk = 35
         // Manual successor is a distinct proposed release profile. Weighted
-        // development remains at its historical, non-issuable code 14.
+        // development and dormant downloadable profile remain on non-issuable code 14.
         versionCode = if (modelFreeBuild) 15 else 14
-        versionName = if (modelFreeBuild) "2.5.1" else "2.5.0"
+        versionName = when {
+            modelFreeBuild -> "2.5.1"
+            downloadableEngineBuild -> "2.5.0-downloadable-dev"
+            else -> "2.5.0"
+        }
         buildConfigField("boolean", "MODEL_FREE", modelFreeBuild.toString())
+        buildConfigField("boolean", "DOWNLOADABLE_ENGINE", downloadableEngineBuild.toString())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -51,8 +66,9 @@ android {
         }
     }
 
-    if (modelFreeBuild) {
-        // Separate opt-in build path: never merge the main model asset directory.
+    if (modelFreeBuild || downloadableEngineBuild) {
+        // Both opt-in development/manual paths exclude the main model
+        // asset directory. Native CMake/ARM64 compilation stays unchanged.
         sourceSets.getByName("main").assets.setSrcDirs(listOf("src/modelFree/assets"))
     }
 

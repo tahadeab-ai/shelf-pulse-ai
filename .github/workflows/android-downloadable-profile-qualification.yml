@@ -1,0 +1,410 @@
+name: ShelfPulse downloadable-engine dormant profile qualification
+
+# Source/unsigned hosted qualification only. No weights, installer,
+# public artifact, model catalog fetch, signing, or release.
+on:
+  push:
+    branches:
+      - 'qual/downloadable-profile-ea735dd6-v1'
+    paths:
+      - '.github/workflows/android-downloadable-profile-qualification.yml'
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/downloadable-profile-ea735dd6-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: shelfpulse-downloadable-profile-ea735dd6-v1
+      cancel-in-progress: false
+    steps:
+      - name: Checkout exact reviewed revision without persistent credentials
+        id: checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify direct parent and all reviewed source changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B - <<'PY'
+          import os, subprocess
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+          def require(condition, message):
+              if not condition:
+                  raise ValueError(message)
+          base = "ea735dd6d2b9e1f48cf4bdd72f60456fbefdb57e"
+          head = git("rev-parse", "HEAD")
+          require(head == os.environ["GITHUB_SHA"] and git("rev-list", "--parents", "-n", "1", "HEAD") == f"{head} {base}",
+                  "Exact qualification parent/head differs")
+          allowed = (
+          {
+            "app/src/main/java/com/shelfpulse/ai/modeldownload/ModelCatalogContract.kt": "A",
+            "app/src/test/java/com/shelfpulse/ai/modeldownload/ModelCatalogContractTest.kt": "A",
+            "app/build.gradle.kts": "M",
+            "app/src/main/java/com/shelfpulse/ai/nativebridge/ModelBuildProfile.kt": "A",
+            "app/src/main/java/com/shelfpulse/ai/nativebridge/ShelfPulseNativeEngine.kt": "M",
+            "app/src/main/java/com/shelfpulse/ai/nativebridge/ModelAssetValidator.kt": "M",
+            "app/src/main/java/com/shelfpulse/ai/ui/MainActivity.kt": "M",
+            "app/src/main/res/values-ar/strings.xml": "M",
+            "app/src/main/res/values/strings.xml": "M",
+            "app/src/test/java/com/shelfpulse/ai/nativebridge/ModelBuildProfileTest.kt": "A",
+            ".github/workflows/android-downloadable-profile-qualification.yml": "A"
+          }
+          )
+          observed = git("diff", "--name-status", "--no-renames", base, "HEAD").splitlines()
+          expected = [f"{status}\t{path}" for path, status in allowed.items()]
+          require(sorted(observed) == sorted(expected), "Unexpected qualification source changes")
+          preimages = (
+          {
+            "app/build.gradle.kts": "e89839529d1b42a742577c8af615240e69be980b",
+            "app/src/main/java/com/shelfpulse/ai/nativebridge/ShelfPulseNativeEngine.kt": "de03d47f79e0478d1187a12c1649b08bd8489a30",
+            "app/src/main/java/com/shelfpulse/ai/nativebridge/ModelAssetValidator.kt": "25779aa9ab85b9d9fe489cfb99f93851730fbe23",
+            "app/src/main/java/com/shelfpulse/ai/ui/MainActivity.kt": "446bab62e61dcb2f3786c49d2909adcecf28c0d4",
+            "app/src/main/res/values-ar/strings.xml": "706183e2ef06b36758c2c8f6b19adac0c4fafa69",
+            "app/src/main/res/values/strings.xml": "c0eb909d479f6cafcf2aa8108b5b339e60f6b14b"
+          }
+          )
+          for path, sha in preimages.items():
+              require(git("rev-parse", f"{base}:{path}") == sha, "Exact source preimage differs")
+          pins = (
+          {
+            ".github/workflows/android-ci.yml": "81270136adb23fe0cd0e1e861e60c5d2aa01a96c",
+            ".github/workflows/android-release.yml": "07ccfdf6400385cdc70b595fcc298c11dc14d95d",
+            "scripts/fetch_native_deps.sh": "d70d27f0ec7a1d0f39fd8039df650d172a994d3e",
+            "scripts/manual_prerelease_metadata.py": "90c6b56634e9801e44fc4968f325d6be17ce0916",
+            "scripts/ota_release_metadata.py": "ca06ad8bba5b5616385b05a452c4ca344f6995e5",
+            "gradle/wrapper/gradle-wrapper.properties": "09523c0e5490700d1a647ecf95309b5f7f9a8199",
+            "gradle/wrapper/gradle-wrapper.jar": "2c3521197d7c4586c843d1d3e9090525f1898cde",
+            "gradle/libs.versions.toml": "534e620165115c033803a7cf0c8df03364daa68a",
+            "settings.gradle.kts": "fa035607800c463563c8da10009a7d3f611c34b6",
+            "build.gradle.kts": "0ae4042672f91731280c23922f15ad2094af48d0",
+            "app/src/main/cpp/CMakeLists.txt": "3ae9ca6f2d80843220c5050a527b246c4ddcab52",
+            "app/src/main/AndroidManifest.xml": "815ea7658dac11cd708e9805340a3399cc9203f2",
+            "app/src/main/assets/models/.gitkeep": "b718a3686e1ebb9b263a43427e756be3a504608a",
+            "app/src/main/java/com/shelfpulse/ai/update/ReleaseContract.kt": "086297e2840ad8a174cb494f464ade373057d0b7",
+            "app/src/main/java/com/shelfpulse/ai/update/AppUpdater.kt": "a54f4ce8a8f53fbec67d455b37a9cc166c276c90",
+            "app/src/main/java/com/shelfpulse/ai/nativebridge/ModelStartupGate.kt": "9c1a9c44554f4bd39243856d02c86a2e08aa7b77",
+            "app/src/main/java/com/shelfpulse/ai/nativebridge/PackagedModelCache.kt": "a3a8c5d1befbfc211604f4265c7c9807138dbf54",
+            "app/src/main/java/com/shelfpulse/ai/ui/viewmodel/SnapVerifyViewModel.kt": "2629e54af03985a83d0b668a136d108c63a448b0",
+            "app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt": "0b87c109c0a2e5e1dda4aa699991365241bb256a",
+            "app/src/test/java/com/shelfpulse/ai/update/ReleaseContractTest.kt": "705563349aef763f83ece45ce023a2740bb7f5e2",
+            "app/src/test/java/com/shelfpulse/ai/ModelStartupGateTest.kt": "8e469d3d8fbd04277ad716650ed287fbe665c40d",
+            "app/schemas/com.shelfpulse.ai.data.db.ShelfPulseDatabase/6.json": "33ee2db037434583797520c5c3837e8994b89a00",
+            "app/schemas/com.shelfpulse.ai.data.db.ShelfPulseDatabase/8.json": "541eea2b8e035ff9f33a4231e8f203afc771c19f",
+            "app/src/main/java/com/shelfpulse/ai/modeldownload/ModelCatalogContract.kt": "43abee96a3b5a63f586d46c58c5aa4e409560d30",
+            "app/src/test/java/com/shelfpulse/ai/modeldownload/ModelCatalogContractTest.kt": "b0132325602423ac716e4373ef5b9324c096594b",
+            "app/build.gradle.kts": "ea7bd3462e2ee3bfebb74b8b81ceca56b13e807f",
+            "app/src/main/java/com/shelfpulse/ai/nativebridge/ModelBuildProfile.kt": "29dbfc2c757aaf7bc6ab8472ce09186592c976d9",
+            "app/src/main/java/com/shelfpulse/ai/nativebridge/ShelfPulseNativeEngine.kt": "8c6df1f7540c891ac9f44cf9bdd7ef3263bedc75",
+            "app/src/main/java/com/shelfpulse/ai/nativebridge/ModelAssetValidator.kt": "d75afe9a0d8523bdeb1c070127f0d4c941ec7821",
+            "app/src/main/java/com/shelfpulse/ai/ui/MainActivity.kt": "96dd5576489ee2c8b50c9e56b365722d83d8ed36",
+            "app/src/main/res/values-ar/strings.xml": "cf236bc54bea2c5a0d9220d416c985b645bf01a9",
+            "app/src/main/res/values/strings.xml": "6803cba22fc2c0f968020750732165822a79627b",
+            "app/src/test/java/com/shelfpulse/ai/nativebridge/ModelBuildProfileTest.kt": "6f7bdfb061a59048f6c0e7f594409b1fa9da92e1"
+          }
+          )
+          for path, sha in pins.items():
+              require(git("rev-parse", f"HEAD:{path}") == sha and
+                      git("hash-object", f"--path={path}", path) == sha, "Exact source pin differs")
+          subprocess.run(["git","diff","--exit-code"], check=True)
+          subprocess.run(["git","diff","--cached","--exit-code"], check=True)
+          print("SHELFPULSE_DOWNLOADABLE_EXACT_SOURCE_GATE_PASS")
+          PY
+
+      - name: Require model-free source assets (no model download or fallback)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Scope all conventional Android source-set assets. Abort on
+          # unknown content, symbolic links or filesystem errors; never
+          # delete or read unknown candidate files.
+          cat > "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py" <<'PY'
+          import hashlib
+          from pathlib import Path
+          import stat
+
+          root = Path("app/src")
+          marker = root / "main/assets/models/.gitkeep"
+          model_dir = marker.parent
+
+          def require(condition, message):
+              if not condition:
+                  raise ValueError(message)
+
+          require(stat.S_ISDIR(root.lstat().st_mode), "Invalid source root")
+          for source in root.iterdir():
+              mode = source.lstat().st_mode
+              require(not stat.S_ISLNK(mode), "Symbolic link in source sets")
+              if not stat.S_ISDIR(mode):
+                  continue
+              assets = source / "assets"
+              try:
+                  mode = assets.lstat().st_mode
+              except FileNotFoundError:
+                  continue
+              require(stat.S_ISDIR(mode), "Invalid source-set asset directory")
+              for child in assets.iterdir():
+                  mode = child.lstat().st_mode
+                  require(child == model_dir and stat.S_ISDIR(mode),
+                          "Unexpected source-set asset; CI requires no model files")
+                  for leaf in child.iterdir():
+                      st = leaf.lstat()
+                      require(leaf == marker and stat.S_ISREG(st.st_mode) and st.st_size == 157,
+                              "Unexpected model asset; CI does not access candidate bytes")
+                      content = leaf.read_bytes()
+                      git_blob = hashlib.sha1(b"blob " + str(len(content)).encode("ascii") + b"\x00" + content).hexdigest()
+                      require(git_blob == "b718a3686e1ebb9b263a43427e756be3a504608a",
+                              "Changed empty-model-directory marker requires review")
+          print("SHELFPULSE_CI_NO_MODEL_ASSETS")
+          PY
+          python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Cache Native Third-Party SDKs
+        id: cache-native-deps
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: app/src/main/cpp/third_party
+          key: native-deps-ncnn-20261020-opencv-4.10.0-eigen-3.4.0
+
+      - name: Fetch Native Dependencies (if not cached)
+        if: steps.cache-native-deps.outputs.cache-hit != 'true'
+        run: |
+          bash scripts/fetch_native_deps.sh
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          # No cache from prior weighted-model Gradle builds.
+          cache-disabled: true
+
+      - name: Prepare exact named-test and BuildConfig evidence gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/assert-shelfpulse-profile-tests.py" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          def require(condition, message):
+              if not condition:
+                  raise ValueError(message)
+          profiles = {
+              "packaged": ("false", "false", "14", "2.5.0"),
+              "manual": ("true", "false", "15", "2.5.1"),
+              "downloadable": ("false", "true", "14", "2.5.0-downloadable-dev"),
+          }
+          profile = sys.argv[1]
+          start_ns = int(sys.argv[2])
+          manual, downloadable, code, version = profiles[profile]
+          config = Path("app/build/generated/source/buildConfig/debug/com/shelfpulse/ai/BuildConfig.java")
+          require(config.is_file() and not config.is_symlink(), "Generated BuildConfig unavailable")
+          raw = config.read_text(encoding="utf-8")
+          for name, typ, value in (
+              ("MODEL_FREE", "boolean", manual),
+              ("DOWNLOADABLE_ENGINE", "boolean", downloadable),
+              ("VERSION_CODE", "int", code),
+              ("VERSION_NAME", "String", f'"{version}"'),
+              ("APPLICATION_ID", "String", '"com.shelfpulse.ai"'),
+          ):
+              matches = re.findall(rf"public static final {typ} {name} = ([^;]+);", raw)
+              require(matches == [value], "Actual generated build mode differs")
+          tests = {
+              "com.shelfpulse.ai.nativebridge.ModelBuildProfileTest": {
+                  "legacyAndDormantBuildProfilesRemainDistinct",
+                  "dormantAndManualProfilesDoNotReadOrOverwriteExistingModelFiles",
+                  "packagedProfileStillDelegatesExactlyToExistingAdmission",
+                  "selectedActualManualDevelopmentFlagsCannotLoadOrDispatchLegacyNative",
+              },
+          }
+          if profile == "packaged":
+              tests.update({
+                  "com.shelfpulse.ai.modeldownload.ModelCatalogContractTest": {
+                      "exactCanonicalEmptyAndQualifiedAreOnlyUntrustedDescriptors",
+                      "noncanonicalUnknownOrIncompatibleDescriptorsAreRefused",
+                      "detachedSignaturePrimitiveBindsExactBytesWithoutProvisioningTrust",
+                      "revisionRejectsRollbackAndSameRevisionEquivocation",
+                      "exactOwnerCatalogRedirectOnlyToDedicatedReleaseCdn",
+                  },
+                  "com.shelfpulse.ai.ModelStartupGateTest": {
+                      "unavailableOrIncompleteAssetsNeverInitializeNativeEngine",
+                      "preparationExceptionReturnsRetryableFailure",
+                      "exhaustedRepairSlotsAreDistinctAndNeverInitializeNativeEngine",
+                      "failedNativeInitializationCanRetryWithSamePaths",
+                      "successfulStartupIsReusedAcrossActivityRecreation",
+                      "lostEngineReadinessRequiresRealReinitialization",
+                  },
+                  "com.shelfpulse.ai.update.ReleaseContractTest": {
+                      "strictFeed", "redirectsAreSameRepoOrDedicatedReleaseCdn",
+                      "packageIdentityAndSignerContinuity", "installerResolutionRejectsArbitraryAndAmbiguousHandlers",
+                      "protectedHandoffCannotBeDiscardedUntilRecordedVersionIsObsolete",
+                      "discoveryRequiresOptInForegroundWifiAndDailyThrottle",
+                      "installerRequiresVerificationAndUserPermission",
+                      "copyRejectsCorruptShortAndOversizeAndCancellation",
+                  },
+              })
+          root = Path("app/build/test-results/testDebugUnitTest")
+          # A prior profile may leave stale reports; only freshly produced
+          # exact test XML from this invocation counts.
+          reports = {path for path in root.glob("TEST-*.xml")
+                     if path.stat().st_mtime_ns >= start_ns}
+          expected = {root / f"TEST-{name}.xml" for name in tests}
+          require(reports == expected, "Named test report inventory differs")
+          total = 0
+          for report in expected:
+              require(report.is_file() and not report.is_symlink() and
+                      report.stat().st_mtime_ns >= start_ns and report.stat().st_size <= 1024 * 1024,
+                      "Stale or invalid named test report")
+              suite = ET.parse(report).getroot()
+              name = suite.attrib.get("name")
+              require(name in tests and report.name == f"TEST-{name}.xml", "Named test suite differs")
+              cases = suite.findall("testcase")
+              require(suite.tag == "testsuite" and
+                      suite.attrib.get("tests") == str(len(tests[name])) and
+                      all(suite.attrib.get(field) == "0" for field in ("failures", "errors", "skipped")),
+                      "Named test counts failed/skipped/differ")
+              require(len(cases) == len(tests[name]) and {case.attrib.get("name") for case in cases} == tests[name] and
+                      all(case.attrib.get("classname") == name and not list(case) for case in cases),
+                      "Named test case evidence differs")
+              total += len(cases)
+          print(f"SHELFPULSE_PROFILE_{profile.upper()}_EXACT_{total}_NAMED_TESTS_PASS")
+          PY
+
+      - name: Verify default packaged, existing Manual, and downloadable development JVM lanes
+        shell: bash
+        run: |
+          set -euo pipefail
+          for profile in packaged manual downloadable; do
+            python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
+            start_ns="$(python -B -c 'import time; print(time.time_ns())')"
+            args=( :app:testDebugUnitTest --rerun --tests com.shelfpulse.ai.nativebridge.ModelBuildProfileTest -PotaUnsigned=true --no-build-cache --stacktrace )
+            case "$profile" in
+              packaged) args+=( -PmodelFree=false -PdownloadableEngine=false --tests com.shelfpulse.ai.modeldownload.ModelCatalogContractTest --tests com.shelfpulse.ai.ModelStartupGateTest --tests com.shelfpulse.ai.update.ReleaseContractTest ) ;;
+              manual) args+=( -PmodelFree=true -PdownloadableEngine=false ) ;;
+              downloadable) args+=( -PmodelFree=false -PdownloadableEngine=true ) ;;
+            esac
+            bash gradlew "${args[@]}"
+            python -B "$RUNNER_TEMP/assert-shelfpulse-profile-tests.py" "$profile" "$start_ns"
+            python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
+          done
+
+      - name: Verify conflicting and unsigned-mode omission are refused
+        shell: bash
+        run: |
+          set -euo pipefail
+          if bash gradlew :app:tasks -PmodelFree=true -PdownloadableEngine=true -PotaUnsigned=true --no-build-cache >"$RUNNER_TEMP/shelfpulse-conflict.log" 2>&1; then
+            echo 'Conflicting model build modes were admitted' >&2
+            exit 1
+          fi
+          grep -Fq 'Manual-only and downloadable-engine development profiles are mutually exclusive' "$RUNNER_TEMP/shelfpulse-conflict.log"
+          echo SHELFPULSE_CONFLICTING_PROFILE_REFUSED
+          if bash gradlew :app:tasks -PmodelFree=false -PdownloadableEngine=true --no-build-cache >"$RUNNER_TEMP/shelfpulse-unsigned.log" 2>&1; then
+            echo 'Downloadable development without unsigned gate was admitted' >&2
+            exit 1
+          fi
+          grep -Fq 'Downloadable-engine development requires the unsigned packaging gate' "$RUNNER_TEMP/shelfpulse-unsigned.log"
+          echo SHELFPULSE_UNSIGNED_GATE_OMISSION_REFUSED
+
+      - name: Compile and verify exact unsigned downloadable ARM64 development APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
+          bash gradlew :app:assembleRelease -PmodelFree=false -PdownloadableEngine=true -PotaUnsigned=true --no-build-cache --stacktrace
+          python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
+          export CI_ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          PYTHONPATH=scripts python -B - <<'PY'
+          import os, re, struct, subprocess, zipfile
+          from pathlib import Path
+          from manual_prerelease_metadata import verify_archive, verify_collision_resources, UNSIGNED_APKSIGNER_STDERR
+          def require(condition, message):
+              if not condition:
+                  raise ValueError(message)
+          apk = Path("app/build/outputs/apk/release/app-release-unsigned.apk")
+          require(list(apk.parent.glob("*.apk")) == [apk], "Expected exactly one unsigned development APK")
+          tools = Path(os.environ["CI_ANDROID_BUILD_TOOLS"])
+          aapt = str(tools / "aapt")
+          collisions = verify_archive(apk, unsigned=True)
+          verify_collision_resources(apk, aapt, collisions)
+          config = Path("app/build/generated/source/buildConfig/release/com/shelfpulse/ai/BuildConfig.java")
+          require(config.is_file() and not config.is_symlink(), "Release BuildConfig unavailable")
+          raw = config.read_text(encoding="utf-8")
+          for name, typ, value in (("MODEL_FREE", "boolean", "false"),
+                  ("DOWNLOADABLE_ENGINE", "boolean", "true"), ("VERSION_CODE", "int", "14"),
+                  ("VERSION_NAME", "String", '"2.5.0-downloadable-dev"')):
+              require(re.findall(rf"public static final {typ} {name} = ([^;]+);", raw) == [value],
+                      "Release generated build mode differs")
+          # Existing identity helper intentionally requires release semver.
+          # Here require only the exact non-issuable development identity.
+          badging = subprocess.check_output([aapt, "dump", "badging", str(apk)], text=True)
+          pkg = re.findall(r"(?m)^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'", badging)
+          require(pkg == [("com.shelfpulse.ai", "14", "2.5.0-downloadable-dev")] and
+                  re.search(r"(?m)^native-code: 'arm64-v8a'\s*$", badging) and
+                  re.search(r"(?m)^sdkVersion:'26'\s*$", badging) and
+                  re.search(r"(?m)^targetSdkVersion:'35'\s*$", badging) and
+                  not re.search(r"(?m)^application-debuggable\s*$", badging),
+                  "Exact unsigned development package identity differs")
+          # Bounded ELF64 little-endian EM_AARCH64 ET_DYN and PT_LOAD
+          # segment alignment proof, separately from APK ZIP alignment.
+          with zipfile.ZipFile(apk) as archive:
+              native = [entry for entry in archive.infolist()
+                        if not entry.is_dir() and entry.filename.startswith("lib/")]
+              require(0 < len(native) <= 32 and
+                      any(entry.filename == "lib/arm64-v8a/lib_shelfpulse_native.so" for entry in native),
+                      "Expected native library inventory")
+              for entry in native:
+                  require(entry.filename.startswith("lib/arm64-v8a/") and entry.filename.endswith(".so"),
+                          "Unexpected native ABI/member")
+                  with archive.open(entry) as src:
+                      header = src.read(64)
+                      require(len(header) == 64 and header[:6] == b"\x7fELF\x02\x01" and header[6] == 1,
+                              "Expected ELF64 little endian")
+                      kind, machine, version = struct.unpack_from("<HHI", header, 16)
+                      phoff = struct.unpack_from("<Q", header, 32)[0]
+                      ehsize, phentsize, phnum = struct.unpack_from("<HHH", header, 52)
+                      require((kind, machine, version, ehsize, phentsize) == (3, 183, 1, 64, 56)
+                              and 0 < phnum <= 128 and 64 <= phoff <= 65536
+                              and phoff + phnum * 56 <= entry.file_size,
+                              "Native ELF identity/table differs")
+                      require(len(src.read(phoff-64)) == phoff-64, "ELF table offset unavailable")
+                      loads = 0
+                      for _ in range(phnum):
+                          row = src.read(56)
+                          require(len(row) == 56, "ELF program header unavailable")
+                          typ, flags, offset, vaddr, paddr, filesz, memsz, align = struct.unpack("<IIQQQQQQ", row)
+                          if typ != 1:
+                              continue
+                          loads += 1
+                          require(align >= 16384 and align & (align-1) == 0 and
+                                  offset % align == vaddr % align and
+                                  filesz <= memsz and offset + filesz <= entry.file_size,
+                                  "Native PT_LOAD not 16KiB compatible")
+                      require(loads > 0, "Native ELF load segments unavailable")
+          subprocess.run([str(tools / "zipalign"), "-c", "-P", "16", "4", str(apk)], check=True)
+          verdict = subprocess.run([str(tools / "apksigner"), "verify", "--min-sdk-version", "26", str(apk)],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+          require(verdict.returncode == 1 and verdict.stdout == b"" and
+                  verdict.stderr == UNSIGNED_APKSIGNER_STDERR,
+                  "APK did not conclusively verify as unsigned")
+          print("SHELFPULSE_DOWNLOADABLE_DEV_UNSIGNED_ARM64_ELF16K_NO_MODELS")
+          PY
+
+      - name: Verify tracked source and existing data schemas unchanged
+        if: always() && steps.checkout.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code
+          git diff --cached --exit-code
+          git diff --exit-code ea735dd6d2b9e1f48cf4bdd72f60456fbefdb57e HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update
+          echo SHELFPULSE_DOWNLOADABLE_TRACKED_SOURCE_DATA_OTA_UNCHANGED

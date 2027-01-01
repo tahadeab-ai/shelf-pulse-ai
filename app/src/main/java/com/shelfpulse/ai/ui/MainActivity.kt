@@ -43,9 +43,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.shelfpulse.ai.R
-import com.shelfpulse.ai.BuildConfig
 import com.shelfpulse.ai.ShelfPulseApplication
 import com.shelfpulse.ai.nativebridge.ModelAssetValidator
+import com.shelfpulse.ai.nativebridge.ModelBuildProfile
 import com.shelfpulse.ai.nativebridge.ModelStartupResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -105,10 +105,11 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         val app = application as ShelfPulseApplication
+        val modelProfile = ModelBuildProfile.current
         // Stable Activity-scoped owners preserve completed review drafts and
         // confirmed saves when the model is temporarily unavailable.
         val owners = ViewModelProvider(this, viewModelFactory {
-            initializer { SnapVerifyViewModel(app.nativeEngine, app.repository, manualOnly = BuildConfig.MODEL_FREE) }
+            initializer { SnapVerifyViewModel(app.nativeEngine, app.repository, manualOnly = modelProfile.manualWorkspace) }
             initializer { LiveScanViewModel(app.nativeEngine, app.repository) }
             initializer { VideoAuditViewModel(app.nativeEngine, app.repository) }
             initializer { HistoryViewModel(app.repository) }
@@ -237,7 +238,7 @@ class MainActivity : AppCompatActivity() {
                 // branch, including retained review, permissions and History.
                 val photoPicker = rememberSnapPhotoPicker(snapViewModel) {
                     selectedTab == NavigationTab.SNAP_VERIFY &&
-                        (BuildConfig.MODEL_FREE || (app.nativeEngine.modelReady.value && hasCameraPermission &&
+                        (modelProfile.manualWorkspace || (app.nativeEngine.modelReady.value && hasCameraPermission &&
                             ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) ==
                                 PackageManager.PERMISSION_GRANTED))
                 }
@@ -254,7 +255,7 @@ class MainActivity : AppCompatActivity() {
 
                 LaunchedEffect(Unit) {
                     // Manual photo import uses the system picker, not CAMERA.
-                    if (!BuildConfig.MODEL_FREE && !hasCameraPermission) {
+                    if (!modelProfile.manualWorkspace && !hasCameraPermission) {
                         permissionLauncher.launch(Manifest.permission.CAMERA)
                     }
                 }
@@ -264,8 +265,8 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 LaunchedEffect(startupAttempt) {
-                    if (BuildConfig.MODEL_FREE) {
-                        // No bundled or cached model is used in this separately named interim build.
+                    if (modelProfile.manualWorkspace) {
+                        // Neither manual-only nor dormant downloadable-engine mode may use bundled/cached models.
                         modelResult = ModelStartupResult.ASSETS_UNAVAILABLE
                         return@LaunchedEffect
                     }
@@ -315,7 +316,7 @@ class MainActivity : AppCompatActivity() {
                 DisposableEffect(activityLifecycle) {
                     val activity = this@MainActivity
                     val observer = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_RESUME && BuildConfig.MODEL_FREE) {
+                        if (event == Lifecycle.Event.ON_RESUME && modelProfile.manualWorkspace) {
                             hasCameraPermission = ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) ==
                                 PackageManager.PERMISSION_GRANTED
                         }
@@ -434,15 +435,18 @@ class MainActivity : AppCompatActivity() {
                                     onBackup = { showBackup = true }, onUpdates = { showUpdates = true },
                                     onAppearance = { showAppearance = true }, zone = zone,
                                     onTimeZone = { showTimeZone = true })
-                                BuildConfig.MODEL_FREE && selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(
+                                modelProfile.manualWorkspace && selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(
                                     snapViewModel,
                                     photoPicker,
                                     cameraAllowed = hasCameraPermission,
                                     onRequestCamera = { permissionLauncher.launch(Manifest.permission.CAMERA) }
                                 )
-                                BuildConfig.MODEL_FREE && selectedTab != NavigationTab.SNAP_VERIFY -> Box(
+                                modelProfile.manualWorkspace && selectedTab != NavigationTab.SNAP_VERIFY -> Box(
                                     Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center
-                                ) { Text(stringResource(R.string.manual_model_unavailable)) }
+                                ) {
+                                    Text(stringResource(if (modelProfile == ModelBuildProfile.DOWNLOADABLE_ENGINE_DORMANT)
+                                        R.string.downloadable_model_unavailable else R.string.manual_model_unavailable))
+                                }
                                 retainedReview -> Column(Modifier.fillMaxSize()) {
                                     Row(
                                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
