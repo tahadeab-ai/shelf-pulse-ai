@@ -12,6 +12,12 @@ import android.system.OsConstants
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import android.view.View
+import android.view.ViewGroup
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -157,6 +163,97 @@ class KeylessModelUiDeviceFixtureTest {
             }
             result
         }
+    }
+
+    /**
+     * Failure-only diagnostic of the current MainActivity's own Compose decor.
+     * This does not establish foreground visibility or absence of a separate
+     * Dialog window. Never force layout, focus, semantics actions or callbacks.
+     * Must run inside ActivityScenario.onActivity on the main thread.
+     */
+    private fun currentMainSemantics(activity: MainActivity, locale: String,
+                                     unavailable: String, title: String, noTrust: String,
+                                     importLabel: String, close: String): String {
+        val decor = activity.window.decorView
+        if (activity.packageName != target.packageName ||
+            activity.lifecycle.currentState != androidx.lifecycle.Lifecycle.State.RESUMED ||
+            !decor.isAttachedToWindow || !decor.isLaidOut || decor.width <= 0 || decor.height <= 0 ||
+            decor.windowToken == null || decor.rootView !== decor ||
+            activity.resources.configuration.locales[0].language != locale)
+            return "unstable_tab_unknown_main_unknown"
+        val views = java.util.ArrayDeque<View>().apply { add(decor) }
+        val roots = mutableListOf<ViewRootForTest>()
+        var count = 0
+        while (views.isNotEmpty()) {
+            val view = views.removeFirst()
+            if (++count > 2048 || view.rootView !== decor)
+                return "unstable_tab_unknown_main_unknown"
+            if (view is ViewRootForTest) {
+                if (view.view !== view || !view.isAttachedToWindow || view.windowToken != decor.windowToken ||
+                    !view.isLifecycleInResumedState || view.hasPendingMeasureOrLayout ||
+                    !view.isLaidOut || view.width <= 0 || view.height <= 0)
+                    return "unstable_tab_unknown_main_unknown"
+                roots.add(view)
+            }
+            if (view is ViewGroup) {
+                if (count + views.size + view.childCount > 2048)
+                    return "unstable_tab_unknown_main_unknown"
+                for (i in 0 until view.childCount) views.add(view.getChildAt(i))
+            }
+        }
+        if (roots.isEmpty()) return "none_tab_unknown_main_unknown"
+        if (roots.size != 1) return "ambiguous_tab_unknown_main_unknown"
+        val root = roots.single()
+        val nodes = java.util.ArrayDeque<SemanticsNode>().apply {
+            add(root.semanticsOwner.unmergedRootSemanticsNode)
+        }
+        val labels = listOf(R.string.tab_snap_verify, R.string.tab_live_scan,
+            R.string.tab_video_audit, R.string.tab_history).map(activity::getString)
+        if (labels.distinct().size != 4 || labels.any { it.isEmpty() })
+            return "unstable_tab_unknown_main_unknown"
+        val nav = List(4) { mutableListOf<Boolean>() }
+        val expected = listOf(unavailable, title, noTrust, importLabel, close)
+        val observed = BooleanArray(expected.size)
+        count = 0
+        val semanticIds = mutableSetOf<Int>()
+        while (nodes.isNotEmpty()) {
+            val node = nodes.removeFirst()
+            if (++count > 2048 || !semanticIds.add(node.id)) return "unstable_tab_unknown_main_unknown"
+            if (!node.layoutInfo.isAttached || !node.layoutInfo.isPlaced || node.layoutInfo.isDeactivated)
+                continue
+            val config = node.config
+            if (!config.isClearingSemantics) {
+                val children = node.children
+                if (count + nodes.size + children.size > 2048)
+                    return "unstable_tab_unknown_main_unknown"
+                children.forEach(nodes::add)
+            }
+            val bounds = node.boundsInRoot
+            if (!bounds.width.isFinite() || !bounds.height.isFinite() ||
+                bounds.width <= 0f || bounds.height <= 0f) continue
+            val desc = config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+            val texts = config.getOrNull(SemanticsProperties.Text).orEmpty()
+            val selected = config.getOrNull(SemanticsProperties.Selected)
+            if (selected != null) {
+                for (i in labels.indices) if (desc == listOf(labels[i])) nav[i].add(selected)
+            }
+            for (i in expected.indices) if (desc.any { it == expected[i] } ||
+                texts.any { it.text == expected[i] }) observed[i] = true
+        }
+        if (activity.window.decorView !== decor ||
+            activity.lifecycle.currentState != androidx.lifecycle.Lifecycle.State.RESUMED ||
+            !root.isLifecycleInResumedState || root.hasPendingMeasureOrLayout || !root.view.isAttachedToWindow ||
+            root.view.rootView !== decor || root.view.windowToken != decor.windowToken)
+            return "unstable_tab_unknown_main_unknown"
+        val tab = if (nav.any { it.size != 1 }) "unknown" else {
+            val selected = nav.map { it.single() }
+            when (selected.count { it }) {
+                0 -> "none"
+                1 -> listOf("snap", "live", "video", "history")[selected.indexOf(true)]
+                else -> "ambiguous"
+            }
+        }
+        return "owned_tab_" + tab + "_main_" + observed.joinToString("") { if (it) "1" else "0" }
     }
 
     /** A screenshot is test evidence only, after exact owned dialog proof. */
@@ -323,6 +420,7 @@ class KeylessModelUiDeviceFixtureTest {
                         fun bit(value: Boolean) = if (value) "1" else "0"
                         var activityState = "unknown"
                         var labels: List<String>? = null
+                        var semanticsState = "unknown_tab_unknown_main_unknown"
                         try {
                             scenario.onActivity { activity ->
                                 val decor = activity.window.decorView
@@ -340,6 +438,10 @@ class KeylessModelUiDeviceFixtureTest {
                                 ).joinToString("") { bit(it) }
                                 labels = listOf(R.string.tab_snap_verify, R.string.tab_live_scan,
                                     R.string.tab_video_audit, R.string.tab_history).map(activity::getString)
+                                semanticsState = try {
+                                    currentMainSemantics(activity, locale, unavailable, title, noTrust, import, close)
+                                } catch (_: AssertionError) { "unknown_tab_unknown_main_unknown" }
+                                  catch (_: RuntimeException) { "unknown_tab_unknown_main_unknown" }
                             }
                         } catch (_: AssertionError) { activityState = "unknown"; labels = null }
                           catch (_: RuntimeException) { activityState = "unknown"; labels = null }
@@ -375,7 +477,7 @@ class KeylessModelUiDeviceFixtureTest {
                         } catch (_: AssertionError) { rootKind = "unknown"; windowRelation = "unknown"; tabKind = "unknown"; visibility = "unknown" }
                           catch (_: RuntimeException) { rootKind = "unknown"; windowRelation = "unknown"; tabKind = "unknown"; visibility = "unknown" }
                         diagnosticMark("diag_live_recreate_failure_activity_" + activityState +
-                            "_root_" + rootKind + "_window_" + windowRelation + "_tab_" + tabKind + "_visibility_" + visibility)
+                            "_root_" + rootKind + "_window_" + windowRelation + "_tab_" + tabKind + "_visibility_" + visibility + "_semantics_" + semanticsState)
                     }
                     throw failure
                 }
