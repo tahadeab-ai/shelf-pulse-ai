@@ -1,17 +1,17 @@
 name: ShelfPulse owned API31 preinstall diagnostic
 on:
   push:
-    branches: ['qual/keyless-ui-preinstall-ef6e24e1-v1']
+    branches: ['qual/keyless-ui-display-shape-02eb8ee-v2']
     paths: ['.github/workflows/android-keyless-model-ui-qualification.yml']
 permissions:
   contents: read
 jobs:
   qualify:
-    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-ui-preinstall-ef6e24e1-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-ui-display-shape-02eb8ee-v2' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
-      group: shelfpulse-keyless-ui-preinstall-ef6e24e1-v1
+      group: shelfpulse-keyless-ui-display-shape-02eb8ee-v2
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -31,9 +31,9 @@ jobs:
               return subprocess.check_output(["git", *args], text=True).strip()
           def need(ok):
               if not ok: raise ValueError("Exact owned pair source differs")
-          base = "ef6e24e1167e75353b69fa43cde95d59a7c09059"
+          base = "02eb8ee01c5f67d62735188398cc0cee6eef87b2"
           workflow = ".github/workflows/android-keyless-model-ui-qualification.yml"
-          branch = "refs/heads/qual/keyless-ui-preinstall-ef6e24e1-v1"
+          branch = "refs/heads/qual/keyless-ui-display-shape-02eb8ee-v2"
           head = git("rev-parse","HEAD")
           need(head == os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD") == f"{head} {base}")
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
@@ -47,7 +47,7 @@ jobs:
           allowed = {workflow:"M"}
           need(sorted(git("diff","--name-status","--no-renames",base,"HEAD").splitlines()) ==
                sorted(f"{status}\t{path}" for path,status in allowed.items()))
-          preimages = {workflow:"7724da2c405e899d262a7a1b072ff7804ac00344"}
+          preimages = {workflow:"e4cd14e6cba63f86a114682ad51d519c48a2c8d5"}
           for path,digest in preimages.items():
               need(git("rev-parse",base+":"+path)==digest)
           for path,status in allowed.items():
@@ -443,14 +443,172 @@ jobs:
           adb shell settings put system user_rotation 0
           echo SHELFPULSE_UI_PREINSTALL_USER_ROTATION_SET_PASS
           diagnostic_stage=SIZE_QUERY
-          size_reply="$(adb shell wm size | sed 's/\r$//')"
-          if [[ "$size_reply" == 'Physical size: 720x1280' ]]; then
-            echo SHELFPULSE_UI_PREINSTALL_SIZE_CATEGORY PHYSICAL_ONLY_TARGET
-          elif [[ "$size_reply" =~ ^Physical\ size:\ [0-9]+x[0-9]+$'\n'Override\ size:\ 720x1280$ ]]; then
-            echo SHELFPULSE_UI_PREINSTALL_SIZE_CATEGORY EXACT_OVERRIDE_TARGET
-          else
-            echo SHELFPULSE_UI_PREINSTALL_SIZE_CATEGORY OTHER
+          # Observation only. Capture the same fixed wm query without losing
+          # raw line framing; never print the raw stdout, stderr or dimensions.
+          display_receipts="$RUNNER_TEMP/shelfpulse-display-query-receipts"
+          test ! -e "$display_receipts"
+          test ! -L "$display_receipts"
+          (umask 077; mkdir "$display_receipts")
+          verify_offline
+          size_rc=0
+          set -C
+          (ulimit -f 8 || exit 125; adb shell wm size) >"$display_receipts/size.out" 2>"$display_receipts/size.err" || size_rc=$?
+          assert_owned_emulator
+          set +C
+          if (( size_rc != 0 )); then
+            verify_offline
+            echo SHELFPULSE_UI_PREINSTALL_SIZE_CATEGORY COMMAND_HOLD
+            exit 1
           fi
+          forced_rc=0
+          assert_owned_emulator
+          set -C
+          (ulimit -f 8 || exit 125; adb shell settings get global display_size_forced) >"$display_receipts/forced.out" 2>"$display_receipts/forced.err" || forced_rc=$?
+          assert_owned_emulator
+          set +C
+          # The config and forced setting are supporting observations only,
+          # never substitutes for the original applied override gate.
+          diagnostic_rc=0
+          display_categories="$(python3 -B -I - "$display_receipts" "$ANDROID_AVD_HOME/shelfpulse_keyless_ui_api31.avd/config.ini" "$RUNNER_TEMP" "$forced_rc" <<'PY'
+          import os,re,stat,sys
+          from pathlib import Path
+          TARGET=(720,1280)
+          DIGITS=rb"[1-9][0-9]{0,4}"
+          pair=re.compile(rb"("+DIGITS+rb")x("+DIGITS+rb")")
+          stored=re.compile(rb"("+DIGITS+rb"),("+DIGITS+rb")")
+          def read_owned(path,root,cap):
+              if not path.is_absolute() or path==root or root not in path.parents: raise ValueError()
+              for directory in (root,*[p for p in path.parents if p!=root and root in p.parents]):
+                  st=directory.lstat()
+                  if not stat.S_ISDIR(st.st_mode) or st.st_uid!=os.getuid(): raise ValueError()
+              fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+              try:
+                  a=os.fstat(fd)
+                  if not stat.S_ISREG(a.st_mode) or a.st_uid!=os.getuid() or not 0<=a.st_size<=cap: raise ValueError()
+                  with os.fdopen(os.dup(fd),"rb") as f: data=f.read(cap+1)
+                  b=os.fstat(fd); q=path.lstat()
+                  identity=lambda x:(x.st_dev,x.st_ino,x.st_uid,x.st_size,x.st_mtime_ns,x.st_ctime_ns)
+                  if len(data)!=a.st_size or len(data)>cap or identity(a)!=identity(b) or identity(a)!=identity(q): raise ValueError()
+                  return data
+              finally: os.close(fd)
+          def rows(data):
+              if b"\r" in data:
+                  if data.count(b"\r\n")!=data.count(b"\r") or data.count(b"\r\n")!=data.count(b"\n"): raise ValueError()
+                  data=data.replace(b"\r\n",b"\n")
+              if not data.endswith(b"\n"): raise ValueError()
+              return data[:-1].split(b"\n")
+          def dims(line,prefix,grammar):
+              if not line.startswith(prefix): raise ValueError()
+              match=grammar.fullmatch(line[len(prefix):])
+              if not match: raise ValueError()
+              return tuple(map(int,match.groups()))
+          # Android 12 DisplayContent.setForcedSize clamps each dimension
+          # independently to [200, initial*2] before persisting it.
+          def clamp(physical):
+              return tuple(min(max(v,200),p*2) for v,p in zip(TARGET,physical))
+          def size_category(data,err=b""):
+              if err: return "STDERR",None,None
+              try:
+                  r=rows(data)
+                  if len(r) not in (1,2): raise ValueError()
+                  physical=dims(r[0],b"Physical size: ",pair)
+                  if len(r)==1:
+                      return ("PHYSICAL_ONLY_TARGET" if physical==TARGET else "PHYSICAL_ONLY_OTHER"),physical,None
+                  override=dims(r[1],b"Override size: ",pair)
+                  if override==physical: raise ValueError()
+                  if override==TARGET: category="EXACT_OVERRIDE_TARGET"
+                  elif clamp(physical)!=TARGET and override==clamp(physical): category="OVERRIDE_EXACT_API31_CLAMP"
+                  else: category="OVERRIDE_OTHER"
+                  return category,physical,override
+              except ValueError: return "MALFORMED",None,None
+          def forced_category(data,err,rc,physical):
+              if rc: return "COMMAND_HOLD"
+              if err: return "STDERR"
+              try:
+                  r=rows(data)
+                  if len(r)!=1: raise ValueError()
+                  if r[0] in (b"",b"null"): return "ABSENT"
+                  forced=dims(r[0],b"",stored)
+                  if forced==TARGET: return "EXACT_TARGET"
+                  if physical is not None and clamp(physical)!=TARGET and forced==clamp(physical): return "EXACT_API31_CLAMP"
+                  return "OTHER"
+              except ValueError: return "MALFORMED"
+          def config_categories(data,physical):
+              try:
+                  # AVD config may have unrelated entries, but only exact
+                  # single hw.lcd.width and height rows can establish dimensions.
+                  values={}
+                  for raw_line in rows(data):
+                      line=raw_line.decode("utf-8",errors="strict")
+                      if any((ord(c)<32 and c!="\t") or 127<=ord(c)<=159 or c in ("\u2028","\u2029") for c in line): raise ValueError()
+                      m=re.fullmatch(r"(hw\.lcd\.(?:width|height))[ \t]*=[ \t]*([1-9][0-9]{0,4})",line)
+                      if m:
+                          key=m.group(1)
+                          if key in values: raise ValueError()
+                          values[key]=int(m.group(2))
+                      elif re.match(r"\s*hw\.lcd\.(?:width|height)(?:\s|=|$)",line):
+                          raise ValueError()
+                  if len(values)!=2: return "MISSING","UNKNOWN"
+                  cfg=(values["hw.lcd.width"],values["hw.lcd.height"])
+                  relation=("WM_PHYSICAL_UNKNOWN" if physical is None else
+                            "MATCH_WM_PHYSICAL" if cfg==physical else "DIFFERENT_WM_PHYSICAL")
+                  return relation,("TARGET_WITHIN_CLAMP" if clamp(cfg)==TARGET else "TARGET_WOULD_CLAMP")
+              except (UnicodeError,ValueError): return "MALFORMED","UNKNOWN"
+          def self_test():
+              test=[
+                  (b"Physical size: 1080x1920\nOverride size: 720x1280\n","EXACT_OVERRIDE_TARGET"),
+                  (b"Physical size: 1080x1920\r\nOverride size: 720x1280\r\n","EXACT_OVERRIDE_TARGET"),
+                  (b"Physical size: 720x1280\n","PHYSICAL_ONLY_TARGET"),
+                  (b"Physical size: 320x480\n","PHYSICAL_ONLY_OTHER"),
+                  (b"Physical size: 320x480\nOverride size: 640x960\n","OVERRIDE_EXACT_API31_CLAMP"),
+                  (b"Physical size: 320x480\nOverride size: 600x900\n","OVERRIDE_OTHER"),
+                  (b"Physical size: 320x480\nOverride size: 320x480\n","MALFORMED"),
+                  (b"Physical size: 1080x1920\r\nOverride size: 720x1280\n","MALFORMED"),
+                  (b"Physical size: 1080x1920\nOverride size: 720x1280","MALFORMED"),
+                  (b"Physical size: 1080x1920\nOverride size: 720x1280 \n","MALFORMED"),
+                  (b"unexpected\nOverride size: 720x1280\n","MALFORMED"),
+              ]
+              if any(size_category(data)[0]!=expected for data,expected in test): raise ValueError()
+              if size_category(test[0][0],b"x")[0]!="STDERR": raise ValueError()
+              if forced_category(b"640,960\n",b"",0,(320,480))!="EXACT_API31_CLAMP": raise ValueError()
+              if forced_category(b"720,1280\r\n",b"",0,(320,480))!="EXACT_TARGET": raise ValueError()
+              if forced_category(b"640,960\n",b"",1,(320,480))!="COMMAND_HOLD": raise ValueError()
+              if config_categories(b"hw.lcd.width=320\nhw.lcd.height=480\n",(320,480))!=("MATCH_WM_PHYSICAL","TARGET_WOULD_CLAMP"): raise ValueError()
+              if config_categories(b"hw.lcd.width=320\nhw.lcd.width=321\nhw.lcd.height=480\n",(320,480))!=("MALFORMED","UNKNOWN"): raise ValueError()
+              for bad in (b"hw.lcd.width=320\rhw.lcd.height=480\n", b"hw.lcd.width=320\r\nhw.lcd.height=480\n", b"hw.lcd.width=320\xe2\x80\xa8hw.lcd.height=480\n"):
+                  if config_categories(bad,(320,480))!=("MALFORMED","UNKNOWN"): raise ValueError()
+          try:
+              self_test()
+              print("SHELFPULSE_UI_DISPLAY_CLASSIFIER_SELF_TEST_PASS")
+              receipts,config,root=map(Path,sys.argv[1:4]); rc=int(sys.argv[4])
+              size=read_owned(receipts/"size.out",root,8192)
+              size_err=read_owned(receipts/"size.err",root,8192)
+              forced=read_owned(receipts/"forced.out",root,8192)
+              forced_err=read_owned(receipts/"forced.err",root,8192)
+              category,physical,override=size_category(size,size_err)
+              try:
+                  relation,fit=config_categories(read_owned(config,root,65536),physical)
+              except (OSError,ValueError):
+                  relation,fit="IDENTITY_OR_BOUND_HOLD","UNKNOWN"
+              print("SHELFPULSE_UI_PREINSTALL_CONFIG_PHYSICAL_CATEGORY "+relation)
+              print("SHELFPULSE_UI_PREINSTALL_CONFIG_CLAMP_CATEGORY "+fit)
+              print("SHELFPULSE_UI_PREINSTALL_FORCED_SIZE_CATEGORY "+forced_category(forced,forced_err,rc,physical))
+              print("SHELFPULSE_UI_PREINSTALL_SIZE_CATEGORY "+category)
+          except (OSError,ValueError,OverflowError):
+              print("SHELFPULSE_UI_PREINSTALL_SIZE_CATEGORY CAPTURE_OR_CLASSIFIER_HOLD")
+              raise SystemExit(1)
+          PY
+          )" || diagnostic_rc=$?
+          assert_owned_emulator
+          printf '%s\n' "$display_categories"
+          verify_offline
+          echo SHELFPULSE_UI_DISPLAY_DIAGNOSTIC_OFFLINE_REPROOF_PASS
+          (( diagnostic_rc == 0 ))
+          # Diagnostic categories alone never authorize admission. Preserve
+          # the old exact terminal override check and additionally require
+          # the whole official two-line shape rather than an arbitrary suffix.
+          [[ "$(printf '%s\n' "$display_categories" | tail -1)" == "SHELFPULSE_UI_PREINSTALL_SIZE_CATEGORY EXACT_OVERRIDE_TARGET" ]]
+          size_reply="$(sed 's/\r$//' "$display_receipts/size.out")"
           [[ "$(printf '%s\n' "$size_reply" | tail -1)" == "Override size: 720x1280" ]]
           echo SHELFPULSE_UI_PREINSTALL_SIZE_QUERY_PASS
           diagnostic_stage=DENSITY_QUERY
@@ -508,7 +666,7 @@ jobs:
           git diff --exit-code
           git diff --cached --exit-code
           test -z "$(git status --porcelain --untracked-files=no)"
-          git diff --exit-code ef6e24e1167e75353b69fa43cde95d59a7c09059 HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml .github/workflows/android-keyless-model-ui-manifest-inspection.yml
+          git diff --exit-code 02eb8ee01c5f67d62735188398cc0cee6eef87b2 HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml .github/workflows/android-keyless-model-ui-manifest-inspection.yml
           python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
           test ! -e app/build/outputs/apk/debug
           test ! -e app/build/outputs/apk/androidTest/debug
