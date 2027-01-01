@@ -1,17 +1,17 @@
 name: ShelfPulse keyless UI remaining test manifest blame inspection
 on:
   push:
-    branches: ['qual/keyless-ui-manifest-blame-fe8ec906-v2']
+    branches: ['qual/keyless-ui-manifest-blame-647f2820-v3']
     paths: ['.github/workflows/android-keyless-model-ui-manifest-inspection.yml']
 permissions:
   contents: read
 jobs:
   qualify:
-    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-ui-manifest-blame-fe8ec906-v2' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-ui-manifest-blame-647f2820-v3' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
-      group: shelfpulse-keyless-ui-manifest-blame-fe8ec906-v2
+      group: shelfpulse-keyless-ui-manifest-blame-647f2820-v3
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -31,9 +31,9 @@ jobs:
               return subprocess.check_output(["git", *args], text=True).strip()
           def need(ok):
               if not ok: raise ValueError("Exact owned pair source differs")
-          base = "fe8ec9062a5d80b30a0633c725d22721dccb2695"
+          base = "647f282003ef1ea82a1ca730de76b7977a557b39"
           workflow = ".github/workflows/android-keyless-model-ui-manifest-inspection.yml"
-          branch = "refs/heads/qual/keyless-ui-manifest-blame-fe8ec906-v2"
+          branch = "refs/heads/qual/keyless-ui-manifest-blame-647f2820-v3"
           head = git("rev-parse","HEAD")
           need(head == os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD") == f"{head} {base}")
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
@@ -47,7 +47,7 @@ jobs:
           allowed = {".github/workflows/android-keyless-model-ui-manifest-inspection.yml":"M"}
           need(sorted(git("diff","--name-status","--no-renames",base,"HEAD").splitlines()) ==
                sorted(f"{status}\t{path}" for path,status in allowed.items()))
-          preimages = {".github/workflows/android-keyless-model-ui-manifest-inspection.yml":"6052841f4f685d3cf0a585c330bbc7ede24f1f29"}
+          preimages = {".github/workflows/android-keyless-model-ui-manifest-inspection.yml":"c934687d911066c2f487f5933c74fe153cfd0bbe"}
           for path,digest in preimages.items():
               need(git("rev-parse",base+":"+path)==digest)
           for path,status in allowed.items():
@@ -383,7 +383,7 @@ jobs:
                   # same pretty-printed line cannot be independently attributed by this
                   # format; report the ambiguity as unresolved, never fabricate a split.
                   node_line = xml_lines[first-1]
-                  need(re.match(r"^\s*<" + re.escape(key[0]) + r"(?:\s|/?>)", node_line))
+                  need(re.match(r"^\s*<" + re.escape(key[0]) + r"(?:\s|/?>|$)", node_line))
                   attrs_seen, blocks = set(), []
                   for number in range(first,last+1):
                       line = xml_lines[number-1]
@@ -545,7 +545,7 @@ jobs:
           git diff --exit-code
           git diff --cached --exit-code
           test -z "$(git status --porcelain --untracked-files=no)"
-          git diff --exit-code fe8ec9062a5d80b30a0633c725d22721dccb2695 HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml
+          git diff --exit-code 647f282003ef1ea82a1ca730de76b7977a557b39 HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml
           test ! -e app/build/outputs/apk
           test ! -e app/build/test-results
           python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
