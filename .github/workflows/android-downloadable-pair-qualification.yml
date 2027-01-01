@@ -1,17 +1,17 @@
-name: ShelfPulse dormant transport and API31 pair filesystem qualification
+name: ShelfPulse API31 pair filesystem native-only qualification
 on:
   push:
-    branches: ['qual/downloadable-pair-api31-0155b3c4-v4']
+    branches: ['qual/downloadable-pair-api31-36e41349-native-v1']
     paths: ['.github/workflows/android-downloadable-pair-qualification.yml']
 permissions:
   contents: read
 jobs:
   qualify:
-    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/downloadable-pair-api31-0155b3c4-v4' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/downloadable-pair-api31-36e41349-native-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     concurrency:
-      group: shelfpulse-pair-api31-0155b3c4-v4
+      group: shelfpulse-pair-api31-36e41349-native-v1
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -30,16 +30,17 @@ jobs:
               return subprocess.check_output(["git", *args], text=True).strip()
           def need(ok):
               if not ok: raise ValueError("Exact pair qualification source differs")
-          base = "0155b3c45caa3710b381ea415e2fcd68192c8f7f"
+          base = "36e4134985eeadc829d9b871d4e56838780ba5ef"
           head = git("rev-parse","HEAD")
           need(head == os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD") == f"{head} {base}")
           event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+          need(os.environ["GITHUB_REF"]=="refs/heads/qual/downloadable-pair-api31-36e41349-native-v1" and os.environ["GITHUB_EVENT_NAME"]=="push" and os.environ["GITHUB_RUN_ATTEMPT"]=="1" and os.environ["GITHUB_WORKFLOW_SHA"]==head and os.environ["GITHUB_WORKFLOW_REF"]=="tahadeab-ai/shelf-pulse-ai/.github/workflows/android-downloadable-pair-qualification.yml@refs/heads/qual/downloadable-pair-api31-36e41349-native-v1")
           need(event.get("before")=="0"*40 and event.get("after")==head and event.get("ref")==os.environ["GITHUB_REF"] and event.get("created") is True and event.get("deleted") is False)
-          allowed = {"app/src/test/java/com/shelfpulse/ai/modeldownload/DownloadedPairStoreTest.kt":"M","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelDownloadJournalTest.kt":"M",".github/workflows/android-downloadable-pair-qualification.yml":"M"}
+          allowed = {".github/workflows/android-downloadable-pair-qualification.yml":"M"}
           need(sorted(git("diff","--name-status","--no-renames",base,"HEAD").splitlines()) ==
                sorted(f"{status}\t{path}" for path,status in allowed.items()))
           need(git("rev-parse",base+":app/build.gradle.kts") == "e0c83c3a56d6aaa99fb782e456a7ec9f0c1aa670")
-          preimages = {"app/src/test/java/com/shelfpulse/ai/modeldownload/DownloadedPairStoreTest.kt":"5bd46c19621c66ea3a3ecad92fe654cc82df1473","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelDownloadJournalTest.kt":"f202603cbc40fcb7668927fdbaac796d4d43a469",".github/workflows/android-downloadable-pair-qualification.yml":"c6e9518202b37cbc73fbafd3708227e7208c577e"}
+          preimages = {".github/workflows/android-downloadable-pair-qualification.yml":"438cc4bcfe765385a0b4d5c16a571178947c7184"}
           for path,digest in preimages.items(): need(git("rev-parse",base+":"+path)==digest)
           pins = {"app/src/main/java/com/shelfpulse/ai/modeldownload/ModelCatalogTransport.kt":"b4657faae250daf4938194b745c79fb90598f890","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelTransferOwner.kt":"13602ec234ecc1ebcea500ce5eb2b81a64821d0d","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelCatalogTransportTest.kt":"3a33ab6c1b4b49b5602b61a94cd71e79ddb4fe22","app/src/main/java/com/shelfpulse/ai/modeldownload/DownloadedPairStore.kt":"964810aad85fc8595c9aca09f0ffbf8e35a8a575","app/src/test/java/com/shelfpulse/ai/modeldownload/DownloadedPairStoreTest.kt":"8d6607371fc4aa5bdf0a5f45d17e9c227302689c","app/build.gradle.kts":"e0c83c3a56d6aaa99fb782e456a7ec9f0c1aa670","app/src/cloudPairFilesystemFixture/AndroidManifest.xml":"79debb9668944573eec8c6c4b46de861a0adedfc","app/src/cloudPairFilesystemFixture/java/com/shelfpulse/ai/modeldownload/DownloadedPairFilesystemDeviceFixtureTest.kt":"78032aa2048683c84c97a7e87b5477dfb1899803","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelCatalogContract.kt":"43abee96a3b5a63f586d46c58c5aa4e409560d30","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelCatalogContractTest.kt":"b0132325602423ac716e4373ef5b9324c096594b","app/src/main/AndroidManifest.xml":"815ea7658dac11cd708e9805340a3399cc9203f2","app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt":"0b87c109c0a2e5e1dda4aa699991365241bb256a","app/src/main/cpp/CMakeLists.txt":"3ae9ca6f2d80843220c5050a527b246c4ddcab52","gradle/libs.versions.toml":"534e620165115c033803a7cf0c8df03364daa68a","gradle/wrapper/gradle-wrapper.properties":"09523c0e5490700d1a647ecf95309b5f7f9a8199","scripts/fetch_native_deps.sh":"d70d27f0ec7a1d0f39fd8039df650d172a994d3e","app/src/cloudPairFilesystemFixture/AndroidTestManifest.xml":"e1d2105268ba99a0572c87ec47547e8eff0e64e5","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelDownloadJournal.kt":"22bd0ebb24d77e0c5fab0e332d0ad3db72960a3c","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelDownloadJournalTest.kt":"161505d97baa45898f242a8ddc60af9e3ead3336"}
           for path,digest in pins.items():
@@ -98,45 +99,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
           cache-disabled: true
-      - name: Actual fresh 26 JVM tests in dormant downloadable mode
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
-          start_ns="$(python -B -c 'import time; print(time.time_ns())')"
-          bash gradlew :app:testDebugUnitTest --rerun --no-build-cache -PmodelFree=false -PdownloadableEngine=true -PotaUnsigned=true --tests com.shelfpulse.ai.modeldownload.ModelCatalogTransportTest --tests com.shelfpulse.ai.modeldownload.DownloadedPairStoreTest --tests com.shelfpulse.ai.modeldownload.ModelDownloadJournalTest
-          python -B - "$start_ns" <<'PY'
-          import re,sys,xml.etree.ElementTree as ET
-          from pathlib import Path
-          def need(ok):
-              if not ok: raise ValueError("Exact fresh pair JVM test evidence differs")
-          start = int(sys.argv[1])
-          config = Path("app/build/generated/source/buildConfig/debug/com/shelfpulse/ai/BuildConfig.java")
-          need(config.is_file() and not config.is_symlink() and config.stat().st_mtime_ns >= start)
-          raw = config.read_text(encoding="utf-8")
-          for typ,key,value in (("boolean","MODEL_FREE","false"),("boolean","DOWNLOADABLE_ENGINE","true"),
-                                ("int","VERSION_CODE","14"),("String","VERSION_NAME",'"2.5.0-downloadable-dev"'),
-                                ("String","APPLICATION_ID",'"com.shelfpulse.ai"')):
-              need(re.findall(rf"public static final {typ} {key} = ([^;]+);",raw)==[value])
-          tests = {"com.shelfpulse.ai.modeldownload.ModelCatalogTransportTest":["noPinnedModelKeyNeverTouchesConnectivityOrHttp","exactCatalogAndSignatureRequestsUseOneBoundedBody","redirectIsOneOwnerPathToTerminalCdnAndNoRedirectBody","malformedEnvelopeRefusesBeforeReadingBodyAndNeverRetargets","exactDigestLengthAndCancellationRejectPartialBytes","rawHeaderProjectionRejectsDuplicatesConflictsAndNoncanonicalLengthBeforeBody","routeGuardAfterHeadersPreventsBodyOpen","strictWifiRejectsMixedVpnMeteredAndUnknownRoutes","ownerLateCompletionStopAndDisconnectDrainRemainSeparate","normalAndLateAcquiredConnectionAndUnknownCleanupAreDistinct"],"com.shelfpulse.ai.modeldownload.DownloadedPairStoreTest":["exactPairDurableReuseAndLegacyPreservation","corruptShortInvalidHeaderAndCancellationNeverPromote","unexpectedStageLeafRetainsAllExactInputsAndBlocksRetry","staleAndSymlinkAndHardlinkAreNeverAdoptedOrDeleted","existingCorruptionReceiptConflictAndCapacityNeverOverwrite","competingAdmissionAndReplacedStageIdentityNeverWriteForeignBytes","syntheticFixtureNeverTouchesProductionNamespace","failedPostRemovalSyncLatchesUncertainCleanupAndDeniesNewAdmission"],"com.shelfpulse.ai.modeldownload.ModelDownloadJournalTest":["monotonicReceiptAndExactCurrentExplicitRecheck","signedEmptyAndIncompatibleAdvanceReceiptWithoutSilentDowngrade","inflightIsDurableBeforeWorkAndCrashOrCancellationCannotReset","exactEpochRejectsStaleSelectionBeforeWork","tornOrUnknownOrTamperedChainNeverOverwritesAndHolds","actualSyntheticPairStoreCompletesBeforePreparedAndPreservesLegacy","failedInflightFsyncNeverDispatchesAndRestartSeesHold","boundedJournalReservesBothTransitionRowsBeforeAnyPairWork"]}
-          root = Path("app/build/test-results/testDebugUnitTest")
-          expected = {root / f"TEST-{name}.xml" for name in tests}
-          reports = {p for p in root.glob("TEST-*.xml") if p.stat().st_mtime_ns >= start}
-          need(expected == reports)
-          for p in expected:
-              need(p.is_file() and not p.is_symlink() and p.stat().st_size <= 1048576)
-              suite = ET.parse(p).getroot()
-              name = suite.attrib.get("name")
-              need(name in tests and p.name == f"TEST-{name}.xml" and suite.tag == "testsuite")
-              cases = suite.findall("testcase")
-              need(suite.attrib.get("tests")==str(len(tests[name])) and
-                   all(suite.attrib.get(k)=="0" for k in ("failures","errors","skipped")) and
-                   len(cases)==len(tests[name]) and {c.attrib.get("name") for c in cases}==set(tests[name]) and
-                   all(c.attrib.get("classname")==name and not list(c) for c in cases))
-          need(sum(map(len,tests.values()))==26)
-          print("SHELFPULSE_PAIR_TRANSPORT_10_STORE_8_JOURNAL_8_FRESH_JVM_PASS")
-          PY
-          python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
+      # Fresh exact 26 JVM methods already passed on direct parent 36e41349,
+      # run 53097492246. Only the native setup/fixture was not reached.
       - name: Prepare native SDKs and fresh owned API31 emulator
         shell: bash
         run: |
@@ -149,7 +113,11 @@ jobs:
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
           if ! ldconfig -p | grep 'libpulse.so.0' >/dev/null; then
-            sudo apt-get -qy --no-install-recommends install libpulse0
+            # Prior official Ubuntu package index referenced a retired dependency
+            # and returned HTTP 404. Refresh only the existing configured indexes.
+            sudo timeout --kill-after=15s 180s apt-get -q -o APT::Update::Error-Mode=any -o Acquire::Retries=0 update
+            sudo timeout --kill-after=15s 120s apt-get -qy --no-install-recommends --no-upgrade --no-remove -o Acquire::Retries=0 install libpulse0
+            ldconfig -p | grep 'libpulse.so.0' >/dev/null
           fi
           sdk="$ANDROID_HOME"
           test -d "$sdk"
@@ -629,6 +597,6 @@ jobs:
           set -euo pipefail
           git diff --exit-code
           git diff --cached --exit-code
-          git diff --exit-code 0155b3c45caa3710b381ea415e2fcd68192c8f7f HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt
+          git diff --exit-code 36e4134985eeadc829d9b871d4e56838780ba5ef HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt
           python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
           echo SHELFPULSE_PAIR_TRACKED_DATA_OTA_UNCHANGED
