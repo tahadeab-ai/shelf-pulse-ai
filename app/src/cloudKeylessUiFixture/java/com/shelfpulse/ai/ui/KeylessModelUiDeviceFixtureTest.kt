@@ -71,6 +71,10 @@ class KeylessModelUiDeviceFixtureTest {
     private fun nodes(): List<AccessibilityNodeInfo> {
         val root = automation.rootInActiveWindow ?: return emptyList()
         if (root.packageName?.toString() != target.packageName) return emptyList()
+        return ownedNodes(root)
+    }
+
+    private fun ownedNodes(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
         val result = mutableListOf<AccessibilityNodeInfo>()
         val pending = java.util.ArrayDeque<AccessibilityNodeInfo>()
         pending.add(root)
@@ -138,7 +142,9 @@ class KeylessModelUiDeviceFixtureTest {
         need(clicked)
     }
 
-    private fun selected(text: String): Boolean = nodes().any { item ->
+    private fun selected(text: String): Boolean = selectedIn(nodes(), text)
+
+    private fun selectedIn(owned: List<AccessibilityNodeInfo>, text: String): Boolean = owned.any { item ->
         if (!matches(item, text) || !visible(item)) false else {
             var node: AccessibilityNodeInfo? = item
             var result = false
@@ -293,6 +299,18 @@ class KeylessModelUiDeviceFixtureTest {
                 } else open()
                 // Actual Activity recreation must not restore modal or intent.
                 diagnosticMark("diag_live_recreate_begin")
+                // Capture only an opaque identity comparison operand, never retain the Activity.
+                var priorIdentity: Int? = null
+                var priorDialogWindowId: Int? = null
+                if (liveDiagnostic) {
+                    try { scenario.onActivity { priorIdentity = System.identityHashCode(it) } }
+                    catch (_: AssertionError) { }
+                    catch (_: RuntimeException) { }
+                    try {
+                        val root = automation.rootInActiveWindow
+                        if (root != null && root.packageName?.toString() == target.packageName) priorDialogWindowId = root.windowId
+                    } catch (_: RuntimeException) { }
+                }
                 scenario.recreate()
                 diagnosticMark("diag_live_recreate_returned")
                 diagnosticMark("diag_live_recreate_state_begin")
@@ -300,15 +318,64 @@ class KeylessModelUiDeviceFixtureTest {
                     await { shown(unavailable) && shown(title) && !shown(noTrust) && selected(label(R.string.tab_live_scan)) }
                 } catch (failure: AssertionError) {
                     if (liveDiagnostic) {
-                        // Failure-only observations are fresh sequential reads, not
-                        // an atomic snapshot or a replacement success predicate.
-                        // No raw accessibility text or exception is emitted.
-                        val state = try {
-                            listOf(shown(unavailable), shown(title), shown(noTrust),
-                                selected(label(R.string.tab_live_scan))).joinToString("") { if (it) "1" else "0" }
-                        } catch (_: AssertionError) { "unknown" }
-                          catch (_: RuntimeException) { "unknown" }
-                        diagnosticMark("diag_live_recreate_failure_state_" + state)
+                        // Fixed categories only; the Activity sample and one owned root
+                        // traversal are sequential, not an atomic restoration proof.
+                        fun bit(value: Boolean) = if (value) "1" else "0"
+                        var activityState = "unknown"
+                        var labels: List<String>? = null
+                        try {
+                            scenario.onActivity { activity ->
+                                val decor = activity.window.decorView
+                                val config = activity.resources.configuration
+                                val same = priorIdentity == System.identityHashCode(activity)
+                                val identity = if (priorIdentity == null) "unknown" else if (same) "equal" else "different"
+                                activityState = identity + "_" + listOf(
+                                    activity.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED,
+                                    decor.isAttachedToWindow,
+                                    decor.isLaidOut && decor.width > 0 && decor.height > 0,
+                                    activity.hasWindowFocus(),
+                                    config.locales[0].language == locale,
+                                    config.screenWidthDp in 320..420 && kotlin.math.abs(config.fontScale - 2f) < 0.1f,
+                                    storage.read() == mode
+                                ).joinToString("") { bit(it) }
+                                labels = listOf(R.string.tab_snap_verify, R.string.tab_live_scan,
+                                    R.string.tab_video_audit, R.string.tab_history).map(activity::getString)
+                            }
+                        } catch (_: AssertionError) { activityState = "unknown"; labels = null }
+                          catch (_: RuntimeException) { activityState = "unknown"; labels = null }
+                        var rootKind = "unknown"
+                        var windowRelation = "unknown"
+                        var tabKind = "unknown"
+                        var visibility = "unknown"
+                        try {
+                            val root = automation.rootInActiveWindow
+                            rootKind = when {
+                                root == null -> "null"
+                                root.packageName?.toString() != target.packageName -> "foreign"
+                                else -> {
+                                    windowRelation = if (priorDialogWindowId == null) "unknown"
+                                        else if (root.windowId == priorDialogWindowId) "equal" else "different"
+                                    val owned = ownedNodes(root)
+                                    val tabLabels = labels
+                                    if (tabLabels != null && tabLabels.distinct().size == 4 &&
+                                        tabLabels.none { it.isEmpty() }) {
+                                        val selectedTabs = tabLabels.map { selectedIn(owned, it) }
+                                        tabKind = when (selectedTabs.count { it }) {
+                                            0 -> "none"
+                                            1 -> listOf("snap", "live", "video", "history")[selectedTabs.indexOf(true)]
+                                            else -> "ambiguous"
+                                        }
+                                    }
+                                    visibility = listOf(unavailable, title, noTrust, import, close).map { text ->
+                                        owned.any { matches(it, text) && visible(it) }
+                                    }.joinToString("") { bit(it) }
+                                    "owned"
+                                }
+                            }
+                        } catch (_: AssertionError) { rootKind = "unknown"; windowRelation = "unknown"; tabKind = "unknown"; visibility = "unknown" }
+                          catch (_: RuntimeException) { rootKind = "unknown"; windowRelation = "unknown"; tabKind = "unknown"; visibility = "unknown" }
+                        diagnosticMark("diag_live_recreate_failure_activity_" + activityState +
+                            "_root_" + rootKind + "_window_" + windowRelation + "_tab_" + tabKind + "_visibility_" + visibility)
                     }
                     throw failure
                 }
