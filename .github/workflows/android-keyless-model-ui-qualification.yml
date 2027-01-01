@@ -1,17 +1,17 @@
-name: ShelfPulse four-role keyless and manual UI qualification
+name: ShelfPulse first keyless UI terminal diagnostic
 on:
   push:
-    branches: ['qual/keyless-model-ui-full-e790f660-v1']
+    branches: ['qual/keyless-ui-first-terminal-a4cfe486-v1']
     paths: ['.github/workflows/android-keyless-model-ui-qualification.yml']
 permissions:
   contents: read
 jobs:
   qualify:
-    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-model-ui-full-e790f660-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-ui-first-terminal-a4cfe486-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     concurrency:
-      group: shelfpulse-keyless-model-ui-full-e790f660-v1
+      group: shelfpulse-keyless-ui-first-terminal-a4cfe486-v1
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -31,9 +31,9 @@ jobs:
               return subprocess.check_output(["git", *args], text=True).strip()
           def need(ok):
               if not ok: raise ValueError("Exact owned pair source differs")
-          base = "e790f660a5b831567f82af0b744c4973a5cb9296"
+          base = "a4cfe4863e6cc3f3b0b55d733068714aae7a6179"
           workflow = ".github/workflows/android-keyless-model-ui-qualification.yml"
-          branch = "refs/heads/qual/keyless-model-ui-full-e790f660-v1"
+          branch = "refs/heads/qual/keyless-ui-first-terminal-a4cfe486-v1"
           head = git("rev-parse","HEAD")
           need(head == os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD") == f"{head} {base}")
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
@@ -47,7 +47,7 @@ jobs:
           allowed = {workflow:"M"}
           need(sorted(git("diff","--name-status","--no-renames",base,"HEAD").splitlines()) ==
                sorted(f"{status}\t{path}" for path,status in allowed.items()))
-          preimages = {workflow:"22f8b6c5ec09fad784b624720421e75f14bc4cff"}
+          preimages = {workflow:"a79b686dfc254dc93f46f1d319cbc41afe507f49"}
           for path,digest in preimages.items():
               need(git("rev-parse",base+":"+path)==digest)
           for path,status in allowed.items():
@@ -115,48 +115,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
           cache-disabled: true
-      - name: Actual fresh 3 keyless UI JVM tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
-          test ! -e app/build/test-results/testDebugUnitTest
-          test ! -e app/build/generated/source/buildConfig/debug/com/shelfpulse/ai/BuildConfig.java
-          start_ns="$(python -B -c 'import time; print(time.time_ns())')"
-          bash gradlew :app:testDebugUnitTest --rerun --no-build-cache -PmodelFree=false -PdownloadableEngine=true -PotaUnsigned=true --tests com.shelfpulse.ai.ui.components.ModelDownloadDialogTest
-          python -B -I - "$start_ns" <<'PY'
-          import re,sys,xml.etree.ElementTree as ET
-          from pathlib import Path
-          def need(ok):
-              if not ok: raise ValueError("Exact fresh owned pair JVM evidence differs")
-          start = int(sys.argv[1])
-          config = Path("app/build/generated/source/buildConfig/debug/com/shelfpulse/ai/BuildConfig.java")
-          need(config.is_file() and not config.is_symlink() and 0 < config.stat().st_size <= 262144 and config.stat().st_mtime_ns >= start)
-          raw = config.read_text(encoding="utf-8")
-          for typ,key,value in (("boolean","MODEL_FREE","false"),("boolean","DOWNLOADABLE_ENGINE","true"),
-                                ("int","VERSION_CODE","14"),("String","VERSION_NAME",'"2.5.0-downloadable-dev"'),
-                                ("String","APPLICATION_ID",'"com.shelfpulse.ai"')):
-              need(re.findall(rf"public static final {typ} {key} = ([^;]+);",raw)==[value])
-          tests = {"com.shelfpulse.ai.ui.components.ModelDownloadDialogTest":["entryOnlyInDownloadableHistoryLiveAndVideo","keylessStatusDoesNotClaimCatalogOrDownloadAvailable","provisionedKeyAloneStillDoesNotEnableDownloadOrInference"]}
-          root = Path("app/build/test-results/testDebugUnitTest")
-          expected = {root / f"TEST-{name}.xml" for name in tests}
-          reports = set(root.glob("TEST-*.xml"))
-          need(expected == reports)
-          for p in expected:
-              need(p.is_file() and not p.is_symlink() and 0 < p.stat().st_size <= 1048576 and p.stat().st_mtime_ns >= start)
-              suite = ET.parse(p).getroot()
-              name = suite.attrib.get("name")
-              need(name in tests and p.name == f"TEST-{name}.xml" and suite.tag == "testsuite")
-              cases = suite.findall("testcase")
-              need(suite.attrib.get("tests")==str(len(tests[name])) and
-                   all(suite.attrib.get(k)=="0" for k in ("failures","errors","skipped")) and
-                   len(cases)==len(tests[name]) and {c.attrib.get("name") for c in cases}==set(tests[name]) and
-                   all(c.attrib.get("classname")==name and not list(c) for c in cases))
-          need(sum(map(len,tests.values()))==3)
-          need(not any(Path("app/build/outputs").rglob("*.apk")))
-          print("SHELFPULSE_KEYLESS_UI_3_FRESH_JVM_PASS")
-          PY
-          python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
       - name: Prepare native SDKs and fresh owned API31 emulator
         shell: bash
         run: |
@@ -266,7 +224,7 @@ jobs:
               raise SystemExit(1)
           PY
           test "$("$sdk/emulator/emulator" -list-avds)" = shelfpulse_keyless_ui_api31
-      - name: Assemble two isolated real-UI debug fixtures
+      - name: Assemble only the two exact keyless debug roles
         shell: bash
         run: |
           set -euo pipefail
@@ -282,9 +240,11 @@ jobs:
           output="$RUNNER_TEMP/shelfpulse-keyless-ui-apks"
           test ! -e "$output"
           mkdir "$output"
-          for mode in keylessui manualui; do
+          for mode in keylessui; do
             python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
-            if [[ "$mode" == keylessui ]]; then manual=false; downloadable=true; else manual=true; downloadable=false; fi
+            [[ "$mode" == keylessui ]]
+            manual=false
+            downloadable=true
             bash gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -PshelfpulseKeylessUiFixture=true -PmodelFree="$manual" -PdownloadableEngine="$downloadable" -PotaUnsigned=true --no-build-cache
             export SHELFPULSE_UI_MODE="$mode"
             python -B - <<'PY'
@@ -293,7 +253,7 @@ jobs:
           def need(ok):
               if not ok: raise ValueError("UI fixture APK privacy or identity differs")
           mode=os.environ["SHELFPULSE_UI_MODE"]
-          need(mode in ("keylessui","manualui"))
+          need(mode=="keylessui")
           package="com.shelfpulse.ai."+mode
           code="14" if mode=="keylessui" else "15"
           sdk=Path(os.environ["ANDROID_HOME"])
@@ -524,8 +484,8 @@ jobs:
           print("SHELFPULSE_KEYLESS_UI_"+mode.upper()+"_PRIVATE_SIGNED_APK_IDENTITY_PASS")
           PY
           done
-          test "$(find "$output" -maxdepth 1 -type f -name '*.apk' | wc -l)" = 4
-          echo SHELFPULSE_KEYLESS_UI_FOUR_ROLE_PERMISSION_GATE_PASS
+          test "$(find "$output" -maxdepth 1 -type f -name '*.apk' | wc -l)" = 2
+          echo SHELFPULSE_KEYLESS_UI_TWO_ROLE_DIAGNOSTIC_PERMISSION_GATE_PASS
           python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
       - name: Write bounded private exact UI receipt validator
         shell: bash
@@ -603,6 +563,37 @@ jobs:
               elif row.strip():
                   reject("UNATTRIBUTED_TEXT")
           if group or not result_seen or not terminal_seen: reject("INCOMPLETE_PROTOCOL")
+          # Complete protocol structure is already proven. Emit only bounded
+          # counts and fixed categories; never stderr, stream, stack or raw rows.
+          status=sys.argv[3]
+          mode,locale,theme=sys.argv[4:]
+          if (mode,locale,theme)!=("keylessui","en","light"): reject("DIAGNOSTIC_CASE")
+          known=["admission_pass","manual_snap_import_pass","history_screenshot_pass",
+                 "history_close_pass","history_back_pass","live_recreate_inert_pass",
+                 "live_rotation_no_replay_pass","video_back_same_tab_pass",
+                 "manual_snap_return_pass","no_model_dirs_or_activation_pass"]
+          def exact_test(fields):
+              return (fields.get("class")=="com.shelfpulse.ai.ui.KeylessModelUiDeviceFixtureTest" and
+                      fields.get("test")=="actualKeylessModelUi" and fields.get("numtests")=="1" and
+                      fields.get("current","1")=="1" and fields.get("id","AndroidJUnitRunner")=="AndroidJUnitRunner" and
+                      "shelfpulse_keyless_ui" not in fields)
+          identity=(len(grouped)>=2 and grouped[0][0]=="1" and grouped[-1][0] in ("0","-2") and
+                    exact_test(grouped[0][1]) and exact_test(grouped[-1][1]))
+          marks=grouped[1:-1] if identity else []
+          matched=0
+          for (code,fields),mark in zip(marks,known):
+              if code!="2" or fields!={"shelfpulse_keyless_ui":mark}: break
+              matched+=1
+          last_known=known[matched-1].upper() if matched else "NONE"
+          code_kind=("ZERO" if status=="0" else "TIMEOUT" if status=="124" else
+                     "CAP" if status=="125" else "KILLED" if status=="137" else "OTHER_NONZERO")
+          end_kind=("TEST_OK" if identity and grouped[-1][0]=="0" else
+                    "TEST_FAILED" if identity and grouped[-1][0]=="-2" else "UNKNOWN")
+          summary_kind=("OK_1_TEST" if result_lines.count("OK (1 test)")==1 and not result_lines.count("FAILURES!!!") and
+                        not any(re.match(r"Tests run:",x) for x in result_lines) else
+                        "FAILURES" if result_lines.count("FAILURES!!!")==1 else "OTHER")
+          print(f"SHELFPULSE_UI_TERMINAL_DIAGNOSTIC exit={code_kind} stderr_bytes={len(stderr)} final_lf={int(data.endswith(bytes([10])))} groups={len(grouped)}")
+          print(f"SHELFPULSE_UI_TEST_DIAGNOSTIC identity={'EXACT' if identity else 'OTHER'} terminal={end_kind} marker_groups={len(marks)} matched={matched} last={last_known} summary={summary_kind}")
           if sys.argv[3]!="0" or stderr or not data.endswith(b"\n"):
               reject("INSTRUMENTATION_TERMINAL")
           if any(re.search(r"INSTRUMENTATION_FAILED|Short Msg:|INSTRUMENTATION_ABORTED",row) for row in result_lines):
@@ -632,7 +623,7 @@ jobs:
           from pathlib import Path
           ast.parse(Path(sys.argv[1]).read_text(encoding="utf-8"))
           PY
-      - name: Actual offline API31 keyless and manual UI matrix, no activation
+      - name: One owned offline API31 keyless EN light terminal diagnostic
         shell: bash
         run: |
           set -euo pipefail
@@ -1276,26 +1267,18 @@ jobs:
           install_exact com.shelfpulse.ai.keylessui "$output/keylessui-host.apk" "$SHELFPULSE_UI_KEYLESSUI_HOST_SHA256" host
           diagnostic_stage=INSTALL_KEYLESS_TEST
           install_exact com.shelfpulse.ai.keylessui.test "$output/keylessui-test.apk" "$SHELFPULSE_UI_KEYLESSUI_TEST_SHA256" test
-          diagnostic_stage=INSTALL_MANUAL_HOST
-          install_exact com.shelfpulse.ai.manualui "$output/manualui-host.apk" "$SHELFPULSE_UI_MANUALUI_HOST_SHA256" host
-          diagnostic_stage=INSTALL_MANUAL_TEST
-          install_exact com.shelfpulse.ai.manualui.test "$output/manualui-test.apk" "$SHELFPULSE_UI_MANUALUI_TEST_SHA256" test
           diagnostic_stage=INSTRUMENTATION_INVENTORY
           inst_list="$(adb shell pm list instrumentation | sed 's/\r$//' | LC_ALL=C sort)"
-          [[ "$inst_list" == $'instrumentation:com.shelfpulse.ai.keylessui.test/androidx.test.runner.AndroidJUnitRunner (target=com.shelfpulse.ai.keylessui)\ninstrumentation:com.shelfpulse.ai.manualui.test/androidx.test.runner.AndroidJUnitRunner (target=com.shelfpulse.ai.manualui)' ]]
-          echo SHELFPULSE_UI_EXACT_NONREPLACING_INSTALL_BYTES_PASS
+          [[ "$inst_list" == $'instrumentation:com.shelfpulse.ai.keylessui.test/androidx.test.runner.AndroidJUnitRunner (target=com.shelfpulse.ai.keylessui)' ]]
+          echo SHELFPULSE_UI_EXACT_KEYLESS_NONREPLACING_INSTALL_BYTES_PASS
           verify_all() {
             package_inventory &&
             verify_installed com.shelfpulse.ai.keylessui "$output/keylessui-host.apk" "$SHELFPULSE_UI_KEYLESSUI_HOST_SHA256" &&
             verify_installed com.shelfpulse.ai.keylessui.test "$output/keylessui-test.apk" "$SHELFPULSE_UI_KEYLESSUI_TEST_SHA256" &&
-            verify_installed com.shelfpulse.ai.manualui "$output/manualui-host.apk" "$SHELFPULSE_UI_MANUALUI_HOST_SHA256" &&
-            verify_installed com.shelfpulse.ai.manualui.test "$output/manualui-test.apk" "$SHELFPULSE_UI_MANUALUI_TEST_SHA256"
+            [[ "${expected[com.shelfpulse.ai.manualui]}" == 0 && "${expected[com.shelfpulse.ai.manualui.test]}" == 0 ]]
           }
           umask 077
-          screenshots="$RUNNER_TEMP/shelfpulse-keyless-ui-screens"
-          test ! -e "$screenshots"
-          mkdir "$screenshots"
-          for row in keylessui:en:light keylessui:en:dark keylessui:ar:light keylessui:ar:dark manualui:en:light manualui:ar:dark; do
+          for row in keylessui:en:light; do
             IFS=: read -r mode locale theme <<< "$row"
             diagnostic_stage="UI_${mode}_${locale}_${theme}"
             pkg="com.shelfpulse.ai.$mode"
@@ -1319,35 +1302,13 @@ jobs:
             verify_offline
             verify_all
             python -B "$RUNNER_TEMP/assert-keyless-ui-receipt.py" "$report" "$errors" "$status" "$mode" "$locale" "$theme"
-            if [[ "$mode" == keylessui ]]; then
-              image="$screenshots/keyless-ui-$locale-$theme.png"
-              test ! -e "$image"
-              (
-                ulimit -f 8192 || exit 125
-                adb_owned 15 exec-out run-as "$pkg" cat "cache/keyless-ui-$locale-$theme.png"
-              ) </dev/null >"$image" 2>/dev/null
-              python -B - "$image" "$locale" "$theme" <<'PY'
-          import hashlib,struct,sys,stat
-          from pathlib import Path
-          p=Path(sys.argv[1])
-          st=p.lstat()
-          if not stat.S_ISREG(st.st_mode) or not 33<=st.st_size<=8388608: raise ValueError("UI screenshot bounds")
-          with p.open("rb") as f: data=f.read(8388609)
-          if len(data)!=st.st_size or data[:16]!=b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" or data[-8:-4]!=b"IEND":
-              raise ValueError("UI screenshot structure")
-          width,height=struct.unpack(">II",data[16:24])
-          if (width,height)!=(720,1280): raise ValueError("UI screenshot dimensions")
-          print("SHELFPULSE_UI_PRIVATE_PNG_"+sys.argv[2]+"_"+sys.argv[3]+" "+hashlib.sha256(data).hexdigest())
-          PY
-            fi
             verify_offline
             verify_all
           done
-          test "$(find "$screenshots" -maxdepth 1 -type f -name '*.png' | wc -l)" = 4
           verify_offline
           verify_all
           diagnostic_stage=COMPLETE
-          echo SHELFPULSE_UI_API31_MATRIX_COMPLETE_PRIVATE_CAPTURES_NO_VISUAL_REVIEW
+          echo SHELFPULSE_UI_FIRST_CASE_STRICT_RECEIPT_ONLY_NO_MATRIX_OR_SCREENSHOT_EXPORT
       - name: Verify tracked sources, prior workflows, model assets and user data code unchanged
         if: always() && steps.source.outcome == 'success'
         shell: bash
@@ -1356,6 +1317,6 @@ jobs:
           git diff --exit-code
           git diff --cached --exit-code
           test -z "$(git status --porcelain --untracked-files=no)"
-          git diff --exit-code e790f660a5b831567f82af0b744c4973a5cb9296 HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml .github/workflows/android-keyless-model-ui-manifest-inspection.yml
+          git diff --exit-code a4cfe4863e6cc3f3b0b55d733068714aae7a6179 HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml .github/workflows/android-keyless-model-ui-manifest-inspection.yml
           python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
           echo SHELFPULSE_UI_TRACKED_SOURCE_DATA_OTA_MODEL_UNCHANGED
