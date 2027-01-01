@@ -1,17 +1,17 @@
 name: ShelfPulse owned API31 preinstall diagnostic
 on:
   push:
-    branches: ['qual/keyless-ui-display-shape-02eb8ee-v2']
+    branches: ['qual/keyless-ui-physical-geometry-9aa69b61-v1']
     paths: ['.github/workflows/android-keyless-model-ui-qualification.yml']
 permissions:
   contents: read
 jobs:
   qualify:
-    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-ui-display-shape-02eb8ee-v2' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-ui-physical-geometry-9aa69b61-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
-      group: shelfpulse-keyless-ui-display-shape-02eb8ee-v2
+      group: shelfpulse-keyless-ui-physical-geometry-9aa69b61-v1
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -31,9 +31,9 @@ jobs:
               return subprocess.check_output(["git", *args], text=True).strip()
           def need(ok):
               if not ok: raise ValueError("Exact owned pair source differs")
-          base = "02eb8ee01c5f67d62735188398cc0cee6eef87b2"
+          base = "9aa69b611a3850e24947ebbf64cb03aef6d6d34c"
           workflow = ".github/workflows/android-keyless-model-ui-qualification.yml"
-          branch = "refs/heads/qual/keyless-ui-display-shape-02eb8ee-v2"
+          branch = "refs/heads/qual/keyless-ui-physical-geometry-9aa69b61-v1"
           head = git("rev-parse","HEAD")
           need(head == os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD") == f"{head} {base}")
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
@@ -47,7 +47,7 @@ jobs:
           allowed = {workflow:"M"}
           need(sorted(git("diff","--name-status","--no-renames",base,"HEAD").splitlines()) ==
                sorted(f"{status}\t{path}" for path,status in allowed.items()))
-          preimages = {workflow:"e4cd14e6cba63f86a114682ad51d519c48a2c8d5"}
+          preimages = {workflow:"2e6ec6616b5cddf966df253249d8b5e292982bc1"}
           for path,digest in preimages.items():
               need(git("rev-parse",base+":"+path)==digest)
           for path,status in allowed.items():
@@ -139,6 +139,84 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --name shelfpulse_keyless_ui_api31 --package "$image" --path "$ANDROID_AVD_HOME/shelfpulse_keyless_ui_api31.avd" <<< no
           test -s "$ANDROID_AVD_HOME/shelfpulse_keyless_ui_api31.ini"
+          # The previous actual guest proved Android 12's 2x-initial-size
+          # clamp. Set only the fresh owned AVD's three physical LCD fields
+          # before spawning it; 900x1600 (same 9:16 aspect) and 240dpi differ
+          # from the unchanged required runtime 720x1280 / 320dpi.
+          python3 -B -I - "$RUNNER_TEMP" <<'PY'
+          import os,re,stat,sys
+          from pathlib import Path
+          def need(ok):
+              if not ok: raise ValueError()
+          def identity(s): return s.st_dev,s.st_ino,s.st_uid,s.st_nlink
+          def read(fd,limit):
+              parts=bytearray()
+              while len(parts)<=limit:
+                  part=os.read(fd,min(8192,limit+1-len(parts)))
+                  if not part: return bytes(parts)
+                  parts.extend(part)
+              raise ValueError()
+          try:
+              root=Path(sys.argv[1])
+              need(root.is_absolute() and root.resolve(strict=True)==root)
+              config=root/"shelfpulse-keyless-ui-android/avd/shelfpulse_keyless_ui_api31.avd/config.ini"
+              for directory in (root,*[p for p in config.parents if root in p.parents]):
+                  s=directory.lstat()
+                  need(stat.S_ISDIR(s.st_mode) and s.st_uid==os.getuid())
+              fd=os.open(config,os.O_RDWR|os.O_NOFOLLOW|os.O_CLOEXEC)
+              try:
+                  a=os.fstat(fd)
+                  need(stat.S_ISREG(a.st_mode) and a.st_uid==os.getuid() and a.st_nlink==1 and 0<a.st_size<=65536)
+                  need(identity(a)==identity(config.lstat()))
+                  raw=read(fd,65536)
+                  need(len(raw)==a.st_size)
+                  need(os.fstat(fd).st_mtime_ns==a.st_mtime_ns and os.fstat(fd).st_ctime_ns==a.st_ctime_ns)
+                  if b"\r" in raw:
+                      need(raw.count(b"\r\n")==raw.count(b"\r")==raw.count(b"\n"))
+                      sep=b"\r\n"
+                  else: sep=b"\n"
+                  need(raw.endswith(sep))
+                  rows=raw[:-len(sep)].split(sep)
+                  wanted={b"hw.lcd.width":b"900",b"hw.lcd.height":b"1600",b"hw.lcd.density":b"240"}
+                  pattern=re.compile(rb"(hw\.lcd\.(?:width|height|density))([ \t]*=[ \t]*)([1-9][0-9]{0,4})([ \t]*)")
+                  seen=set()
+                  updated=[]
+                  for row in rows:
+                      decoded=row.decode("utf-8",errors="strict")
+                      need(not any((ord(c)<32 and c!="\t") or 127<=ord(c)<=159 or c in ("\u2028","\u2029") for c in decoded))
+                      m=pattern.fullmatch(row)
+                      if m:
+                          key=m.group(1)
+                          need(key not in seen and key in wanted)
+                          seen.add(key)
+                          updated.append(key+m.group(2)+wanted[key]+m.group(4))
+                      else:
+                          need(not re.match(rb"\s*hw\.lcd\.(?:width|height|density)(?:\s|=|$)",row))
+                          updated.append(row)
+                  need(seen==set(wanted))
+                  data=sep.join(updated)+sep
+                  need(0<len(data)<=65536 and len(updated)==len(rows))
+                  b=os.fstat(fd)
+                  need(identity(a)==identity(b)==identity(config.lstat()) and b.st_size==a.st_size and
+                       b.st_mtime_ns==a.st_mtime_ns and b.st_ctime_ns==a.st_ctime_ns)
+                  # Same admitted descriptor; no path replacement, symlink
+                  # following, other config mutation or deletion.
+                  os.lseek(fd,0,os.SEEK_SET)
+                  done=0
+                  while done<len(data):
+                      n=os.write(fd,data[done:])
+                      need(n>0)
+                      done+=n
+                  os.ftruncate(fd,len(data))
+                  os.fsync(fd)
+                  os.lseek(fd,0,os.SEEK_SET)
+                  need(read(fd,65536)==data and identity(os.fstat(fd))==identity(config.lstat())==identity(a))
+              finally: os.close(fd)
+              print("SHELFPULSE_UI_FRESH_AVD_PHYSICAL_GEOMETRY_CONFIGURED")
+          except (OSError,ValueError,UnicodeError,OverflowError):
+              print("SHELFPULSE_UI_FRESH_AVD_PHYSICAL_GEOMETRY_HOLD")
+              raise SystemExit(1)
+          PY
           test "$("$sdk/emulator/emulator" -list-avds)" = shelfpulse_keyless_ui_api31
       - name: Owned API31 preinstall-only diagnostics (no APK or UI)
         shell: bash
@@ -427,6 +505,51 @@ jobs:
           for attempt in $(seq 1 12); do if enable_offline && verify_offline; then break; fi; sleep 2; done
           verify_offline
           echo SHELFPULSE_UI_API31_OFFLINE_PREINSTALL_PASS
+          diagnostic_stage=PHYSICAL_GEOMETRY_QUERY
+          # Confirm the actual booted physical values *before* the existing
+          # setters. No guessing from config, no retry, no raw output.
+          physical_receipts="$RUNNER_TEMP/shelfpulse-physical-query-receipts"
+          test ! -e "$physical_receipts"
+          test ! -L "$physical_receipts"
+          (umask 077; mkdir "$physical_receipts")
+          physical_rc=0
+          set -C
+          (ulimit -f 8 || exit 125; adb shell wm size) >"$physical_receipts/size.out" 2>"$physical_receipts/size.err" || physical_rc=$?
+          assert_owned_emulator
+          (ulimit -f 8 || exit 125; adb shell wm density) >"$physical_receipts/density.out" 2>"$physical_receipts/density.err" || physical_rc=$?
+          assert_owned_emulator
+          set +C
+          verify_offline
+          (( physical_rc == 0 ))
+          python3 -B -I - "$physical_receipts" <<'PY'
+          import os,stat,sys
+          from pathlib import Path
+          try:
+              root=Path(sys.argv[1])
+              ds=root.lstat()
+              if not stat.S_ISDIR(ds.st_mode) or ds.st_uid!=os.getuid(): raise ValueError()
+              def get(name):
+                  p=root/name
+                  fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+                  try:
+                      s=os.fstat(fd)
+                      if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_nlink!=1 or s.st_size>8192: raise ValueError()
+                      with os.fdopen(os.dup(fd),"rb") as f: data=f.read(8193)
+                      after=os.fstat(fd)
+                      leaf=p.lstat()
+                      stamp=lambda x:(x.st_dev,x.st_ino,x.st_uid,x.st_size,x.st_mtime_ns,x.st_ctime_ns)
+                      if len(data)!=s.st_size or stamp(s)!=stamp(after) or stamp(s)!=stamp(leaf): raise ValueError()
+                      return data
+                  finally: os.close(fd)
+              if get("size.err") or get("density.err"): raise ValueError()
+              if get("size.out") not in (b"Physical size: 900x1600\n",b"Physical size: 900x1600\r\n"): raise ValueError()
+              if get("density.out") not in (b"Physical density: 240\n",b"Physical density: 240\r\n"): raise ValueError()
+              print("SHELFPULSE_UI_ACTUAL_PHYSICAL_GEOMETRY_EXACT_PASS")
+          except (OSError,ValueError):
+              print("SHELFPULSE_UI_ACTUAL_PHYSICAL_GEOMETRY_HOLD")
+              raise SystemExit(1)
+          PY
+          assert_owned_emulator
           diagnostic_stage=SIZE_SET
           adb shell wm size 720x1280 >/dev/null
           echo SHELFPULSE_UI_PREINSTALL_SIZE_SET_PASS
@@ -608,18 +731,49 @@ jobs:
           # the old exact terminal override check and additionally require
           # the whole official two-line shape rather than an arbitrary suffix.
           [[ "$(printf '%s\n' "$display_categories" | tail -1)" == "SHELFPULSE_UI_PREINSTALL_SIZE_CATEGORY EXACT_OVERRIDE_TARGET" ]]
+          [[ "$(printf '%s\n' "$display_categories" | grep -xc "SHELFPULSE_UI_PREINSTALL_CONFIG_PHYSICAL_CATEGORY MATCH_WM_PHYSICAL")" == 1 ]]
+          [[ "$(printf '%s\n' "$display_categories" | grep -xc "SHELFPULSE_UI_PREINSTALL_CONFIG_CLAMP_CATEGORY TARGET_WITHIN_CLAMP")" == 1 ]]
+          [[ "$(printf '%s\n' "$display_categories" | grep -xc "SHELFPULSE_UI_PREINSTALL_FORCED_SIZE_CATEGORY EXACT_TARGET")" == 1 ]]
           size_reply="$(sed 's/\r$//' "$display_receipts/size.out")"
+          [[ "$size_reply" == $'Physical size: 900x1600\nOverride size: 720x1280' ]]
           [[ "$(printf '%s\n' "$size_reply" | tail -1)" == "Override size: 720x1280" ]]
           echo SHELFPULSE_UI_PREINSTALL_SIZE_QUERY_PASS
           diagnostic_stage=DENSITY_QUERY
-          density_reply="$(adb shell wm density | sed 's/\r$//')"
-          if [[ "$density_reply" == 'Physical density: 320' ]]; then
-            echo SHELFPULSE_UI_PREINSTALL_DENSITY_CATEGORY PHYSICAL_ONLY_TARGET
-          elif [[ "$density_reply" =~ ^Physical\ density:\ [0-9]+$'\n'Override\ density:\ 320$ ]]; then
-            echo SHELFPULSE_UI_PREINSTALL_DENSITY_CATEGORY EXACT_OVERRIDE_TARGET
-          else
-            echo SHELFPULSE_UI_PREINSTALL_DENSITY_CATEGORY OTHER
-          fi
+          density_rc=0
+          set -C
+          (ulimit -f 8 || exit 125; adb shell wm density) >"$display_receipts/density.out" 2>"$display_receipts/density.err" || density_rc=$?
+          assert_owned_emulator
+          set +C
+          (( density_rc == 0 ))
+          python3 -B -I - "$display_receipts" <<'PY'
+          import os,stat,sys
+          from pathlib import Path
+          try:
+              root=Path(sys.argv[1])
+              s=root.lstat()
+              if not stat.S_ISDIR(s.st_mode) or s.st_uid!=os.getuid(): raise ValueError()
+              def get(name):
+                  p=root/name
+                  fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+                  try:
+                      st=os.fstat(fd)
+                      if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid() or st.st_nlink!=1 or st.st_size>8192: raise ValueError()
+                      with os.fdopen(os.dup(fd),"rb") as f: data=f.read(8193)
+                      stamp=lambda x:(x.st_dev,x.st_ino,x.st_uid,x.st_size,x.st_mtime_ns,x.st_ctime_ns)
+                      if len(data)!=st.st_size or stamp(st)!=stamp(os.fstat(fd)) or stamp(st)!=stamp(p.lstat()): raise ValueError()
+                      return data
+                  finally: os.close(fd)
+              if get("density.err") or get("density.out") not in (
+                  b"Physical density: 240\nOverride density: 320\n",
+                  b"Physical density: 240\r\nOverride density: 320\r\n"):
+                  raise ValueError()
+              print("SHELFPULSE_UI_PREINSTALL_DENSITY_CATEGORY EXACT_OVERRIDE_TARGET")
+          except (OSError,ValueError):
+              print("SHELFPULSE_UI_PREINSTALL_DENSITY_CATEGORY OTHER")
+              raise SystemExit(1)
+          PY
+          assert_owned_emulator
+          density_reply="$(sed 's/\r$//' "$display_receipts/density.out")"
           [[ "$(printf '%s\n' "$density_reply" | tail -1)" == "Override density: 320" ]]
           echo SHELFPULSE_UI_PREINSTALL_DENSITY_QUERY_PASS
           diagnostic_stage=FONT_QUERY
@@ -631,6 +785,23 @@ jobs:
           fi
           [[ "$font_reply" == 2.0 ]]
           echo SHELFPULSE_UI_PREINSTALL_FONT_QUERY_PASS
+          diagnostic_stage=ROTATION_QUERY
+          rotation_rc=0
+          set -C
+          (ulimit -f 8 || exit 125; adb shell settings get system accelerometer_rotation) >"$display_receipts/rotation-auto.out" 2>"$display_receipts/rotation-auto.err" || rotation_rc=$?
+          assert_owned_emulator
+          (ulimit -f 8 || exit 125; adb shell settings get system user_rotation) >"$display_receipts/rotation-user.out" 2>"$display_receipts/rotation-user.err" || rotation_rc=$?
+          assert_owned_emulator
+          set +C
+          (( rotation_rc == 0 ))
+          for kind in auto user; do
+            test ! -L "$display_receipts/rotation-$kind.out"
+            test ! -L "$display_receipts/rotation-$kind.err"
+            test ! -s "$display_receipts/rotation-$kind.err"
+            (printf '0\n' | cmp -s - "$display_receipts/rotation-$kind.out") ||
+              (printf '0\r\n' | cmp -s - "$display_receipts/rotation-$kind.out")
+          done
+          echo SHELFPULSE_UI_PREINSTALL_ROTATION_QUERY_PASS
           diagnostic_stage=OFFLINE_FINAL
           verify_offline
           echo SHELFPULSE_UI_PREINSTALL_OFFLINE_FINAL_PASS
@@ -666,7 +837,7 @@ jobs:
           git diff --exit-code
           git diff --cached --exit-code
           test -z "$(git status --porcelain --untracked-files=no)"
-          git diff --exit-code 02eb8ee01c5f67d62735188398cc0cee6eef87b2 HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml .github/workflows/android-keyless-model-ui-manifest-inspection.yml
+          git diff --exit-code 9aa69b611a3850e24947ebbf64cb03aef6d6d34c HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml .github/workflows/android-keyless-model-ui-manifest-inspection.yml
           python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
           test ! -e app/build/outputs/apk/debug
           test ! -e app/build/outputs/apk/androidTest/debug
