@@ -84,7 +84,7 @@ class ModelDownloadJournalTest {
         assertEquals(ModelDownloadJournal.Status.AVAILABLE, available(f, 1))
         try {
             f.downloadExplicit {
-                assertTrue(Files.readString(root(base).resolve("0002.record")).contains("\nIN_FLIGHT\n"))
+                assertTrue(String(Files.readAllBytes(root(base).resolve("0002.record")), Charsets.UTF_8).contains("\nIN_FLIGHT\n"))
                 pending { fixture(base).idle() }
                 pending { available(fixture(base), 2, digest = 'd') }
                 throw CancellationException("synthetic unknown settlement")
@@ -105,7 +105,7 @@ class ModelDownloadJournalTest {
         assertEquals(ModelDownloadJournal.Status.AVAILABLE, available(newer, 2, "1.0.1", 'c', 'd'))
         reject { older.downloadExplicit { fail("Stale epoch dispatched") } }
         assertEquals(7, newer.downloadExplicit { 7 })
-        assertTrue(Files.readString(root(base).resolve("0004.record")).contains("\nPREPARED\n"))
+        assertTrue(String(Files.readAllBytes(root(base).resolve("0004.record")), Charsets.UTF_8).contains("\nPREPARED\n"))
     }
 
     @Test fun tornOrUnknownOrTamperedChainNeverOverwritesAndHolds() {
@@ -124,7 +124,7 @@ class ModelDownloadJournalTest {
         assertEquals(ModelDownloadJournal.Status.AVAILABLE, available(g, 1))
         assertEquals(ModelDownloadJournal.Status.AVAILABLE, available(g, 2, digest = 'c'))
         val record = root(other).resolve("0001.record")
-        val tampered = Files.readString(record).replace("a".repeat(64), "d".repeat(64)).toByteArray()
+        val tampered = String(Files.readAllBytes(record), Charsets.UTF_8).replace("a".repeat(64), "d".repeat(64)).toByteArray()
         Files.write(record, tampered)
         reject { fixture(other).idle() }
         assertArrayEquals(tampered, Files.readAllBytes(record))
@@ -151,7 +151,7 @@ class ModelDownloadJournalTest {
         assertTrue(Files.notExists(root(base).resolve("0002.record")))
         assertEquals(ModelDownloadJournal.Status.AVAILABLE, f.observePair(spec))
         val pair = f.preparePairExplicit(DownloadedPairStore.SyntheticFixture(), base, spec, {}, {
-            assertTrue(Files.readString(root(base).resolve("0002.record")).contains("\nIN_FLIGHT\n"))
+            assertTrue(String(Files.readAllBytes(root(base).resolve("0002.record")), Charsets.UTF_8).contains("\nIN_FLIGHT\n"))
             assertTrue(Files.notExists(root(base).resolve("0003.record")))
             ByteArrayInputStream(p)
         }, {
@@ -160,7 +160,7 @@ class ModelDownloadJournalTest {
         })
         assertArrayEquals(p, Files.readAllBytes(pair.param))
         assertArrayEquals(b, Files.readAllBytes(pair.bin))
-        assertTrue(Files.readString(root(base).resolve("0003.record")).contains("\nPREPARED\n"))
+        assertTrue(String(Files.readAllBytes(root(base).resolve("0003.record")), Charsets.UTF_8).contains("\nPREPARED\n"))
         assertArrayEquals(byteArrayOf(9), Files.readAllBytes(old))
         assertArrayEquals(byteArrayOf(7), Files.readAllBytes(sentinel))
     }
@@ -176,7 +176,7 @@ class ModelDownloadJournalTest {
         pending { f.downloadExplicit { fail("Before durable IN_FLIGHT must not dispatch") } }
         pending { f.idle() }
         pending { fixture(base).idle() }
-        assertTrue(Files.readString(root(base).resolve("0002.record")).contains("\nIN_FLIGHT\n"))
+        assertTrue(String(Files.readAllBytes(root(base).resolve("0002.record")), Charsets.UTF_8).contains("\nIN_FLIGHT\n"))
     }
 
     @Test fun boundedJournalReservesBothTransitionRowsBeforeAnyPairWork() {

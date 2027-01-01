@@ -35,7 +35,7 @@ class DownloadedPairStoreTest {
         val prepared = prepare(base)
         assertArrayEquals(param, Files.readAllBytes(prepared.param))
         assertArrayEquals(bin, Files.readAllBytes(prepared.bin))
-        assertTrue(Files.readString(prepared.receipt).contains(spec().receipt.catalogSha256))
+        assertTrue(String(Files.readAllBytes(prepared.receipt), Charsets.UTF_8).contains(spec().receipt.catalogSha256))
         assertTrue(absent(pending(base)))
         val reused = fixture.prepare(base, spec(), {},
             { fail("Must not reopen existing exact pair"); error("unreachable") },
