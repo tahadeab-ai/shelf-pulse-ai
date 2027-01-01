@@ -1,17 +1,17 @@
-name: ShelfPulse keyless UI remaining merged manifest inspection
+name: ShelfPulse keyless UI remaining test manifest blame inspection
 on:
   push:
-    branches: ['qual/keyless-ui-manifest-remaining-4b2c33c9-v1']
+    branches: ['qual/keyless-ui-manifest-blame-fe8ec906-v2']
     paths: ['.github/workflows/android-keyless-model-ui-manifest-inspection.yml']
 permissions:
   contents: read
 jobs:
   qualify:
-    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-ui-manifest-remaining-4b2c33c9-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-ui-manifest-blame-fe8ec906-v2' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
-      group: shelfpulse-keyless-ui-manifest-remaining-4b2c33c9-v1
+      group: shelfpulse-keyless-ui-manifest-blame-fe8ec906-v2
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -31,14 +31,15 @@ jobs:
               return subprocess.check_output(["git", *args], text=True).strip()
           def need(ok):
               if not ok: raise ValueError("Exact owned pair source differs")
-          base = "4b2c33c9ae080a9125eb447c56ddcb126adc9e4d"
+          base = "fe8ec9062a5d80b30a0633c725d22721dccb2695"
           workflow = ".github/workflows/android-keyless-model-ui-manifest-inspection.yml"
-          branch = "refs/heads/qual/keyless-ui-manifest-remaining-4b2c33c9-v1"
+          branch = "refs/heads/qual/keyless-ui-manifest-blame-fe8ec906-v2"
           head = git("rev-parse","HEAD")
           need(head == os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD") == f"{head} {base}")
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
           need(event.get("before")=="0"*40 and event.get("after")==head and event.get("ref")==branch and
-               event.get("created") is True and event.get("deleted") is False)
+               event.get("created") is True and event.get("deleted") is False and
+               event.get("sender",{}).get("login")=="tahadeab-ai" and event.get("sender",{}).get("id")==298242713)
           need(os.environ["GITHUB_REF"] == branch and os.environ["GITHUB_EVENT_NAME"] == "push" and
                os.environ["GITHUB_RUN_ATTEMPT"] == "1" and os.environ["GITHUB_REPOSITORY"] == "tahadeab-ai/shelf-pulse-ai" and
                os.environ["GITHUB_WORKFLOW_SHA"] == head and
@@ -46,7 +47,7 @@ jobs:
           allowed = {".github/workflows/android-keyless-model-ui-manifest-inspection.yml":"M"}
           need(sorted(git("diff","--name-status","--no-renames",base,"HEAD").splitlines()) ==
                sorted(f"{status}\t{path}" for path,status in allowed.items()))
-          preimages = {".github/workflows/android-keyless-model-ui-manifest-inspection.yml":"fb18f2f0aa92df14a2b80dfd7e7371c1b8a444e6"}
+          preimages = {".github/workflows/android-keyless-model-ui-manifest-inspection.yml":"6052841f4f685d3cf0a585c330bbc7ede24f1f29"}
           for path,digest in preimages.items():
               need(git("rev-parse",base+":"+path)==digest)
           for path,status in allowed.items():
@@ -129,7 +130,7 @@ jobs:
           def need(ok):
               if not ok: raise ValueError("Exact UI manifest permission inspection HOLD")
           mode, start_raw = sys.argv[1:]
-          need(mode in ("manualui","keylessui"))
+          need(mode in ("manualui","keylessui","selftest"))
           start=int(start_raw)
           package="com.shelfpulse.ai."+mode
           namespace="{http://schemas.android.com/apk/res/android}"
@@ -275,6 +276,183 @@ jobs:
                       need(all(b["records"]==exact for b in items))
               return [{"tag":tag,"attributes":expected[(tag,name)],"blocks":blocks[(tag,name)]}
                       for tag,name in sorted(expected)]
+          # Test report parser only; do not use to admit APK/device execution.
+          def choose_test_blame():
+              base = Path("app/build/intermediates/manifest_merge_blame_file/debugAndroidTest/processDebugAndroidTestManifest")
+              # Exact task output, finite known baseName spellings until actual receipt.
+              names = ("manifest-merger-blame-debug-androidTest-report.txt",
+                       "manifest-merger-blame-debugAndroidTest-report.txt")
+              # No symlink ancestors, no recursive search or unknown task paths.
+              for parent in reversed(base.parents):
+                  if parent == Path("."):
+                      continue
+                  try:
+                      parent_mode=parent.lstat().st_mode
+                  except FileNotFoundError:
+                      print("SHELFPULSE_KEYLESS_TEST_BLAME_PATH_HOLD reason=TASK_ANCESTOR_ABSENT", flush=True)
+                      need(False)
+                  need(stat.S_ISDIR(parent_mode))
+              if not base.exists() and not base.is_symlink():
+                  print("SHELFPULSE_KEYLESS_TEST_BLAME_PATH_HOLD reason=TASK_DIRECTORY_ABSENT", flush=True)
+                  need(False)
+              need(stat.S_ISDIR(base.lstat().st_mode))
+              present = [base / n for n in names if (base / n).exists() or (base / n).is_symlink()]
+              if len(present) != 1:
+                  print("SHELFPULSE_KEYLESS_TEST_BLAME_PATH_HOLD reason=" +
+                        ("MISSING" if not present else "AMBIGUOUS"), flush=True)
+                  need(False)
+              return present[0], bounded_file(present[0], 4194304)
+          
+          def test_blame_diagnostic(data, merged, expected):
+              # AGP 8.7.3 Actions.blame(): numbered pretty-printed XML lines, followed
+              # by zero or more same-line-number --> source location rows.
+              import xml.parsers.expat as expat
+              need(data.endswith(b"\n") and b"\r" not in data and b"\x00" not in data)
+              lines = data.decode("utf-8", errors="strict").split("\n")[:-1]
+              need(0 < len(lines) <= 100000)
+              xml_lines, mappings = [], {}
+              for line in lines:
+                  need(len(line) <= 16384)
+                  match = re.fullmatch(r"([1-9][0-9]{0,5})(.*)", line)
+                  need(match is not None)
+                  number, body = int(match.group(1)), match.group(2)
+                  if body.startswith("-->"):
+                      need(number == len(xml_lines) and len(mappings.setdefault(number, [])) < 128)
+                      raw = body[3:]
+                      need(bool(raw) and all(ord(c) >= 32 and ord(c) != 127 for c in raw))
+                      # Exact normalized Maven labels only are informative here.
+                      # Generated intermediate source does not prove upstream origin.
+                      coords = coord_re.findall(raw)
+                      if len(coords) == 1:
+                          origin = "maven:" + coords[0]
+                      elif not coords:
+                          origin = "UNRESOLVED_NON_MAVEN"
+                      else:
+                          origin = "UNRESOLVED_MULTIPLE_COORDINATES"
+                      mappings[number].append(origin)
+                  else:
+                      need(number == len(xml_lines) + 1)
+                      xml_lines.append(body)
+              xml = "\n".join(xml_lines) + "\n"
+              need("<!DOCTYPE" not in xml and "<!ENTITY" not in xml)
+              reconstructed = ET.fromstring(xml)
+              def normalized(node):
+                  return (node.tag, dict(node.attrib), (node.text or "").strip(),
+                          [(normalized(child), (child.tail or "").strip()) for child in node])
+              need(normalized(reconstructed) == normalized(merged))
+              need(parse_permissions(reconstructed) == expected)
+              # Structural direct-child spans from parser, not regex-selected permission names.
+              parser = expat.ParserCreate(namespace_separator="}")
+              depth, active, spans = 0, None, {}
+              def prohibited(*_):
+                  need(False)
+              parser.StartDoctypeDeclHandler = prohibited
+              parser.EntityDeclHandler = prohibited
+              parser.ExternalEntityRefHandler = prohibited
+              def start(tag, attrs):
+                  nonlocal depth, active
+                  if depth == 1 and tag in permission_tags:
+                      key = (tag, attrs.get(namespace[1:] + "name"))
+                      need(key in expected and key not in spans and active is None)
+                      active = (key, parser.CurrentLineNumber)
+                  depth += 1
+              def end(tag):
+                  nonlocal depth, active
+                  depth -= 1
+                  if depth == 1 and active is not None:
+                      key, first = active
+                      last = parser.CurrentLineNumber
+                      # Expat reports the byte following a self-closing tag for end.
+                      # If it advanced to a following line, recognize the exact prior
+                      # closing delimiter, never attribute that following line.
+                      need(tag == key[0] and first <= last <= len(xml_lines)
+                           and last-first <= 64)
+                      if last > first and xml_lines[last-2].rstrip().endswith("/>"):
+                          last -= 1
+                      need(xml_lines[last-1].rstrip().endswith("/>")
+                           or xml_lines[last-1].rstrip().endswith("</" + key[0] + ">"))
+                      spans[key] = (first, last)
+                      active = None
+              parser.StartElementHandler, parser.EndElementHandler = start, end
+              parser.Parse(xml, True)
+              need(depth == 0 and active is None and set(spans) == set(expected))
+              rows = []
+              for key in sorted(expected):
+                  first, last = spans[key]
+                  # Preserve exact line-local origin rows. A node and attribute on the
+                  # same pretty-printed line cannot be independently attributed by this
+                  # format; report the ambiguity as unresolved, never fabricate a split.
+                  node_line = xml_lines[first-1]
+                  need(re.match(r"^\s*<" + re.escape(key[0]) + r"(?:\s|/?>)", node_line))
+                  attrs_seen, blocks = set(), []
+                  for number in range(first,last+1):
+                      line = xml_lines[number-1]
+                      attrs = re.findall(r'\bandroid:([A-Za-z][A-Za-z0-9]*)="[^"]*"',line)
+                      need(len(attrs)==len(set(attrs)) and all(attr in expected[key] and attr not in attrs_seen for attr in attrs))
+                      attrs_seen.update(attrs)
+                      roles = (["node"] if number == first else []) + ["attribute:"+a for a in attrs]
+                      origins = mappings.get(number, [])
+                      if not roles:
+                          need(not origins)
+                          continue
+                      blocks.append({"line":number,"roles":roles,"origins":origins})
+                  need(attrs_seen==set(expected[key]))
+                  rows.append({"tag":key[0],"attributes":expected[key],"lineMappings":blocks})
+              unresolved = sum(len(x["roles"])!=1 or len(x["origins"])!=1
+                               or any(o.startswith("UNRESOLVED_") for o in x["origins"])
+                               for row in rows for x in row["lineMappings"])
+              return rows, unresolved
+          def semantic_blame_fixtures():
+              # Actual upstream format, synthetic only. No Gradle task, files or network.
+              # The fixtures assert the production parser itself, not a duplicate parser.
+              empty_xml = '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.fixture.test">\n</manifest>\n'
+              source = "[androidx.core:core:1.15.0] /synthetic/AndroidManifest.xml:1:2-3"
+              multi_xml = ('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.fixture.test">\n'
+                           '    <uses-permission\n'
+                           '        android:name="android.permission.INTERNET" />\n'
+                           '</manifest>\n')
+              inline_xml = ('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.fixture.test">\n'
+                            '    <uses-permission android:name="android.permission.INTERNET" />\n'
+                            '</manifest>\n')
+              def report(xml, origins):
+                  out=[]
+                  for i,line in enumerate(xml.splitlines(),1):
+                      out.append(str(i)+line)
+                      out.extend(str(i)+"-->"+origin for origin in origins.get(i,[]))
+                  return ("\n".join(out)+"\n").encode("utf-8")
+              def check(xml, origins):
+                  root=ET.fromstring(xml)
+                  return test_blame_diagnostic(report(xml,origins),root,parse_permissions(root))
+              def reject(data, xml):
+                  root=ET.fromstring(xml)
+                  try:
+                      test_blame_diagnostic(data,root,parse_permissions(root))
+                  except (ValueError, ET.ParseError):
+                      return
+                  need(False)
+              rows, unresolved=check(empty_xml,{})
+              need(rows==[] and unresolved==0)
+              rows, unresolved=check(multi_xml,{2:[source],3:[source]})
+              need(unresolved==0 and len(rows)==1 and rows[0]["lineMappings"]==[
+                  {"line":2,"roles":["node"],"origins":["maven:androidx.core:core:1.15.0"]},
+                  {"line":3,"roles":["attribute:name"],"origins":["maven:androidx.core:core:1.15.0"]}])
+              rows, unresolved=check(inline_xml,{2:[source,source]})
+              need(unresolved==1 and len(rows[0]["lineMappings"])==1 and
+                   rows[0]["lineMappings"][0]["roles"]==["node","attribute:name"])
+              rows, unresolved=check(multi_xml,{2:[source,source],3:[source]})
+              need(unresolved==1 and rows[0]["lineMappings"][0]["origins"]==[
+                  "maven:androidx.core:core:1.15.0","maven:androidx.core:core:1.15.0"])
+              rows, unresolved=check(multi_xml,{2:[source]})
+              need(unresolved==1)
+              rows, unresolved=check(multi_xml,{2:["/synthetic/unresolved.xml:1:2"],3:[source]})
+              need(unresolved==1 and rows[0]["lineMappings"][0]["origins"]==["UNRESOLVED_NON_MAVEN"])
+              reject(report(multi_xml,{2:[source],3:[source]}),empty_xml)
+              reject(report(multi_xml,{2:[source],3:[source]}).replace(b"2-->"+source.encode(),b"1-->"+source.encode(),1),multi_xml)
+              reject(report(empty_xml,{}).replace(b"\n",b"\r\n"),empty_xml)
+              print("SHELFPULSE_KEYLESS_TEST_BLAME_SEMANTIC_FIXTURES_PASS cases=9")
+          if mode=="selftest":
+              semantic_blame_fixtures()
+              raise SystemExit(0)
           # Actual host9 inventory from exact run 53108743257; evidence-only,
           # no fresh host acceptance or permission admission here. Manual
           # host must reproduce it exactly after the package suffix change.
@@ -300,6 +478,28 @@ jobs:
                   need(len(inst)==1 and inst[0].attrib.get(namespace+"name")=="androidx.test.runner.AndroidJUnitRunner" and
                        inst[0].attrib.get(namespace+"targetPackage")==package)
               tuples=parse_permissions(root)
+              if role=="test":
+                  try:
+                      blame_path, report = choose_test_blame()
+                      rows, unresolved = test_blame_diagnostic(report,root,tuples)
+                  except Exception:
+                      print("SHELFPULSE_KEYLESS_TEST_BLAME_HOLD reason=PATH_OR_FORMAT", flush=True)
+                      raise SystemExit(43) from None
+                  for row in rows:
+                      evidence={"profile":mode,"role":role,"package":pkg,"kind":"test-blame-line-map",**row}
+                      serialized=json.dumps(evidence,sort_keys=True,separators=(",",":"))
+                      need(len(serialized)<=32768)
+                      print("SHELFPULSE_KEYLESS_TEST_BLAME_PERMISSION_LINES "+serialized)
+                  receipt={"profile":mode,"role":role,"package":pkg,"kind":"test-blame-line-map",
+                           "manifestSha256":hashlib.sha256(data).hexdigest(),
+                           "blameSha256":hashlib.sha256(report).hexdigest(),
+                           "tupleCount":len(rows),"unresolvedLineMappingCount":unresolved,
+                           "permissionAdmission":False}
+                  print("SHELFPULSE_KEYLESS_TEST_BLAME_RECEIPT "+json.dumps(receipt,sort_keys=True,separators=(",",":")))
+                  if unresolved:
+                      print("SHELFPULSE_KEYLESS_TEST_BLAME_HOLD reason=UNRESOLVED_OR_AMBIGUOUS_LINE_MAPPING")
+                      raise SystemExit(42)
+                  continue
               report=bounded_file(choose_report(role),4194304)
               rows=provenance_diagnostic(report,tuples,pkg)
               if role=="host":
@@ -317,15 +517,25 @@ jobs:
                        "duplicateIdentityCount":sum(len(r["blocks"])>1 for r in rows),"unknownOriginCount":0}
               print("SHELFPULSE_KEYLESS_UI_REMAINING_PERMISSION_RECEIPT "+json.dumps(receipt,sort_keys=True,separators=(",",":")))
           PY
+          python -B "$RUNNER_TEMP/inspect-keyless-permissions.py" selftest 0
           echo SHELFPULSE_KEYLESS_UI_PRIOR_HOST9_DIAGNOSTIC_RETAINED_NO_READMISSION
+          unresolved=0
           for mode in keylessui manualui; do
             if [[ "$mode" == keylessui ]]; then manual=false; downloadable=true; else manual=true; downloadable=false; fi
             start="$(python -B -c 'import time; print(time.time_ns())')"
             bash gradlew --no-daemon :app:processDebugManifestForPackage :app:processDebugAndroidTestManifest -PshelfpulseKeylessUiFixture=true -PmodelFree="$manual" -PdownloadableEngine="$downloadable" -PotaUnsigned=true --rerun-tasks --no-build-cache
-            python -B "$RUNNER_TEMP/inspect-keyless-permissions.py" "$mode" "$start"
+            result=0
+            python -B "$RUNNER_TEMP/inspect-keyless-permissions.py" "$mode" "$start" || result=$?
+            if [[ "$result" == 42 ]]; then unresolved=1
+            elif [[ "$result" != 0 ]]; then exit "$result"
+            fi
             test ! -e app/build/outputs/apk
             python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
           done
+          if [[ "$unresolved" != 0 ]]; then
+            echo SHELFPULSE_KEYLESS_TEST_BLAME_OVERALL_HOLD
+            exit 42
+          fi
           echo SHELFPULSE_KEYLESS_UI_REMAINING_MANIFEST_EVIDENCE_NO_APK_OR_INSTALL_NO_PERMISSION_ADMISSION
       - name: Verify unchanged tracked source, data, model, and OTA
         if: always() && steps.source.outcome == 'success'
@@ -335,7 +545,7 @@ jobs:
           git diff --exit-code
           git diff --cached --exit-code
           test -z "$(git status --porcelain --untracked-files=no)"
-          git diff --exit-code 4b2c33c9ae080a9125eb447c56ddcb126adc9e4d HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml
+          git diff --exit-code fe8ec9062a5d80b30a0633c725d22721dccb2695 HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml
           test ! -e app/build/outputs/apk
           test ! -e app/build/test-results
           python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
