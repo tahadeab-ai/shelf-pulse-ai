@@ -70,7 +70,8 @@ fun HistoryScreen(
     onUpdates: (() -> Unit)? = null,
     onAppearance: (() -> Unit)? = null,
     zone: TimeZone = TimeZone.getDefault(),
-    onTimeZone: (() -> Unit)? = null
+    onTimeZone: (() -> Unit)? = null,
+    onModelDownloads: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val palette = currentHistoryPalette()
@@ -171,6 +172,16 @@ fun HistoryScreen(
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(palette.primaryAction.background)),
                     border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.controlOutline))) {
                     Text(stringResource(R.string.report_timezone_title))
+                }
+            }
+        }
+
+        if (onModelDownloads != null) {
+            item(key = "model-downloads") {
+                OutlinedButton(onClick = onModelDownloads, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(palette.primaryAction.background)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(palette.controlOutline))) {
+                    Text(stringResource(R.string.model_download_title))
                 }
             }
         }

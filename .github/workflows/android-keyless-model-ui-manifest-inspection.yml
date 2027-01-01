@@ -1,0 +1,292 @@
+name: ShelfPulse keyless UI merged manifest inspection
+on:
+  push:
+    branches: ['qual/keyless-ui-manifest-7ee44587-v2']
+    paths: ['.github/workflows/android-keyless-model-ui-manifest-inspection.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-ui-manifest-7ee44587-v2' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: shelfpulse-keyless-ui-manifest-7ee44587-v2
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact parent and manifest-inspection source overlay
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B -I - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+          def need(ok):
+              if not ok: raise ValueError("Exact owned pair source differs")
+          base = "7ee445872a775a129d0647a8288ee01dd795da20"
+          workflow = ".github/workflows/android-keyless-model-ui-manifest-inspection.yml"
+          branch = "refs/heads/qual/keyless-ui-manifest-7ee44587-v2"
+          head = git("rev-parse","HEAD")
+          need(head == os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD") == f"{head} {base}")
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+          need(event.get("before")=="0"*40 and event.get("after")==head and event.get("ref")==branch and
+               event.get("created") is True and event.get("deleted") is False)
+          need(os.environ["GITHUB_REF"] == branch and os.environ["GITHUB_EVENT_NAME"] == "push" and
+               os.environ["GITHUB_RUN_ATTEMPT"] == "1" and os.environ["GITHUB_REPOSITORY"] == "tahadeab-ai/shelf-pulse-ai" and
+               os.environ["GITHUB_WORKFLOW_SHA"] == head and
+               os.environ["GITHUB_WORKFLOW_REF"] == f"tahadeab-ai/shelf-pulse-ai/{workflow}@{branch}")
+          allowed = {"app/src/main/java/com/shelfpulse/ai/ui/MainActivity.kt":"M","app/src/main/java/com/shelfpulse/ai/ui/screens/HistoryScreen.kt":"M","app/src/main/java/com/shelfpulse/ai/ui/components/ModelDownloadDialog.kt":"A","app/src/test/java/com/shelfpulse/ai/ui/components/ModelDownloadDialogTest.kt":"A","app/src/main/res/values/strings.xml":"M","app/src/main/res/values-ar/strings.xml":"M","app/src/cloudKeylessUiFixture/java/com/shelfpulse/ai/ui/KeylessModelUiDeviceFixtureTest.kt":"A","app/build.gradle.kts":"M",".github/workflows/android-keyless-model-ui-manifest-inspection.yml":"A"}
+          need(sorted(git("diff","--name-status","--no-renames",base,"HEAD").splitlines()) ==
+               sorted(f"{status}\t{path}" for path,status in allowed.items()))
+          preimages = {"app/src/main/java/com/shelfpulse/ai/ui/MainActivity.kt":"96dd5576489ee2c8b50c9e56b365722d83d8ed36","app/src/main/java/com/shelfpulse/ai/ui/screens/HistoryScreen.kt":"5a43ad0e70db2e980f073d9c6e767c5fd85d90a8","app/src/main/res/values/strings.xml":"6803cba22fc2c0f968020750732165822a79627b","app/src/main/res/values-ar/strings.xml":"cf236bc54bea2c5a0d9220d416c985b645bf01a9","app/build.gradle.kts":"e0c83c3a56d6aaa99fb782e456a7ec9f0c1aa670"}
+          for path,digest in preimages.items():
+              need(git("rev-parse",base+":"+path)==digest)
+          for path,status in allowed.items():
+              if status=="A": need(not git("ls-tree",base,path))
+          pins = {".github/workflows/android-ci.yml":"81270136adb23fe0cd0e1e861e60c5d2aa01a96c",".github/workflows/android-downloadable-pair-qualification.yml":"438cc4bcfe765385a0b4d5c16a571178947c7184","app/build.gradle.kts":"749abe622aa5da3ab1089de391b90204e4aa7d72","app/src/cloudPairFilesystemFixture/AndroidManifest.xml":"79debb9668944573eec8c6c4b46de861a0adedfc","app/src/cloudPairFilesystemFixture/AndroidTestManifest.xml":"e1d2105268ba99a0572c87ec47547e8eff0e64e5","app/src/cloudPairFilesystemFixture/java/com/shelfpulse/ai/modeldownload/DownloadedPairFilesystemDeviceFixtureTest.kt":"78032aa2048683c84c97a7e87b5477dfb1899803","app/src/main/AndroidManifest.xml":"815ea7658dac11cd708e9805340a3399cc9203f2","app/src/main/assets/models/.gitkeep":"b718a3686e1ebb9b263a43427e756be3a504608a","app/src/main/cpp/CMakeLists.txt":"3ae9ca6f2d80843220c5050a527b246c4ddcab52","app/src/main/java/com/shelfpulse/ai/modeldownload/DownloadedPairStore.kt":"964810aad85fc8595c9aca09f0ffbf8e35a8a575","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelCatalogContract.kt":"43abee96a3b5a63f586d46c58c5aa4e409560d30","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelCatalogTransport.kt":"c09a7c77760cece7cba84378b79bdb8f2057ee74","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelDownloadJournal.kt":"3c757d79f75e25e8858cdd1808625115195a9c76","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelTransferOwner.kt":"13602ec234ecc1ebcea500ce5eb2b81a64821d0d","app/src/main/java/com/shelfpulse/ai/nativebridge/ModelAssetValidator.kt":"d75afe9a0d8523bdeb1c070127f0d4c941ec7821","app/src/main/java/com/shelfpulse/ai/nativebridge/ModelBuildProfile.kt":"29dbfc2c757aaf7bc6ab8472ce09186592c976d9","app/src/main/java/com/shelfpulse/ai/nativebridge/ShelfPulseNativeEngine.kt":"8c6df1f7540c891ac9f44cf9bdd7ef3263bedc75","app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt":"0b87c109c0a2e5e1dda4aa699991365241bb256a","app/src/main/java/com/shelfpulse/ai/ui/MainActivity.kt":"9133a81c0ae95f0bbf63fe4904d634fb153b79d1","app/src/main/res/values-ar/strings.xml":"1a36b8a9bd3a8474e74d96a29e207183d4c67b83","app/src/main/res/values/strings.xml":"df3dd021e6d6c8f87d6e2525a2e002eca874cd90","app/src/test/java/com/shelfpulse/ai/modeldownload/DownloadedPairStoreTest.kt":"8d6607371fc4aa5bdf0a5f45d17e9c227302689c","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelCatalogContractTest.kt":"b0132325602423ac716e4373ef5b9324c096594b","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelCatalogTransportTest.kt":"c1880bfbf5cda524a256412db0f2da2ee7e582a4","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelDownloadJournalTest.kt":"9bf0a853620f7c14e662d9834c174442c81532d8","app/src/test/java/com/shelfpulse/ai/nativebridge/ModelBuildProfileTest.kt":"6f7bdfb061a59048f6c0e7f594409b1fa9da92e1","build.gradle.kts":"0ae4042672f91731280c23922f15ad2094af48d0","gradle.properties":"f6fe20de4a25e1c9758fa7abf1520f6aa1bfaf8f","gradle/libs.versions.toml":"534e620165115c033803a7cf0c8df03364daa68a","gradle/wrapper/gradle-wrapper.jar":"2c3521197d7c4586c843d1d3e9090525f1898cde","gradle/wrapper/gradle-wrapper.properties":"09523c0e5490700d1a647ecf95309b5f7f9a8199","gradlew":"d8e2c38cbf780282d94b8d5310bfc4f9c60df076","scripts/fetch_native_deps.sh":"d70d27f0ec7a1d0f39fd8039df650d172a994d3e","settings.gradle.kts":"fa035607800c463563c8da10009a7d3f611c34b6","app/src/main/java/com/shelfpulse/ai/nativebridge/PackagedModelCache.kt":"a3a8c5d1befbfc211604f4265c7c9807138dbf54",".github/workflows/android-downloadable-owned-pair-jvm-ci.yml":"57d7c897daf2d97248dc6f98a88fd27b065b9537","app/src/main/java/com/shelfpulse/ai/ui/theme/ShelfPulseThemeStorage.kt":"e87eab6d5daf2e8691f96a94cdd94d92b33abc94","app/src/main/java/com/shelfpulse/ai/ui/screens/SnapVerifyScreen.kt":"60227cc74dc1c53674537bd85eb844a914cdaa1b","app/src/main/java/com/shelfpulse/ai/ui/screens/HistoryScreen.kt":"1b3461c1f77f9d671c24ac85dc1890ce3e7804a6","app/src/main/java/com/shelfpulse/ai/ui/components/ModelDownloadDialog.kt":"4acff068f113e68a05360fa452db06081ea39b2e","app/src/test/java/com/shelfpulse/ai/ui/components/ModelDownloadDialogTest.kt":"00c25c4d427db481c344aeb33cc98711939c0cbd","app/src/cloudKeylessUiFixture/java/com/shelfpulse/ai/ui/KeylessModelUiDeviceFixtureTest.kt":"dd04d06a155c12321f53e741d3f4b884807b14d2","app/src/main/java/com/shelfpulse/ai/ui/screens/UpdateDialog.kt":"1d87b6a82ab05149746544c95d547fef58f024a1"}
+          need(len(pins)==43)
+          for path,digest in pins.items():
+              item = Path(path)
+              need(item.is_file() and not item.is_symlink())
+              need(git("rev-parse","HEAD:"+path)==digest and git("hash-object","--no-filters",path)==digest)
+              if path not in allowed: need(git("rev-parse",base+":"+path)==digest)
+          need(Path(workflow).is_file() and not Path(workflow).is_symlink() and
+               git("hash-object","--no-filters",workflow)==git("rev-parse","HEAD:"+workflow))
+          need(not git("status","--porcelain"))
+          print("SHELFPULSE_KEYLESS_UI_MANIFEST_SOURCE_PASS pins=43 delta=9")
+          PY
+      - name: Verify no model assets before any build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py" <<'PY'
+          import hashlib
+          from pathlib import Path
+          import stat
+
+          root = Path("app/src")
+          marker = root / "main/assets/models/.gitkeep"
+          model_dir = marker.parent
+
+          def require(condition, message):
+              if not condition:
+                  raise ValueError(message)
+
+          require(stat.S_ISDIR(root.lstat().st_mode), "Invalid source root")
+          for source in root.iterdir():
+              mode = source.lstat().st_mode
+              require(not stat.S_ISLNK(mode), "Symbolic link in source sets")
+              if not stat.S_ISDIR(mode):
+                  continue
+              assets = source / "assets"
+              try:
+                  mode = assets.lstat().st_mode
+              except FileNotFoundError:
+                  continue
+              require(stat.S_ISDIR(mode), "Invalid source-set asset directory")
+              for child in assets.iterdir():
+                  mode = child.lstat().st_mode
+                  require(child == model_dir and stat.S_ISDIR(mode),
+                          "Unexpected source-set asset; CI requires no model files")
+                  for leaf in child.iterdir():
+                      st = leaf.lstat()
+                      require(leaf == marker and stat.S_ISREG(st.st_mode) and st.st_size == 157,
+                              "Unexpected model asset; CI does not access candidate bytes")
+                      content = leaf.read_bytes()
+                      git_blob = hashlib.sha1(b"blob " + str(len(content)).encode("ascii") + b"\x00" + content).hexdigest()
+                      require(git_blob == "b718a3686e1ebb9b263a43427e756be3a504608a",
+                              "Changed empty-model-directory marker requires review")
+          print("SHELFPULSE_CI_NO_MODEL_ASSETS")
+          PY
+          python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          cache-disabled: true
+      - name: Inspect exact merged permission tuples and attributed dependency origins
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
+          test ! -e app/build/outputs/apk
+          test ! -e app/build/intermediates
+          test ! -e app/build/outputs/logs
+          cat > "$RUNNER_TEMP/inspect-keyless-permissions.py" <<'PY'
+          import hashlib,json,os,re,stat,sys,xml.etree.ElementTree as ET
+          from pathlib import Path
+          def need(ok):
+              if not ok: raise ValueError("Exact UI manifest permission inspection HOLD")
+          mode, start_raw = sys.argv[1:]
+          need(mode in ("manualui","keylessui"))
+          start=int(start_raw)
+          package="com.shelfpulse.ai."+mode
+          namespace="{http://schemas.android.com/apk/res/android}"
+          permission_tags={"uses-permission","uses-permission-sdk-23","uses-permission-sdk-m","permission","permission-group","permission-tree"}
+          allowed_keys={"name","maxSdkVersion","usesPermissionFlags","protectionLevel","permissionGroup","description","label","icon","logo","banner","priority","request","permissionFlags"}
+          name_re=re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$")
+          value_re=re.compile(r"^[A-Za-z0-9_.@:/+| -]{1,200}$")
+          def bounded_file(path, cap, fresh=True):
+              st=path.lstat()
+              need(stat.S_ISREG(st.st_mode) and not path.is_symlink() and 0<st.st_size<=cap)
+              need(not fresh or st.st_mtime_ns>=start)
+              with path.open("rb") as f: data=f.read(cap+1)
+              need(len(data)==st.st_size)
+              return data
+          def choose_manifest(variant,task):
+              base=Path("app/build/intermediates")
+              # AGP 8.7.3 emits packaged host and merged test manifests.
+              # Require a single exact fresh task output from the finite known
+              # directory shapes; never fall back to a processed source manifest.
+              candidates=[base/k/variant/task/"AndroidManifest.xml" for k in
+                          ("packaged_manifests","merged_manifest","merged_manifests")]
+              present=[p for p in candidates if p.exists() or p.is_symlink()]
+              need(len(present)==1)
+              return present[0]
+          def choose_report(role):
+              base=Path("app/build/outputs/logs")
+              names=("manifest-merger-debug-report.txt",) if role=="host" else (
+                    "manifest-merger-debugAndroidTest-report.txt","manifest-merger-debug-androidTest-report.txt",
+                    "manifest-merger-debugandroidtest-report.txt")
+              present=[base/n for n in names if (base/n).exists() or (base/n).is_symlink()]
+              need(len(present)==1)
+              return present[0]
+          def parse_permissions(root):
+              result={}
+              for node in root:
+                  if node.tag not in permission_tags:
+                      need(not node.tag.startswith("uses-permission") and not node.tag.startswith("permission"))
+                      continue
+                  attrs={}
+                  for key,val in node.attrib.items():
+                      need(key.startswith(namespace))
+                      key=key.removeprefix(namespace)
+                      need(key in allowed_keys and key not in attrs and isinstance(val,str) and value_re.fullmatch(val) is not None)
+                      attrs[key]=val
+                  name=attrs.get("name","")
+                  need(name_re.fullmatch(name) is not None and len(name)<=200 and not list(node))
+                  identity=(node.tag,name)
+                  need(identity not in result and len(result)<64)
+                  result[identity]=attrs
+              return result
+          project_manifest=Path("app/src/main/AndroidManifest.xml").resolve()
+          declared=parse_permissions(ET.fromstring(bounded_file(project_manifest,262144,fresh=False)))
+          need(set(declared)=={("uses-permission",x) for x in ("android.permission.CAMERA","android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE","android.permission.REQUEST_INSTALL_PACKAGES")})
+          coord_re=re.compile(r"\[([A-Za-z0-9_.-]{1,120}:[A-Za-z0-9_.-]{1,120}:[A-Za-z0-9_.+\-]{1,80})\]")
+          heading=re.compile(r"^([a-zA-Z][a-zA-Z0-9_-]*)#(.+)$")
+          operation=re.compile(r"^\s*(ADDED|MERGED|IMPLIED|INJECTED|REJECTED|REMOVED)\s+from\s+(.+)$")
+          def normalized_source(raw):
+              coords=coord_re.findall(raw)
+              if len(coords)==1: return "maven:"+coords[0]
+              need(not coords)
+              # Report contains runner-private absolute paths. Never emit
+              # them, only a fixed exact known project/source classification.
+              if str(project_manifest) in raw:
+                  need(raw.startswith(str(project_manifest)+":") or raw==str(project_manifest))
+                  return "project:app/src/main/AndroidManifest.xml"
+              # Generated test manifests are part of this exact AGP task.
+              # Restrict to known build/intermediates generated test sources.
+              prefix=str(Path("app/build/intermediates").resolve())+os.sep
+              path=raw.split(":",1)[0]
+              if path.startswith(prefix) and path.endswith("AndroidManifest.xml") and "debugAndroidTest" in path:
+                  rel=Path(path).relative_to(Path(prefix))
+                  need(not any(part in ("..",".") for part in rel.parts))
+                  return "generated:debugAndroidTest"
+              need(False)
+          def provenance(data,expected,pkg):
+              blocks={}
+              active=None
+              report=data.decode("utf-8",errors="strict")
+              need(len(report.splitlines())<=100000)
+              for line in report.splitlines():
+                  top=heading.fullmatch(line)
+                  if top:
+                      tag,name=top.groups()
+                      name=name.replace("${applicationId}",pkg)
+                      identity=(tag,name)
+                      active=identity if identity in expected else None
+                      if active is not None:
+                          need(active not in blocks)
+                          blocks[active]=set()
+                      continue
+                  if active is None: continue
+                  match=operation.fullmatch(line)
+                  if not match and line and not line[0].isspace():
+                      # A top-level entry without a keyed heading terminates
+                      # the prior permission block, e.g. application.
+                      active=None
+                      continue
+                  if match:
+                      op,raw=match.groups()
+                      # Removal/rejection is logged only as provenance, not
+                      # as evidence of an added permission.
+                      if op in ("ADDED","MERGED","IMPLIED","INJECTED"):
+                          blocks[active].add(normalized_source(raw))
+              need(set(blocks)==set(expected))
+              need(all(1<=len(origins)<=16 for origins in blocks.values()))
+              return blocks
+          for role,variant,task,pkg in (
+              ("host","debug","processDebugManifestForPackage",package),
+              ("test","debugAndroidTest","processDebugAndroidTestManifest",package+".test")):
+              path=choose_manifest(variant,task)
+              data=bounded_file(path,1048576)
+              root=ET.fromstring(data)
+              need(root.tag=="manifest" and root.attrib.get("package")==pkg)
+              app=root.find("application")
+              need(app is not None)
+              if role=="host":
+                  need(app.attrib.get(namespace+"name")=="com.shelfpulse.ai.ShelfPulseApplication")
+                  need(root.attrib.get(namespace+"versionCode")==("14" if mode=="keylessui" else "15"))
+                  need(len([x for x in app.findall("activity") if x.attrib.get(namespace+"name")=="com.shelfpulse.ai.ui.MainActivity"])==1)
+                  need(not root.findall("instrumentation"))
+              else:
+                  inst=root.findall("instrumentation")
+                  need(len(inst)==1 and inst[0].attrib.get(namespace+"name")=="androidx.test.runner.AndroidJUnitRunner" and
+                       inst[0].attrib.get(namespace+"targetPackage")==package)
+              tuples=parse_permissions(root)
+              report=bounded_file(choose_report(role),4194304)
+              origins=provenance(report,tuples,pkg)
+              if role=="host":
+                  need(all(tuples.get(k)==v and "project:app/src/main/AndroidManifest.xml" in origins[k] for k,v in declared.items()))
+              rows=[{"tag":tag,"attributes":tuples[(tag,name)],"origins":sorted(origins[(tag,name)])}
+                    for tag,name in sorted(tuples)]
+              evidence={"profile":mode,"role":role,"package":pkg,"manifestSha256":hashlib.sha256(data).hexdigest(),
+                        "permissionTuples":rows}
+              serialized=json.dumps(evidence,sort_keys=True,separators=(",",":"))
+              need(len(serialized)<=32768)
+              print("SHELFPULSE_KEYLESS_UI_MANIFEST_TUPLES "+serialized)
+          PY
+          for mode in keylessui manualui; do
+            if [[ "$mode" == keylessui ]]; then manual=false; downloadable=true; else manual=true; downloadable=false; fi
+            start="$(python -B -c 'import time; print(time.time_ns())')"
+            bash gradlew --no-daemon :app:processDebugManifestForPackage :app:processDebugAndroidTestManifest -PshelfpulseKeylessUiFixture=true -PmodelFree="$manual" -PdownloadableEngine="$downloadable" -PotaUnsigned=true --rerun-tasks --no-build-cache
+            python -B "$RUNNER_TEMP/inspect-keyless-permissions.py" "$mode" "$start"
+            test ! -e app/build/outputs/apk
+            python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
+          done
+          echo SHELFPULSE_KEYLESS_UI_MANIFEST_INSPECTION_ONLY_NO_APK_OR_INSTALL
+      - name: Verify unchanged tracked source, data, model, and OTA
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code
+          git diff --cached --exit-code
+          test -z "$(git status --porcelain --untracked-files=no)"
+          git diff --exit-code 7ee445872a775a129d0647a8288ee01dd795da20 HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml
+          test ! -e app/build/outputs/apk
+          test ! -e app/build/test-results
+          python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
+          echo SHELFPULSE_KEYLESS_UI_MANIFEST_TRACKED_SOURCE_UNCHANGED

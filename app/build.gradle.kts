@@ -8,6 +8,7 @@ plugins {
 
 val shelfPulseRoomMigrationFixture = providers.gradleProperty("shelfpulseRoomMigrationFixture").map { it == "true" }.orElse(false)
 val shelfPulsePairFilesystemFixture = providers.gradleProperty("shelfpulsePairFilesystemFixture").map { it == "true" }.orElse(false)
+val shelfPulseKeylessUiFixture = providers.gradleProperty("shelfpulseKeylessUiFixture").map { it == "true" }.orElse(false)
 val modelFreeBuild = providers.gradleProperty("modelFree").orNull == "true"
 val downloadableEngineBuild = providers.gradleProperty("downloadableEngine").orNull == "true"
 
@@ -31,7 +32,21 @@ require(!shelfPulsePairFilesystemFixture.get() ||
     "Pair filesystem fixture is restricted to exact model-free debug instrumentation assemble tasks"
 }
 
+require(!shelfPulseKeylessUiFixture.get() ||
+    (!shelfPulseRoomMigrationFixture.get() && !shelfPulsePairFilesystemFixture.get() &&
+        modelFreeBuild != downloadableEngineBuild && providers.gradleProperty("otaUnsigned").orNull == "true" &&
+        gradle.startParameter.taskNames in listOf(
+            listOf(":app:assembleDebug", ":app:assembleDebugAndroidTest"),
+            listOf(":app:processDebugManifestForPackage", ":app:processDebugAndroidTestManifest")))) {
+    "Keyless UI fixture requires exact debug assemble or manifest-inspection task pair"
+}
+
 android {
+    if (shelfPulseKeylessUiFixture.get()) {
+        // Use the actual Application, Activity, manifest and UI. Only the
+        // isolated debug ABI, package identity and test source set differ.
+        sourceSets.getByName("androidTest").java.srcDir("src/cloudKeylessUiFixture/java")
+    }
     if (shelfPulsePairFilesystemFixture.get()) {
         sourceSets.getByName("debug").manifest.srcFile("src/cloudPairFilesystemFixture/AndroidManifest.xml")
         sourceSets.getByName("androidTest").java.srcDir("src/cloudPairFilesystemFixture/java")
@@ -63,7 +78,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
-            abiFilters.add(if (shelfPulseRoomMigrationFixture.get() || shelfPulsePairFilesystemFixture.get()) "x86_64" else "arm64-v8a")
+            abiFilters.add(if (shelfPulseRoomMigrationFixture.get() || shelfPulsePairFilesystemFixture.get() || shelfPulseKeylessUiFixture.get()) "x86_64" else "arm64-v8a")
         }
 
         externalNativeBuild {
@@ -97,7 +112,8 @@ android {
             )
         }
         debug {
-            if (shelfPulsePairFilesystemFixture.get()) applicationIdSuffix = ".pairfixture"
+            if (shelfPulseKeylessUiFixture.get()) applicationIdSuffix = if (downloadableEngineBuild) ".keylessui" else ".manualui"
+            else if (shelfPulsePairFilesystemFixture.get()) applicationIdSuffix = ".pairfixture"
             else if (shelfPulseRoomMigrationFixture.get()) applicationIdSuffix = ".emulator"
             isDebuggable = true
         }
@@ -125,7 +141,7 @@ android {
     }
 
     packaging {
-        if (shelfPulseRoomMigrationFixture.get() || shelfPulsePairFilesystemFixture.get()) jniLibs.useLegacyPackaging = true
+        if (shelfPulseRoomMigrationFixture.get() || shelfPulsePairFilesystemFixture.get() || shelfPulseKeylessUiFixture.get()) jniLibs.useLegacyPackaging = true
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -143,6 +159,10 @@ room {
 }
 
 dependencies {
+    if (shelfPulseKeylessUiFixture.get()) {
+        androidTestImplementation("androidx.test.ext:junit:1.2.1")
+        androidTestImplementation("androidx.test:runner:1.6.2")
+    }
     if (shelfPulsePairFilesystemFixture.get()) {
         androidTestImplementation("androidx.test.ext:junit:1.2.1")
         androidTestImplementation("androidx.test:runner:1.6.2")

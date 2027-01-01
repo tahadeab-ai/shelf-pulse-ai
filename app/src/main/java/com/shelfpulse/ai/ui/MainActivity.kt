@@ -58,6 +58,8 @@ import com.shelfpulse.ai.ui.theme.LocalShelfPulseShellDark
 import com.shelfpulse.ai.ui.theme.currentAdaptivePalette
 import com.shelfpulse.ai.ui.components.AppearanceSettingsDialog
 import com.shelfpulse.ai.ui.components.ReportTimeZoneDialog
+import com.shelfpulse.ai.ui.components.ModelDownloadDialog
+import com.shelfpulse.ai.ui.components.modelDownloadEntryVisible
 import com.shelfpulse.ai.data.storage.ReportTimeZoneStorage
 import com.shelfpulse.ai.domain.model.ReportTimeZone
 import java.util.TimeZone
@@ -157,6 +159,14 @@ class MainActivity : AppCompatActivity() {
                 var showUpdates by rememberSaveable { mutableStateOf(false) }
                 var showAppearance by rememberSaveable { mutableStateOf(false) }
                 var showTimeZone by rememberSaveable { mutableStateOf(false) }
+                // Inert UI only: never restore this modal or any download intent.
+                var showModelDownloads by remember { mutableStateOf(false) }
+                val modelDownloadEntry = modelDownloadEntryVisible(modelProfile, selectedTab)
+                val openModelDownloads: () -> Unit = {
+                    if (modelDownloadEntry && !showBackup && !showUpdates && !showAppearance && !showTimeZone) {
+                        showModelDownloads = true
+                    }
+                }
                 val shellDark = LocalShelfPulseShellDark.current
                 val adaptivePalette = currentAdaptivePalette()
                 val barColor = MaterialTheme.colorScheme.background.toArgb()
@@ -198,6 +208,9 @@ class MainActivity : AppCompatActivity() {
                         }
                     },
                     onDismiss = { if (!zoneSaving) { showTimeZone = false; zoneError = false } })
+                if (showModelDownloads && modelDownloadEntry) {
+                    ModelDownloadDialog { showModelDownloads = false }
+                }
                 val updateStatus by app.appUpdater.state.collectAsState()
                 val liveScreenToken = remember { Any() }
                 val engineReady by app.nativeEngine.modelReady.collectAsState()
@@ -389,6 +402,7 @@ class MainActivity : AppCompatActivity() {
                                             Modifier.semantics { contentDescription = accessibleTitle }
                                         } else Modifier,
                                         onClick = {
+                                            showModelDownloads = false
                                             selectedTab = tab
                                             if (tab != NavigationTab.SNAP_VERIFY) photoPicker.invalidateDelivery()
                                             // Reconcile immediately even if a rapid round-trip returns
@@ -434,7 +448,8 @@ class MainActivity : AppCompatActivity() {
                                 selectedTab == NavigationTab.HISTORY -> HistoryScreen(historyViewModel,
                                     onBackup = { showBackup = true }, onUpdates = { showUpdates = true },
                                     onAppearance = { showAppearance = true }, zone = zone,
-                                    onTimeZone = { showTimeZone = true })
+                                    onTimeZone = { showTimeZone = true },
+                                    onModelDownloads = if (modelDownloadEntry) openModelDownloads else null)
                                 modelProfile.manualWorkspace && selectedTab == NavigationTab.SNAP_VERIFY -> SnapVerifyScreen(
                                     snapViewModel,
                                     photoPicker,
@@ -444,8 +459,20 @@ class MainActivity : AppCompatActivity() {
                                 modelProfile.manualWorkspace && selectedTab != NavigationTab.SNAP_VERIFY -> Box(
                                     Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center
                                 ) {
-                                    Text(stringResource(if (modelProfile == ModelBuildProfile.DOWNLOADABLE_ENGINE_DORMANT)
-                                        R.string.downloadable_model_unavailable else R.string.manual_model_unavailable))
+                                    if (modelDownloadEntry) {
+                                        Column(
+                                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontal
+                                        ) {
+                                            Text(stringResource(R.string.downloadable_model_unavailable))
+                                            OutlinedButton(onClick = openModelDownloads) {
+                                                Text(stringResource(R.string.model_download_title))
+                                            }
+                                        }
+                                    } else {
+                                        Text(stringResource(R.string.manual_model_unavailable))
+                                    }
                                 }
                                 retainedReview -> Column(Modifier.fillMaxSize()) {
                                     Row(

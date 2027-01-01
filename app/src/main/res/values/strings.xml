@@ -369,4 +369,7 @@
     <string name="report_timezone_description_compact">Reports only. Original records and JSON stay unchanged.</string>
     <string name="report_timezone_search_compact">Search time zones</string>
     <string name="export_pdf_notes_capacity">The notes cannot fit safely in a PDF report. Export CSV or JSON to keep the full notes. Your inventory remains saved.</string>
+    <string name="model_download_title">Detection models</string>
+    <string name="model_download_no_trust">No verified model source is configured. Manual inventory remains available. AI scanning is unavailable.</string>
+    <string name="model_download_not_enabled">Model downloads are not enabled in this build. Manual inventory remains available. AI scanning is unavailable.</string>
 </resources>

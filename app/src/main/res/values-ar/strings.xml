@@ -370,4 +370,7 @@
     <string name="report_timezone_description_compact">للتقارير فقط. تبقى السجلات الأصلية وJSON كما هي.</string>
     <string name="report_timezone_search_compact">ابحث عن التوقيت</string>
     <string name="export_pdf_notes_capacity">لا يمكن احتواء الملاحظات كاملةً بأمان في تقرير PDF. صدّر CSV أو JSON للحفاظ على النص كاملاً. بيانات الجرد محفوظة.</string>
+    <string name="model_download_title">نماذج الكشف</string>
+    <string name="model_download_no_trust">لم يُضبط مصدر موثوق لنماذج الكشف. يمكنك مواصلة الجرد اليدوي. المسح بالذكاء الاصطناعي غير متاح.</string>
+    <string name="model_download_not_enabled">تنزيل النماذج غير مفعّل في هذا الإصدار. يمكنك مواصلة الجرد اليدوي. المسح بالذكاء الاصطناعي غير متاح.</string>
 </resources>

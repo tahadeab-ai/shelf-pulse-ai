@@ -1,0 +1,320 @@
+package com.shelfpulse.ai.ui
+
+import android.graphics.Rect
+import android.graphics.Bitmap
+import android.content.res.Configuration
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.shelfpulse.ai.BuildConfig
+import com.shelfpulse.ai.R
+import com.shelfpulse.ai.ShelfPulseApplication
+import com.shelfpulse.ai.modeldownload.ModelCatalogContract
+import com.shelfpulse.ai.nativebridge.ModelBuildProfile
+import com.shelfpulse.ai.ui.theme.ShelfPulseThemeMode
+import com.shelfpulse.ai.ui.theme.ShelfPulseThemeStorage
+import kotlinx.coroutines.runBlocking
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
+
+/** Qualification-only real Activity, actual Android accessibility tree, no models or provider hooks. */
+@RunWith(AndroidJUnit4::class)
+class KeylessModelUiDeviceFixtureTest {
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private val target get() = instrumentation.targetContext
+    private val automation get() = instrumentation.uiAutomation
+
+    private fun need(value: Boolean) {
+        if (!value) throw AssertionError("Keyless model UI fixture HOLD")
+    }
+
+    private fun marker(value: String) {
+        instrumentation.sendStatus(2, Bundle().apply { putString("shelfpulse_keyless_ui", value) })
+    }
+
+    private fun modelAbsent() {
+        val app = target.applicationContext as ShelfPulseApplication
+        need(!app.nativeEngine.modelReady.value)
+        for (name in listOf("download_catalog_journal_v1", "downloaded_ncnn_v1", "packaged_ncnn_v1")) {
+            val missing = try {
+                Os.lstat(File(app.filesDir, name).path)
+                false
+            } catch (e: ErrnoException) { e.errno == OsConstants.ENOENT }
+            need(missing)
+        }
+    }
+
+    private fun await(predicate: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 8_000L
+        do {
+            instrumentation.waitForIdleSync()
+            if (predicate()) return
+            SystemClock.sleep(100)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        need(false)
+    }
+
+    // Retain only nodes from the owned active window. Bound traversal and
+    // never inject a coordinate or accept a foreign/system dialog.
+    private fun nodes(): List<AccessibilityNodeInfo> {
+        val root = automation.rootInActiveWindow ?: return emptyList()
+        if (root.packageName?.toString() != target.packageName) return emptyList()
+        val result = mutableListOf<AccessibilityNodeInfo>()
+        val pending = java.util.ArrayDeque<AccessibilityNodeInfo>()
+        pending.add(root)
+        while (pending.isNotEmpty()) {
+            if (result.size + pending.size > 2048) throw AssertionError("Keyless model UI fixture HOLD")
+            val node = pending.removeFirst()
+            if (node.packageName?.toString() != target.packageName || node.windowId != root.windowId) {
+                throw AssertionError("Keyless model UI fixture HOLD")
+            }
+            result.add(node)
+            for (i in 0 until node.childCount) node.getChild(i)?.let(pending::add)
+        }
+        return result
+    }
+
+    private fun matches(node: AccessibilityNodeInfo, text: String): Boolean =
+        node.text?.toString() == text || node.contentDescription?.toString() == text
+
+    private fun visible(node: AccessibilityNodeInfo): Boolean =
+        node.isVisibleToUser && Rect().also(node::getBoundsInScreen).let { it.width() > 0 && it.height() > 0 }
+
+    private fun shown(text: String): Boolean = nodes().any { matches(it, text) && visible(it) }
+
+    private fun click(text: String, scrollHistory: Boolean = false, forbidden: String? = null) {
+        var clicked = false
+        repeat(if (scrollHistory) 8 else 1) {
+            if (clicked) return
+            val deadline = SystemClock.elapsedRealtime() + 2_000L
+            do {
+                val all = nodes()
+                if (forbidden != null) need(all.none { matches(it, forbidden) && visible(it) })
+                val matching = all.filter { matches(it, text) && visible(it) }
+                val actions = matching.mapNotNull { item ->
+                    var node: AccessibilityNodeInfo? = item
+                    var result: AccessibilityNodeInfo? = null
+                    var depth = 0
+                    while (node != null && depth++ < 5) {
+                        val candidate = node
+                        if (candidate.packageName?.toString() != target.packageName ||
+                            candidate.windowId != item.windowId) break
+                        if (candidate.isClickable && candidate.isEnabled && visible(candidate)) {
+                            result = candidate
+                            break
+                        }
+                        node = candidate.parent
+                    }
+                    result
+                }.distinct()
+                if (actions.size == 1) {
+                    need(actions.single().performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                    clicked = true
+                    return
+                }
+                if (actions.size > 1) need(false)
+                SystemClock.sleep(100)
+            } while (SystemClock.elapsedRealtime() < deadline)
+            if (scrollHistory) {
+                val scroll = nodes().filter { visible(it) && it.isScrollable &&
+                    it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD } }
+                need(scroll.size == 1)
+                need(scroll.single().performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))
+                instrumentation.waitForIdleSync()
+            }
+        }
+        need(clicked)
+    }
+
+    private fun selected(text: String): Boolean = nodes().any { item ->
+        if (!matches(item, text) || !visible(item)) false else {
+            var node: AccessibilityNodeInfo? = item
+            var result = false
+            var depth = 0
+            while (node != null && depth++ < 5) {
+                val candidate = node
+                if (candidate.windowId != item.windowId || candidate.packageName?.toString() != target.packageName) break
+                if (candidate.isSelected && visible(candidate)) { result = true; break }
+                node = candidate.parent
+            }
+            result
+        }
+    }
+
+    /** A screenshot is test evidence only, after exact owned dialog proof. */
+    private fun capture(locale: String, theme: String, message: String, close: String) {
+        need(shown(message) && shown(close))
+        val output = File(target.cacheDir, "keyless-ui-$locale-$theme.png")
+        val bitmap = automation.takeScreenshot() ?: throw AssertionError("Keyless model UI fixture HOLD")
+        try {
+            need(bitmap.width in 300..3000 && bitmap.height in 300..3000)
+            Files.newOutputStream(output.toPath(), StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE).use { need(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally { bitmap.recycle() }
+        need(output.length() in 1..8_388_608L)
+    }
+
+    private fun pressBack() {
+        need(nodes().isNotEmpty())
+        need(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+        instrumentation.waitForIdleSync()
+    }
+
+    @Test
+    fun actualKeylessModelUi() {
+        val args = InstrumentationRegistry.getArguments()
+        val locale = args.getString("fixture_locale") ?: ""
+        val theme = args.getString("fixture_theme") ?: ""
+        val downloadable = BuildConfig.DOWNLOADABLE_ENGINE
+        need(Build.VERSION.SDK_INT == 31 && Build.SUPPORTED_ABIS.firstOrNull() == "x86_64")
+        need(locale in setOf("en", "ar") && theme in setOf("light", "dark"))
+        need(target.packageName == if (downloadable) "com.shelfpulse.ai.keylessui" else "com.shelfpulse.ai.manualui")
+        need(BuildConfig.MODEL_FREE != downloadable && !ModelCatalogContract.trustConfigured())
+        val expectedProfile = if (downloadable) ModelBuildProfile.DOWNLOADABLE_ENGINE_DORMANT else ModelBuildProfile.MANUAL_ONLY
+        need(ModelBuildProfile.current == expectedProfile && expectedProfile.manualWorkspace)
+        modelAbsent()
+        marker("admission_pass")
+        val mode = if (theme == "light") ShelfPulseThemeMode.LIGHT else ShelfPulseThemeMode.DARK
+        val storage = ShelfPulseThemeStorage(target)
+        need(runBlocking { storage.save(mode) } && storage.read() == mode)
+        instrumentation.runOnMainSync {
+            AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(locale))
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            await {
+                var actual = ""
+                scenario.onActivity { actual = it.resources.configuration.locales[0].language }
+                actual == locale
+            }
+            scenario.onActivity {
+                need(it.resources.configuration.screenWidthDp in 320..420)
+                need(kotlin.math.abs(it.resources.configuration.fontScale - 2f) < 0.1f)
+            }
+            fun label(res: Int): String {
+                var value = ""
+                scenario.onActivity { value = it.getString(res) }
+                need(value.isNotEmpty())
+                return value
+            }
+            val title = label(R.string.model_download_title)
+            val noTrust = label(R.string.model_download_no_trust)
+            val close = label(R.string.btn_close)
+            val import = label(R.string.btn_import_photo)
+            val update = label(R.string.ota_title)
+            val unavailable = label(if (downloadable) R.string.downloadable_model_unavailable else R.string.manual_model_unavailable)
+            await { shown(import) }
+            need(!shown(title) && !shown(noTrust))
+            marker("manual_snap_import_pass")
+            fun tab(res: Int) { val name = label(res); click(name); await { selected(name) } }
+            fun open() {
+                click(title, scrollHistory = true)
+                await { shown(noTrust) && shown(close) }
+                modelAbsent()
+            }
+            fun closeButton() {
+                click(close)
+                await { !shown(noTrust) }
+            }
+            tab(R.string.tab_history)
+            if (downloadable) {
+                open()
+                capture(locale, theme, noTrust, close)
+                marker("history_screenshot_pass")
+                closeButton()
+                await { selected(label(R.string.tab_history)) }
+                marker("history_close_pass")
+                open()
+                pressBack()
+                await { !shown(noTrust) && selected(label(R.string.tab_history)) }
+                marker("history_back_pass")
+            } else {
+                // The independently present OTA button follows the proposed
+                // model-entry position. Reaching it proves the intervening
+                // utility row does not expose the new entry in manual mode.
+                val otaDescription = label(R.string.ota_description)
+                val otaAutoCheck = label(R.string.ota_auto_check)
+                click(update, scrollHistory = true, forbidden = title)
+                await {
+                    val owned = nodes()
+                    owned.count { visible(it) && matches(it, otaDescription) } == 1 &&
+                        owned.count { visible(it) && matches(it, otaAutoCheck) } == 1 &&
+                        owned.none { visible(it) && (matches(it, title) || matches(it, noTrust)) }
+                }
+                pressBack()
+                await {
+                    selected(label(R.string.tab_history)) && !shown(otaDescription) &&
+                        !shown(otaAutoCheck) && !shown(title) && !shown(noTrust)
+                }
+                modelAbsent()
+                marker("manual_history_entry_absent_pass")
+            }
+            tab(R.string.tab_live_scan)
+            await { shown(unavailable) }
+            if (downloadable) {
+                open()
+                // Actual Activity recreation must not restore modal or intent.
+                scenario.recreate()
+                await { shown(unavailable) && shown(title) && !shown(noTrust) && selected(label(R.string.tab_live_scan)) }
+                modelAbsent()
+                marker("live_recreate_inert_pass")
+                open()
+                // Manifest handles orientation changes in-place. The dialog
+                // may remain visible, but no operation or state is replayed.
+                need(automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90))
+                try {
+                    await {
+                        var orientation = 0
+                        scenario.onActivity { orientation = it.resources.configuration.orientation }
+                        orientation == Configuration.ORIENTATION_LANDSCAPE
+                    }
+                    modelAbsent()
+                    if (shown(noTrust)) pressBack()
+                    await { !shown(noTrust) && selected(label(R.string.tab_live_scan)) }
+                } finally {
+                    need(automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_0))
+                }
+                await {
+                    var orientation = 0
+                    scenario.onActivity { orientation = it.resources.configuration.orientation }
+                    orientation == Configuration.ORIENTATION_PORTRAIT
+                }
+                await { shown(unavailable) && shown(title) && !shown(noTrust) && selected(label(R.string.tab_live_scan)) }
+                modelAbsent()
+                marker("live_rotation_no_replay_pass")
+            } else {
+                need(!shown(title))
+                marker("manual_live_unavailable_pass")
+            }
+            tab(R.string.tab_video_audit)
+            await { shown(unavailable) }
+            if (downloadable) {
+                open()
+                pressBack()
+                await { shown(unavailable) && shown(title) && !shown(noTrust) && selected(label(R.string.tab_video_audit)) }
+                marker("video_back_same_tab_pass")
+            } else {
+                need(!shown(title))
+                marker("manual_video_unavailable_pass")
+            }
+            tab(R.string.tab_snap_verify)
+            await { shown(import) }
+            need(!shown(title) && !shown(noTrust))
+            modelAbsent()
+            marker("manual_snap_return_pass")
+        }
+        modelAbsent()
+        marker("no_model_dirs_or_activation_pass")
+    }
+}
