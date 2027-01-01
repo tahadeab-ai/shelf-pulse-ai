@@ -3,6 +3,9 @@ package com.shelfpulse.ai.modeldownload
 import android.app.Application
 import android.os.Build
 import android.os.Bundle
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructStat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.shelfpulse.ai.BuildConfig
@@ -134,5 +137,128 @@ class DownloadedPairFilesystemDeviceFixtureTest {
             marker("hold_$phase")
             throw AssertionError("ShelfPulse API31 filesystem fixture HOLD: $phase")
         }
+    }
+
+    // Diagnostic lane only. Record every independent primitive on the same
+    // new disposable private files, including precise blocked prerequisites.
+    // Any original predicate (or candidate Os predicate) that fails is HOLD.
+    // Never invoke the pair/journal store or select a production fallback.
+    @Test fun actualApi31MetadataPrimitiveDiagnostics() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val context = inst.targetContext
+        need(Build.VERSION.SDK_INT == 31 && context.packageName == "com.shelfpulse.ai.pairfixture")
+        need(context.applicationContext.javaClass == Application::class.java)
+        need(BuildConfig.MODEL_FREE && !BuildConfig.DOWNLOADABLE_ENGINE)
+        need(absent(context.filesDir.toPath().resolve("downloaded_ncnn_v1")))
+        val parent = context.cacheDir.toPath().toRealPath()
+        val base = Files.createDirectory(parent.resolve("pair-metadata-diagnostic"))
+        marker("diag_admission_pass")
+        var all = true
+        fun probe(name: String, prerequisite: Boolean = true, block: () -> Unit): Boolean {
+            if (!prerequisite) {
+                all = false
+                marker("diag_${name}_blocked")
+                return false
+            }
+            val ok = try { block(); true } catch (_: Exception) { false }
+            if (!ok) all = false
+            marker("diag_${name}_${if (ok) "pass" else "hold"}")
+            return ok
+        }
+        fun same(a: StructStat, b: StructStat) =
+            a.st_dev == b.st_dev && a.st_ino == b.st_ino
+        fun basic(path: Path) =
+            Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        val dirCanonical = probe("dir_canonical") { need(base.toRealPath() == base) }
+        var dirAttrs: BasicFileAttributes? = null
+        val dirBasic = probe("jdk_dir_basic", dirCanonical) {
+            dirAttrs = basic(base)
+            need(requireNotNull(dirAttrs).isDirectory)
+        }
+        probe("jdk_dir_key", dirBasic) {
+            val firstKey = requireNotNull(requireNotNull(dirAttrs).fileKey())
+            need(firstKey == requireNotNull(basic(base).fileKey()))
+        }
+        var dirStat: StructStat? = null
+        val osDir = probe("os_dir_stat", dirCanonical) {
+            dirStat = Os.lstat(base.toString())
+            val a = requireNotNull(dirStat)
+            need(OsConstants.S_ISDIR(a.st_mode) && a.st_ino != 0L && a.st_nlink > 0L)
+            need(same(a, Os.lstat(base.toString())))
+        }
+        val first = base.resolve("probe-original")
+        val bytes = byteArrayOf(4,5)
+        val created = probe("file_create", dirCanonical && osDir) {
+            need(absent(first))
+            need(same(requireNotNull(dirStat), Os.lstat(base.toString())))
+            Files.write(first, bytes, StandardOpenOption.CREATE_NEW)
+        }
+        val fileCanonical = probe("file_canonical", created) { need(first.toRealPath() == first) }
+        var fileAttrs: BasicFileAttributes? = null
+        val fileBasic = probe("jdk_file_basic", fileCanonical) {
+            fileAttrs = basic(first)
+            need(requireNotNull(fileAttrs).isRegularFile)
+        }
+        val fileKey = probe("jdk_file_key", fileBasic) {
+            val a = requireNotNull(requireNotNull(fileAttrs).fileKey())
+            need(a == requireNotNull(basic(first).fileKey()))
+        }
+        probe("jdk_file_nlink_one", fileCanonical) { need(links(first) == 1L) }
+        var fileStat: StructStat? = null
+        val osFile = probe("os_file_stat", fileCanonical) {
+            fileStat = Os.lstat(first.toString())
+            val a = requireNotNull(fileStat)
+            need(OsConstants.S_ISREG(a.st_mode) && a.st_ino != 0L)
+            need(a.st_dev == requireNotNull(dirStat).st_dev)
+            need(same(a, Os.lstat(first.toString())))
+        }
+        val osSingle = probe("os_file_nlink_one", osFile) {
+            need(requireNotNull(fileStat).st_nlink == 1L)
+            need(Os.lstat(first.toString()).st_nlink == 1L)
+        }
+        val hard = base.resolve("probe-hard")
+        // JDK hardlink operation only on the fresh owned synthetic file. A
+        // failed JDK metadata probe does not authorize any production use.
+        val linked = probe("jdk_hard_create", fileCanonical && osSingle && osDir) {
+            need(absent(hard) && base.toRealPath() == base && first.toRealPath() == first)
+            val d = Os.lstat(base.toString())
+            val a = Os.lstat(first.toString())
+            need(OsConstants.S_ISDIR(d.st_mode) && same(requireNotNull(dirStat), d))
+            need(OsConstants.S_ISREG(a.st_mode) && same(requireNotNull(fileStat), a) && a.st_nlink == 1L)
+            need(Files.readAllBytes(first).contentEquals(bytes))
+            Files.createLink(hard, first)
+        }
+        val hardCanonical = probe("hard_canonical", linked) { need(hard.toRealPath() == hard) }
+        var hardAttrs: BasicFileAttributes? = null
+        val hardBasic = probe("jdk_hard_basic", hardCanonical) {
+            hardAttrs = basic(hard)
+            need(requireNotNull(hardAttrs).isRegularFile)
+        }
+        probe("jdk_hard_key_shared", hardBasic && fileKey) {
+            val a = requireNotNull(requireNotNull(fileAttrs).fileKey())
+            need(a == requireNotNull(requireNotNull(hardAttrs).fileKey()) &&
+                a == requireNotNull(basic(first).fileKey()))
+        }
+        probe("jdk_hard_nlink_two", hardCanonical) { need(links(first) == 2L && links(hard) == 2L) }
+        var hardStat: StructStat? = null
+        val osHard = probe("os_hard_stat_shared", hardCanonical && osFile) {
+            hardStat = Os.lstat(hard.toString())
+            val a = requireNotNull(hardStat)
+            val original = Os.lstat(first.toString())
+            need(OsConstants.S_ISREG(a.st_mode) && OsConstants.S_ISREG(original.st_mode))
+            need(same(requireNotNull(fileStat), original) && same(original, a))
+        }
+        probe("os_hard_nlink_two", osHard) {
+            need(requireNotNull(hardStat).st_nlink == 2L && Os.lstat(first.toString()).st_nlink == 2L)
+        }
+        probe("original_bytes", fileCanonical) { need(Files.readAllBytes(first).contentEquals(bytes)) }
+        probe("hard_bytes", hardCanonical) { need(Files.readAllBytes(hard).contentEquals(bytes)) }
+        probe("retained_dir_identity", osDir) {
+            need(base.toRealPath() == base && same(requireNotNull(dirStat), Os.lstat(base.toString())))
+            need(absent(context.filesDir.toPath().resolve("downloaded_ncnn_v1")))
+            need(absent(base.resolve("fixture_downloaded_ncnn_v1")))
+        }
+        marker(if (all) "diag_all_predicates_pass_no_activation" else "diag_hold_no_activation")
+        if (!all) throw AssertionError("ShelfPulse API31 metadata diagnostic HOLD")
     }
 }

@@ -1,17 +1,17 @@
-name: ShelfPulse API31 pair filesystem native-only qualification
+name: ShelfPulse API31 metadata primitive diagnostic only
 on:
   push:
-    branches: ['qual/downloadable-pair-api31-36e41349-native-v1']
+    branches: ['qual/api31-metadata-diag-9181f85a-v1']
     paths: ['.github/workflows/android-downloadable-pair-qualification.yml']
 permissions:
   contents: read
 jobs:
   qualify:
-    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/downloadable-pair-api31-36e41349-native-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/api31-metadata-diag-9181f85a-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     concurrency:
-      group: shelfpulse-pair-api31-36e41349-native-v1
+      group: shelfpulse-api31-metadata-diag-9181f85a-v1
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -30,19 +30,19 @@ jobs:
               return subprocess.check_output(["git", *args], text=True).strip()
           def need(ok):
               if not ok: raise ValueError("Exact pair qualification source differs")
-          base = "36e4134985eeadc829d9b871d4e56838780ba5ef"
+          base = "9181f85ad83a1c688333455b3820c9a9a0a63bdd"
           head = git("rev-parse","HEAD")
           need(head == os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD") == f"{head} {base}")
           event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-          need(os.environ["GITHUB_REF"]=="refs/heads/qual/downloadable-pair-api31-36e41349-native-v1" and os.environ["GITHUB_EVENT_NAME"]=="push" and os.environ["GITHUB_RUN_ATTEMPT"]=="1" and os.environ["GITHUB_WORKFLOW_SHA"]==head and os.environ["GITHUB_WORKFLOW_REF"]=="tahadeab-ai/shelf-pulse-ai/.github/workflows/android-downloadable-pair-qualification.yml@refs/heads/qual/downloadable-pair-api31-36e41349-native-v1")
+          need(os.environ["GITHUB_REF"]=="refs/heads/qual/api31-metadata-diag-9181f85a-v1" and os.environ["GITHUB_EVENT_NAME"]=="push" and os.environ["GITHUB_RUN_ATTEMPT"]=="1" and os.environ["GITHUB_WORKFLOW_SHA"]==head and os.environ["GITHUB_WORKFLOW_REF"]=="tahadeab-ai/shelf-pulse-ai/.github/workflows/android-downloadable-pair-qualification.yml@refs/heads/qual/api31-metadata-diag-9181f85a-v1")
           need(event.get("before")=="0"*40 and event.get("after")==head and event.get("ref")==os.environ["GITHUB_REF"] and event.get("created") is True and event.get("deleted") is False)
-          allowed = {".github/workflows/android-downloadable-pair-qualification.yml":"M"}
+          allowed = {".github/workflows/android-downloadable-pair-qualification.yml":"M","app/src/cloudPairFilesystemFixture/java/com/shelfpulse/ai/modeldownload/DownloadedPairFilesystemDeviceFixtureTest.kt":"M"}
           need(sorted(git("diff","--name-status","--no-renames",base,"HEAD").splitlines()) ==
                sorted(f"{status}\t{path}" for path,status in allowed.items()))
           need(git("rev-parse",base+":app/build.gradle.kts") == "e0c83c3a56d6aaa99fb782e456a7ec9f0c1aa670")
-          preimages = {".github/workflows/android-downloadable-pair-qualification.yml":"438cc4bcfe765385a0b4d5c16a571178947c7184"}
+          preimages = {".github/workflows/android-downloadable-pair-qualification.yml":"878624aeb5d6cf0a05fbe2d0e2b9963cd4a8edc3","app/src/cloudPairFilesystemFixture/java/com/shelfpulse/ai/modeldownload/DownloadedPairFilesystemDeviceFixtureTest.kt":"78032aa2048683c84c97a7e87b5477dfb1899803"}
           for path,digest in preimages.items(): need(git("rev-parse",base+":"+path)==digest)
-          pins = {"app/src/main/java/com/shelfpulse/ai/modeldownload/ModelCatalogTransport.kt":"b4657faae250daf4938194b745c79fb90598f890","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelTransferOwner.kt":"13602ec234ecc1ebcea500ce5eb2b81a64821d0d","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelCatalogTransportTest.kt":"3a33ab6c1b4b49b5602b61a94cd71e79ddb4fe22","app/src/main/java/com/shelfpulse/ai/modeldownload/DownloadedPairStore.kt":"964810aad85fc8595c9aca09f0ffbf8e35a8a575","app/src/test/java/com/shelfpulse/ai/modeldownload/DownloadedPairStoreTest.kt":"8d6607371fc4aa5bdf0a5f45d17e9c227302689c","app/build.gradle.kts":"e0c83c3a56d6aaa99fb782e456a7ec9f0c1aa670","app/src/cloudPairFilesystemFixture/AndroidManifest.xml":"79debb9668944573eec8c6c4b46de861a0adedfc","app/src/cloudPairFilesystemFixture/java/com/shelfpulse/ai/modeldownload/DownloadedPairFilesystemDeviceFixtureTest.kt":"78032aa2048683c84c97a7e87b5477dfb1899803","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelCatalogContract.kt":"43abee96a3b5a63f586d46c58c5aa4e409560d30","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelCatalogContractTest.kt":"b0132325602423ac716e4373ef5b9324c096594b","app/src/main/AndroidManifest.xml":"815ea7658dac11cd708e9805340a3399cc9203f2","app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt":"0b87c109c0a2e5e1dda4aa699991365241bb256a","app/src/main/cpp/CMakeLists.txt":"3ae9ca6f2d80843220c5050a527b246c4ddcab52","gradle/libs.versions.toml":"534e620165115c033803a7cf0c8df03364daa68a","gradle/wrapper/gradle-wrapper.properties":"09523c0e5490700d1a647ecf95309b5f7f9a8199","scripts/fetch_native_deps.sh":"d70d27f0ec7a1d0f39fd8039df650d172a994d3e","app/src/cloudPairFilesystemFixture/AndroidTestManifest.xml":"e1d2105268ba99a0572c87ec47547e8eff0e64e5","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelDownloadJournal.kt":"22bd0ebb24d77e0c5fab0e332d0ad3db72960a3c","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelDownloadJournalTest.kt":"161505d97baa45898f242a8ddc60af9e3ead3336"}
+          pins = {"app/src/main/java/com/shelfpulse/ai/modeldownload/ModelCatalogTransport.kt":"b4657faae250daf4938194b745c79fb90598f890","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelTransferOwner.kt":"13602ec234ecc1ebcea500ce5eb2b81a64821d0d","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelCatalogTransportTest.kt":"3a33ab6c1b4b49b5602b61a94cd71e79ddb4fe22","app/src/main/java/com/shelfpulse/ai/modeldownload/DownloadedPairStore.kt":"964810aad85fc8595c9aca09f0ffbf8e35a8a575","app/src/test/java/com/shelfpulse/ai/modeldownload/DownloadedPairStoreTest.kt":"8d6607371fc4aa5bdf0a5f45d17e9c227302689c","app/build.gradle.kts":"e0c83c3a56d6aaa99fb782e456a7ec9f0c1aa670","app/src/cloudPairFilesystemFixture/AndroidManifest.xml":"79debb9668944573eec8c6c4b46de861a0adedfc","app/src/cloudPairFilesystemFixture/java/com/shelfpulse/ai/modeldownload/DownloadedPairFilesystemDeviceFixtureTest.kt":"cb92129d4e89eb2dd2a383c32a647457c6782f12","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelCatalogContract.kt":"43abee96a3b5a63f586d46c58c5aa4e409560d30","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelCatalogContractTest.kt":"b0132325602423ac716e4373ef5b9324c096594b","app/src/main/AndroidManifest.xml":"815ea7658dac11cd708e9805340a3399cc9203f2","app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt":"0b87c109c0a2e5e1dda4aa699991365241bb256a","app/src/main/cpp/CMakeLists.txt":"3ae9ca6f2d80843220c5050a527b246c4ddcab52","gradle/libs.versions.toml":"534e620165115c033803a7cf0c8df03364daa68a","gradle/wrapper/gradle-wrapper.properties":"09523c0e5490700d1a647ecf95309b5f7f9a8199","scripts/fetch_native_deps.sh":"d70d27f0ec7a1d0f39fd8039df650d172a994d3e","app/src/cloudPairFilesystemFixture/AndroidTestManifest.xml":"e1d2105268ba99a0572c87ec47547e8eff0e64e5","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelDownloadJournal.kt":"22bd0ebb24d77e0c5fab0e332d0ad3db72960a3c","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelDownloadJournalTest.kt":"161505d97baa45898f242a8ddc60af9e3ead3336"}
           for path,digest in pins.items():
               need(git("rev-parse", "HEAD:"+path) == digest and git("hash-object",path) == digest)
           need(not git("status","--porcelain"))
@@ -99,8 +99,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
           cache-disabled: true
-      # Fresh exact 26 JVM methods already passed on direct parent 36e41349,
-      # run 53097492246. Only the native setup/fixture was not reached.
+      # Exact 26 JVM methods passed on 36e41349, run 53097492246.
+      # Direct parent 9181f85a reached the original API31 aggregate HOLD.
+      # This lane diagnoses individual metadata primitives only.
       - name: Prepare native SDKs and fresh owned API31 emulator
         shell: bash
         run: |
@@ -205,7 +206,7 @@ jobs:
               out.write("SHELFPULSE_PAIR_HOST_SHA256="+hashes[0]+"\nSHELFPULSE_PAIR_TEST_SHA256="+hashes[1]+"\n")
           print("SHELFPULSE_PAIR_ISOLATED_SIGNED_APKS_NO_PERMISSIONS_PLAIN_APP_PASS")
           PY
-      - name: Actual offline API31 filesystem fixture only, no model/native activation
+      - name: Actual offline API31 metadata primitive diagnostic only, no pair or activation
         shell: bash
         run: |
           set -euo pipefail
@@ -530,7 +531,7 @@ jobs:
             # the post-run parser. No raw output reaches public logs.
             ulimit -f 64 || exit 125
             exec timeout 180 "$adb_bin" -s "$serial" shell am instrument -w -r \
-              -e class 'com.shelfpulse.ai.modeldownload.DownloadedPairFilesystemDeviceFixtureTest#actualApi31MetadataAndSyntheticPairNoReplacement' \
+              -e class 'com.shelfpulse.ai.modeldownload.DownloadedPairFilesystemDeviceFixtureTest#actualApi31MetadataPrimitiveDiagnostics' \
               "$instrumentation"
           ) </dev/null >"$report" 2>"$errors"
           status=$?
@@ -546,49 +547,118 @@ jobs:
           python -B - "$report" "$errors" "$status" <<'PY'
           import sys,re,stat
           from pathlib import Path
-          expected=["api31_isolated_plain_application","api31_filekey_and_single_multilink","api31_directory_force",
-                    "api31_same_parent_no_replacement","api31_exact_synthetic_pair_promoted",
-                    "api31_exact_reuse_conflict_legacy_preserved","api31_fixture_pass_retained_no_activation"]
-          holds={"hold_"+x for x in ("admission","filekey_nlink","directory_force","same_parent_no_replacement","synthetic_pair","reuse_conflict")}
+          probes=["dir_canonical","jdk_dir_basic","jdk_dir_key","os_dir_stat","file_create","file_canonical","jdk_file_basic","jdk_file_key","jdk_file_nlink_one","os_file_stat","os_file_nlink_one","jdk_hard_create","hard_canonical","jdk_hard_basic","jdk_hard_key_shared","jdk_hard_nlink_two","os_hard_stat_shared","os_hard_nlink_two","original_bytes","hard_bytes","retained_dir_identity"]
+          def reject(reason):
+              # Only fixed internal category strings reach logs.
+              print("SHELFPULSE_PAIR_METADATA_RECEIPT_UNQUALIFIED_"+reason)
+              raise ValueError("API31 metadata diagnostic receipt not qualified")
           def bounded(path):
               p=Path(path)
               st=p.lstat()
-              if not stat.S_ISREG(st.st_mode) or st.st_size>65536: raise ValueError("Pair fixture report bound")
+              if not stat.S_ISREG(st.st_mode) or st.st_size>65536: reject("BOUND")
               with p.open("rb") as fp: data=fp.read(65537)
-              if len(data)>65536: raise ValueError("Pair fixture report bound")
+              if len(data)>65536: reject("BOUND")
               return data
           data,stderr=bounded(sys.argv[1]),bounded(sys.argv[2])
-          lines=[row.removesuffix("\r") for row in data.decode("utf-8",errors="strict").split("\n")]
-          if any("\r" in row for row in lines): raise ValueError("Embedded CR in pair fixture report")
-          prefix="INSTRUMENTATION_STATUS: shelfpulse_pair_fs="
-          marks=[x.removeprefix(prefix) for x in lines if x.startswith(prefix)]
-          if any(x not in set(expected)|holds for x in marks): raise ValueError("Unexpected pair fixture marker")
-          for x in marks: print("SHELFPULSE_PAIR_FS_"+x)
-          klass="com.shelfpulse.ai.modeldownload.DownloadedPairFilesystemDeviceFixtureTest"
-          test="actualApi31MetadataAndSyntheticPairNoReplacement"
-          status_rows=[row for row in lines if row.startswith("INSTRUMENTATION_STATUS_CODE: ")]
-          # Every marker must belong to its own status-2 group in exact
-          # order, separated from start/finish status groups.
+          try: lines=[row.removesuffix("\r") for row in data.decode("utf-8",errors="strict").split("\n")]
+          except UnicodeError: reject("UTF8")
+          if any("\r" in row for row in lines): reject("EMBEDDED_CR")
+          # Parse the reserved protocol as an ordered state machine. Unknown,
+          # malformed, or duplicate keys cannot disappear into ignored text.
+          status_prefix="INSTRUMENTATION_STATUS: "
+          code_prefix="INSTRUMENTATION_STATUS_CODE: "
+          result_prefix="INSTRUMENTATION_RESULT: "
+          terminal_prefix="INSTRUMENTATION_CODE: "
+          allowed_status={"class","test","numtests","current","id","stream","stack","shelfpulse_pair_fs"}
           grouped=[]
-          group=[]
+          group={}
+          result_lines=[]
+          result_seen=False
+          terminal_seen=False
+          continuing=None
           for row in lines:
-              if row.startswith("INSTRUMENTATION_STATUS: "): group.append(row)
-              if row.startswith("INSTRUMENTATION_STATUS_CODE: "):
-                  grouped.append((row,[x.removeprefix(prefix) for x in group if x.startswith(prefix)],
-                                  [x.removeprefix("INSTRUMENTATION_STATUS: class=") for x in group if x.startswith("INSTRUMENTATION_STATUS: class=")],
-                                  [x.removeprefix("INSTRUMENTATION_STATUS: test=") for x in group if x.startswith("INSTRUMENTATION_STATUS: test=")],
-                                  [x.removeprefix("INSTRUMENTATION_STATUS: numtests=") for x in group if x.startswith("INSTRUMENTATION_STATUS: numtests=")]))
-                  group=[]
-          codes=["INSTRUMENTATION_STATUS_CODE: 1"]+["INSTRUMENTATION_STATUS_CODE: 2"]*7+["INSTRUMENTATION_STATUS_CODE: 0"]
-          expected_groups=[(codes[0],[],[klass],[test],["1"])]+[(codes[1],[x],[],[],[]) for x in expected]+[(codes[-1],[],[klass],[test],["1"])]
-          if (sys.argv[3]!="0" or stderr or not data.endswith(b"\n") or marks!=expected or status_rows!=codes or
-              grouped!=expected_groups or group or lines.count("OK (1 test)")!=1 or
-              [x for x in lines if x.startswith("INSTRUMENTATION_CODE: ")]!=["INSTRUMENTATION_CODE: -1"] or
-              [x for x in lines if x.startswith("INSTRUMENTATION_STATUS: class=")]!=["INSTRUMENTATION_STATUS: class="+klass]*2 or
-              [x for x in lines if x.startswith("INSTRUMENTATION_STATUS: test=")]!=["INSTRUMENTATION_STATUS: test="+test]*2 or
-              any(re.search(r"FAILURES!!!|INSTRUMENTATION_FAILED|Short Msg:|INSTRUMENTATION_ABORTED|INSTRUMENTATION_STATUS: stack=|INSTRUMENTATION_RESULT: shortMsg=",x) for x in lines)):
-              raise ValueError("Pair API31 filesystem HOLD; no fallback or activation")
-          print("SHELFPULSE_PAIR_API31_EXACT_ONE_TEST_PASS")
+              if row.startswith(status_prefix):
+                  if result_seen or terminal_seen: reject("STATUS_AFTER_RESULT")
+                  field=row.removeprefix(status_prefix)
+                  key,sep,value=field.partition("=")
+                  if not sep or key not in allowed_status or key in group: reject("STATUS_FIELDS")
+                  group[key]=value
+                  continuing=key if key in ("stream","stack") else None
+              elif row.startswith(code_prefix):
+                  if result_seen or terminal_seen or not group: reject("STATUS_PHASE")
+                  code=row.removeprefix(code_prefix)
+                  if code not in ("1","2","0","-2"): reject("STATUS_CODES")
+                  grouped.append((code,group))
+                  group={}
+                  continuing=None
+              elif row.startswith(result_prefix):
+                  if result_seen or terminal_seen or group or not grouped or grouped[-1][0] not in ("0","-2"):
+                      reject("RESULT_PHASE")
+                  field=row.removeprefix(result_prefix)
+                  key,sep,value=field.partition("=")
+                  if not sep or key!="stream": reject("RESULT_FIELDS")
+                  result_seen=True
+                  result_lines.append(value)
+                  continuing="result"
+              elif row.startswith(terminal_prefix):
+                  if terminal_seen or not result_seen or group or row!=terminal_prefix+"-1":
+                      reject("TERMINAL_PROTOCOL")
+                  terminal_seen=True
+                  continuing=None
+              elif row.lstrip().startswith("INSTRUMENTATION_"):
+                  reject("RESERVED_PROTOCOL")
+              elif continuing=="result":
+                  result_lines.append(row)
+              elif continuing in ("stream","stack"):
+                  # Stack/stream continuation stays private; never emit it.
+                  pass
+              elif row.strip():
+                  reject("UNATTRIBUTED_TEXT")
+          if group or not result_seen or not terminal_seen: reject("INCOMPLETE_PROTOCOL")
+          if sys.argv[3]!="0" or stderr or not data.endswith(b"\n"):
+              reject("INSTRUMENTATION_TERMINAL")
+          if any(re.search(r"INSTRUMENTATION_FAILED|Short Msg:|INSTRUMENTATION_ABORTED",row) for row in result_lines):
+              reject("INSTRUMENTATION_ABORT")
+          if len(grouped)!=len(probes)+4: reject("STATUS_COUNT")
+          marks=[]
+          for code,fields in grouped[1:-1]:
+              if code!="2" or set(fields)!={"shelfpulse_pair_fs"}: reject("MARKER_GROUP")
+              marks.append(fields["shelfpulse_pair_fs"])
+          if len(marks)!=len(probes)+2 or marks[0]!="diag_admission_pass": reject("MARKER_COUNT")
+          outcomes=[]
+          for probe,mark in zip(probes,marks[1:-1]):
+              options={f"diag_{probe}_{outcome}":outcome for outcome in ("pass","hold","blocked")}
+              if mark not in options: reject("MARKER_ORDER")
+              outcomes.append(options[mark])
+          held=any(x!="pass" for x in outcomes)
+          if marks[-1]!=("diag_hold_no_activation" if held else "diag_all_predicates_pass_no_activation"):
+              reject("TERMINAL_MARKER")
+          klass="com.shelfpulse.ai.modeldownload.DownloadedPairFilesystemDeviceFixtureTest"
+          test="actualApi31MetadataPrimitiveDiagnostics"
+          if grouped[0][0]!="1" or grouped[-1][0]!=("-2" if held else "0"): reject("STATUS_CODES")
+          for i in (0,len(grouped)-1):
+              fields=grouped[i][1]
+              if (fields.get("class")!=klass or fields.get("test")!=test or fields.get("numtests")!="1" or
+                  "shelfpulse_pair_fs" in fields or fields.get("current","1")!="1" or fields.get("id","AndroidJUnitRunner")!="AndroidJUnitRunner"):
+                  reject("TEST_IDENTITY")
+          if "stack" in grouped[0][1]: reject("UNEXPECTED_START_STACK")
+          stack=grouped[-1][1].get("stack")
+          if held:
+              if (stack!="java.lang.AssertionError: ShelfPulse API31 metadata diagnostic HOLD" or
+                  result_lines.count("FAILURES!!!")!=1 or result_lines.count("OK (1 test)")!=0 or
+                  sum(re.fullmatch(r"Tests run: 1, *Failures: 1",x) is not None for x in result_lines)!=1):
+                  reject("HOLD_SUMMARY")
+          else:
+              if (stack is not None or result_lines.count("OK (1 test)")!=1 or result_lines.count("FAILURES!!!") or
+                  any(re.match(r"Tests run:",x) for x in result_lines)):
+                  reject("PASS_SUMMARY")
+          # Fixed, complete, structurally attributed transcript only. An
+          # expected diagnostic HOLD remains an unsuccessful workflow.
+          for mark in marks: print("SHELFPULSE_PAIR_FS_"+mark)
+          if held:
+              print("SHELFPULSE_PAIR_API31_METADATA_DIAGNOSTIC_COMPLETE_HOLD")
+              raise ValueError("API31 metadata diagnostic HOLD; no activation or fallback")
+          print("SHELFPULSE_PAIR_API31_METADATA_DIAGNOSTIC_ALL_PREDICATES_PASS")
           PY
       - name: Verify unchanged tracked source, schemas, reports and OTA
         if: always()
@@ -597,6 +667,6 @@ jobs:
           set -euo pipefail
           git diff --exit-code
           git diff --cached --exit-code
-          git diff --exit-code 36e4134985eeadc829d9b871d4e56838780ba5ef HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt
+          git diff --exit-code 9181f85ad83a1c688333455b3820c9a9a0a63bdd HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt
           python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
           echo SHELFPULSE_PAIR_TRACKED_DATA_OTA_UNCHANGED
