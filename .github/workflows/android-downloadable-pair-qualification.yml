@@ -1,17 +1,17 @@
-name: ShelfPulse API31 metadata primitive diagnostic only
+name: ShelfPulse API31 ordinary pair and hardlink boundary only
 on:
   push:
-    branches: ['qual/api31-metadata-diag-9181f85a-v1']
+    branches: ['qual/api31-pair-boundary-a81b468d-v1']
     paths: ['.github/workflows/android-downloadable-pair-qualification.yml']
 permissions:
   contents: read
 jobs:
   qualify:
-    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/api31-metadata-diag-9181f85a-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/api31-pair-boundary-a81b468d-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     concurrency:
-      group: shelfpulse-api31-metadata-diag-9181f85a-v1
+      group: shelfpulse-api31-pair-boundary-a81b468d-v1
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -30,19 +30,19 @@ jobs:
               return subprocess.check_output(["git", *args], text=True).strip()
           def need(ok):
               if not ok: raise ValueError("Exact pair qualification source differs")
-          base = "9181f85ad83a1c688333455b3820c9a9a0a63bdd"
+          base = "a81b468d86c6870a38ee71f2f0d0d62066226477"
           head = git("rev-parse","HEAD")
           need(head == os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD") == f"{head} {base}")
           event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-          need(os.environ["GITHUB_REF"]=="refs/heads/qual/api31-metadata-diag-9181f85a-v1" and os.environ["GITHUB_EVENT_NAME"]=="push" and os.environ["GITHUB_RUN_ATTEMPT"]=="1" and os.environ["GITHUB_WORKFLOW_SHA"]==head and os.environ["GITHUB_WORKFLOW_REF"]=="tahadeab-ai/shelf-pulse-ai/.github/workflows/android-downloadable-pair-qualification.yml@refs/heads/qual/api31-metadata-diag-9181f85a-v1")
+          need(os.environ["GITHUB_REF"]=="refs/heads/qual/api31-pair-boundary-a81b468d-v1" and os.environ["GITHUB_EVENT_NAME"]=="push" and os.environ["GITHUB_RUN_ATTEMPT"]=="1" and os.environ["GITHUB_WORKFLOW_SHA"]==head and os.environ["GITHUB_WORKFLOW_REF"]=="tahadeab-ai/shelf-pulse-ai/.github/workflows/android-downloadable-pair-qualification.yml@refs/heads/qual/api31-pair-boundary-a81b468d-v1")
           need(event.get("before")=="0"*40 and event.get("after")==head and event.get("ref")==os.environ["GITHUB_REF"] and event.get("created") is True and event.get("deleted") is False)
           allowed = {".github/workflows/android-downloadable-pair-qualification.yml":"M","app/src/cloudPairFilesystemFixture/java/com/shelfpulse/ai/modeldownload/DownloadedPairFilesystemDeviceFixtureTest.kt":"M"}
           need(sorted(git("diff","--name-status","--no-renames",base,"HEAD").splitlines()) ==
                sorted(f"{status}\t{path}" for path,status in allowed.items()))
           need(git("rev-parse",base+":app/build.gradle.kts") == "e0c83c3a56d6aaa99fb782e456a7ec9f0c1aa670")
-          preimages = {".github/workflows/android-downloadable-pair-qualification.yml":"878624aeb5d6cf0a05fbe2d0e2b9963cd4a8edc3","app/src/cloudPairFilesystemFixture/java/com/shelfpulse/ai/modeldownload/DownloadedPairFilesystemDeviceFixtureTest.kt":"78032aa2048683c84c97a7e87b5477dfb1899803"}
+          preimages = {".github/workflows/android-downloadable-pair-qualification.yml":"d25eb14bed54e4ebcb00ab32d6a242c7828689d4","app/src/cloudPairFilesystemFixture/java/com/shelfpulse/ai/modeldownload/DownloadedPairFilesystemDeviceFixtureTest.kt":"cb92129d4e89eb2dd2a383c32a647457c6782f12"}
           for path,digest in preimages.items(): need(git("rev-parse",base+":"+path)==digest)
-          pins = {"app/src/main/java/com/shelfpulse/ai/modeldownload/ModelCatalogTransport.kt":"b4657faae250daf4938194b745c79fb90598f890","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelTransferOwner.kt":"13602ec234ecc1ebcea500ce5eb2b81a64821d0d","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelCatalogTransportTest.kt":"3a33ab6c1b4b49b5602b61a94cd71e79ddb4fe22","app/src/main/java/com/shelfpulse/ai/modeldownload/DownloadedPairStore.kt":"964810aad85fc8595c9aca09f0ffbf8e35a8a575","app/src/test/java/com/shelfpulse/ai/modeldownload/DownloadedPairStoreTest.kt":"8d6607371fc4aa5bdf0a5f45d17e9c227302689c","app/build.gradle.kts":"e0c83c3a56d6aaa99fb782e456a7ec9f0c1aa670","app/src/cloudPairFilesystemFixture/AndroidManifest.xml":"79debb9668944573eec8c6c4b46de861a0adedfc","app/src/cloudPairFilesystemFixture/java/com/shelfpulse/ai/modeldownload/DownloadedPairFilesystemDeviceFixtureTest.kt":"cb92129d4e89eb2dd2a383c32a647457c6782f12","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelCatalogContract.kt":"43abee96a3b5a63f586d46c58c5aa4e409560d30","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelCatalogContractTest.kt":"b0132325602423ac716e4373ef5b9324c096594b","app/src/main/AndroidManifest.xml":"815ea7658dac11cd708e9805340a3399cc9203f2","app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt":"0b87c109c0a2e5e1dda4aa699991365241bb256a","app/src/main/cpp/CMakeLists.txt":"3ae9ca6f2d80843220c5050a527b246c4ddcab52","gradle/libs.versions.toml":"534e620165115c033803a7cf0c8df03364daa68a","gradle/wrapper/gradle-wrapper.properties":"09523c0e5490700d1a647ecf95309b5f7f9a8199","scripts/fetch_native_deps.sh":"d70d27f0ec7a1d0f39fd8039df650d172a994d3e","app/src/cloudPairFilesystemFixture/AndroidTestManifest.xml":"e1d2105268ba99a0572c87ec47547e8eff0e64e5","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelDownloadJournal.kt":"22bd0ebb24d77e0c5fab0e332d0ad3db72960a3c","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelDownloadJournalTest.kt":"161505d97baa45898f242a8ddc60af9e3ead3336"}
+          pins = {"app/src/main/java/com/shelfpulse/ai/modeldownload/ModelCatalogTransport.kt":"b4657faae250daf4938194b745c79fb90598f890","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelTransferOwner.kt":"13602ec234ecc1ebcea500ce5eb2b81a64821d0d","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelCatalogTransportTest.kt":"3a33ab6c1b4b49b5602b61a94cd71e79ddb4fe22","app/src/main/java/com/shelfpulse/ai/modeldownload/DownloadedPairStore.kt":"964810aad85fc8595c9aca09f0ffbf8e35a8a575","app/src/test/java/com/shelfpulse/ai/modeldownload/DownloadedPairStoreTest.kt":"8d6607371fc4aa5bdf0a5f45d17e9c227302689c","app/build.gradle.kts":"e0c83c3a56d6aaa99fb782e456a7ec9f0c1aa670","app/src/cloudPairFilesystemFixture/AndroidManifest.xml":"79debb9668944573eec8c6c4b46de861a0adedfc","app/src/cloudPairFilesystemFixture/java/com/shelfpulse/ai/modeldownload/DownloadedPairFilesystemDeviceFixtureTest.kt":"13590da51f1b74d397aa6f203ff91a0cb13b44f2","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelCatalogContract.kt":"43abee96a3b5a63f586d46c58c5aa4e409560d30","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelCatalogContractTest.kt":"b0132325602423ac716e4373ef5b9324c096594b","app/src/main/AndroidManifest.xml":"815ea7658dac11cd708e9805340a3399cc9203f2","app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt":"0b87c109c0a2e5e1dda4aa699991365241bb256a","app/src/main/cpp/CMakeLists.txt":"3ae9ca6f2d80843220c5050a527b246c4ddcab52","gradle/libs.versions.toml":"534e620165115c033803a7cf0c8df03364daa68a","gradle/wrapper/gradle-wrapper.properties":"09523c0e5490700d1a647ecf95309b5f7f9a8199","scripts/fetch_native_deps.sh":"d70d27f0ec7a1d0f39fd8039df650d172a994d3e","app/src/cloudPairFilesystemFixture/AndroidTestManifest.xml":"e1d2105268ba99a0572c87ec47547e8eff0e64e5","app/src/main/java/com/shelfpulse/ai/modeldownload/ModelDownloadJournal.kt":"22bd0ebb24d77e0c5fab0e332d0ad3db72960a3c","app/src/test/java/com/shelfpulse/ai/modeldownload/ModelDownloadJournalTest.kt":"161505d97baa45898f242a8ddc60af9e3ead3336"}
           for path,digest in pins.items():
               need(git("rev-parse", "HEAD:"+path) == digest and git("hash-object",path) == digest)
           need(not git("status","--porcelain"))
@@ -100,8 +100,8 @@ jobs:
         with:
           cache-disabled: true
       # Exact 26 JVM methods passed on 36e41349, run 53097492246.
-      # Direct parent 9181f85a reached the original API31 aggregate HOLD.
-      # This lane diagnoses individual metadata primitives only.
+      # Direct parent a81b468d proved ordinary single-link metadata but
+      # held at JDK hardlink creation. Separate ordinary storage and negative.
       - name: Prepare native SDKs and fresh owned API31 emulator
         shell: bash
         run: |
@@ -206,7 +206,7 @@ jobs:
               out.write("SHELFPULSE_PAIR_HOST_SHA256="+hashes[0]+"\nSHELFPULSE_PAIR_TEST_SHA256="+hashes[1]+"\n")
           print("SHELFPULSE_PAIR_ISOLATED_SIGNED_APKS_NO_PERMISSIONS_PLAIN_APP_PASS")
           PY
-      - name: Actual offline API31 metadata primitive diagnostic only, no pair or activation
+      - name: Actual offline API31 ordinary synthetic pair and hardlink negative, no activation
         shell: bash
         run: |
           set -euo pipefail
@@ -531,7 +531,7 @@ jobs:
             # the post-run parser. No raw output reaches public logs.
             ulimit -f 64 || exit 125
             exec timeout 180 "$adb_bin" -s "$serial" shell am instrument -w -r \
-              -e class 'com.shelfpulse.ai.modeldownload.DownloadedPairFilesystemDeviceFixtureTest#actualApi31MetadataPrimitiveDiagnostics' \
+              -e class 'com.shelfpulse.ai.modeldownload.DownloadedPairFilesystemDeviceFixtureTest#actualApi31OrdinaryPairAndHardlinkBoundary' \
               "$instrumentation"
           ) </dev/null >"$report" 2>"$errors"
           status=$?
@@ -547,7 +547,6 @@ jobs:
           python -B - "$report" "$errors" "$status" <<'PY'
           import sys,re,stat
           from pathlib import Path
-          probes=["dir_canonical","jdk_dir_basic","jdk_dir_key","os_dir_stat","file_create","file_canonical","jdk_file_basic","jdk_file_key","jdk_file_nlink_one","os_file_stat","os_file_nlink_one","jdk_hard_create","hard_canonical","jdk_hard_basic","jdk_hard_key_shared","jdk_hard_nlink_two","os_hard_stat_shared","os_hard_nlink_two","original_bytes","hard_bytes","retained_dir_identity"]
           def reject(reason):
               # Only fixed internal category strings reach logs.
               print("SHELFPULSE_PAIR_METADATA_RECEIPT_UNQUALIFIED_"+reason)
@@ -619,22 +618,49 @@ jobs:
               reject("INSTRUMENTATION_TERMINAL")
           if any(re.search(r"INSTRUMENTATION_FAILED|Short Msg:|INSTRUMENTATION_ABORTED",row) for row in result_lines):
               reject("INSTRUMENTATION_ABORT")
-          if len(grouped)!=len(probes)+4: reject("STATUS_COUNT")
+          # Exact finite transcript grammar: successful ordinary proof is a
+          # separate receipt even when the adversarial hardlink is unavailable.
+          if not 3<=len(grouped)<=18: reject("STATUS_COUNT")
           marks=[]
           for code,fields in grouped[1:-1]:
               if code!="2" or set(fields)!={"shelfpulse_pair_fs"}: reject("MARKER_GROUP")
               marks.append(fields["shelfpulse_pair_fs"])
-          if len(marks)!=len(probes)+2 or marks[0]!="diag_admission_pass": reject("MARKER_COUNT")
-          outcomes=[]
-          for probe,mark in zip(probes,marks[1:-1]):
-              options={f"diag_{probe}_{outcome}":outcome for outcome in ("pass","hold","blocked")}
-              if mark not in options: reject("MARKER_ORDER")
-              outcomes.append(options[mark])
-          held=any(x!="pass" for x in outcomes)
-          if marks[-1]!=("diag_hold_no_activation" if held else "diag_all_predicates_pass_no_activation"):
-              reject("TERMINAL_MARKER")
+          accepted={}
+          def add(prefix,last,held):
+              key=tuple("boundary_"+x for x in prefix+[last])
+              if key in accepted: reject("GRAMMAR_COLLISION")
+              accepted[key]=held
+          prefix=[]
+          for phase,suffix in (
+              ("admission",["admission_pass"]),
+              ("ordinary_single",["ordinary_single_pass"]),
+              ("ordinary_force",["ordinary_force_pass"]),
+              ("ordinary_move",["ordinary_move_pass"]),
+              ("ordinary_prepare",["ordinary_prepare_pass"]),
+              ("ordinary_reuse_conflict",["ordinary_reuse_conflict_pass","ordinary_complete_pass"]),
+              ("hardlink_prepare",["hardlink_prepare_pass"]),
+              ("hardlink_jdk",["hardlink_jdk_preconditions_pass"])):
+              add(prefix,"hold_"+phase,True)
+              prefix=prefix+suffix
+          def linked(branch):
+              add(branch,"hold_hardlink_metadata",True)
+              after=branch+["hardlink_metadata_pass"]
+              add(after,"hold_hardlink_rejection",True)
+              add(after+["hardlink_rejection_pass"],"complete_pass_retained_no_activation",False)
+          linked(prefix+["hardlink_jdk_created"])
+          for jdk in ("access_denied","exists","unsupported","security","io","other"):
+              branch=prefix+["hardlink_jdk_"+jdk]
+              add(branch,"hold_hardlink_os_preconditions",True)
+              branch=branch+["hardlink_os_preconditions_pass"]
+              linked(branch+["hardlink_os_created"])
+              for os_result in ("access_denied","not_permitted","unsupported","not_implemented","cross_device","exists","other_errno","security","other"):
+                  after=branch+["hardlink_os_"+os_result]
+                  add(after,"hold_hardlink_unavailable_reproof",True)
+                  add(after,"hardlink_unavailable_unchanged",True)
+          if tuple(marks) not in accepted: reject("BOUNDARY_TRANSCRIPT")
+          held=accepted[tuple(marks)]
           klass="com.shelfpulse.ai.modeldownload.DownloadedPairFilesystemDeviceFixtureTest"
-          test="actualApi31MetadataPrimitiveDiagnostics"
+          test="actualApi31OrdinaryPairAndHardlinkBoundary"
           if grouped[0][0]!="1" or grouped[-1][0]!=("-2" if held else "0"): reject("STATUS_CODES")
           for i in (0,len(grouped)-1):
               fields=grouped[i][1]
@@ -644,7 +670,7 @@ jobs:
           if "stack" in grouped[0][1]: reject("UNEXPECTED_START_STACK")
           stack=grouped[-1][1].get("stack")
           if held:
-              if (stack!="java.lang.AssertionError: ShelfPulse API31 metadata diagnostic HOLD" or
+              if (stack!="java.lang.AssertionError: ShelfPulse API31 pair boundary HOLD" or
                   result_lines.count("FAILURES!!!")!=1 or result_lines.count("OK (1 test)")!=0 or
                   sum(re.fullmatch(r"Tests run: 1, *Failures: 1",x) is not None for x in result_lines)!=1):
                   reject("HOLD_SUMMARY")
@@ -652,13 +678,18 @@ jobs:
               if (stack is not None or result_lines.count("OK (1 test)")!=1 or result_lines.count("FAILURES!!!") or
                   any(re.match(r"Tests run:",x) for x in result_lines)):
                   reject("PASS_SUMMARY")
-          # Fixed, complete, structurally attributed transcript only. An
-          # expected diagnostic HOLD remains an unsuccessful workflow.
+          # Only attributed exact transcripts reach public logs. A full
+          # ordinary proof does not turn an unavailable negative into success.
           for mark in marks: print("SHELFPULSE_PAIR_FS_"+mark)
+          if "boundary_ordinary_complete_pass" in marks:
+              print("SHELFPULSE_PAIR_API31_ORDINARY_PAIR_COMPLETE_PASS")
           if held:
-              print("SHELFPULSE_PAIR_API31_METADATA_DIAGNOSTIC_COMPLETE_HOLD")
-              raise ValueError("API31 metadata diagnostic HOLD; no activation or fallback")
-          print("SHELFPULSE_PAIR_API31_METADATA_DIAGNOSTIC_ALL_PREDICATES_PASS")
+              if marks[-1]=="boundary_hardlink_unavailable_unchanged":
+                  print("SHELFPULSE_PAIR_API31_HARDLINK_NEGATIVE_UNAVAILABLE_HOLD")
+              else:
+                  print("SHELFPULSE_PAIR_API31_BOUNDARY_COMPLETE_HOLD")
+              raise ValueError("API31 pair boundary HOLD; no activation")
+          print("SHELFPULSE_PAIR_API31_HARDLINK_NEGATIVE_AND_ORDINARY_PASS")
           PY
       - name: Verify unchanged tracked source, schemas, reports and OTA
         if: always()
@@ -667,6 +698,6 @@ jobs:
           set -euo pipefail
           git diff --exit-code
           git diff --cached --exit-code
-          git diff --exit-code 9181f85ad83a1c688333455b3820c9a9a0a63bdd HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt
+          git diff --exit-code a81b468d86c6870a38ee71f2f0d0d62066226477 HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt
           python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
           echo SHELFPULSE_PAIR_TRACKED_DATA_OTA_UNCHANGED
