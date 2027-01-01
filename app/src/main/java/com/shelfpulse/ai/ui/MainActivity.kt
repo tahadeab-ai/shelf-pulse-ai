@@ -463,7 +463,7 @@ class MainActivity : AppCompatActivity() {
                                         Column(
                                             modifier = Modifier.verticalScroll(rememberScrollState()),
                                             verticalArrangement = Arrangement.spacedBy(12.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontal
+                                            horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
                                             Text(stringResource(R.string.downloadable_model_unavailable))
                                             OutlinedButton(onClick = openModelDownloads) {
