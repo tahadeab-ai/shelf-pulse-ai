@@ -17,7 +17,10 @@ class ModelCatalogTransportTest {
         contentLength: Long = -1,
         private val payload: ByteArray = byteArrayOf(1, 2, 3),
         raw: Map<String?, List<String>?>? = null,
-        private val onHeaders: () -> Unit = {}
+        private val onHeaders: () -> Unit = {},
+        private val onBody: () -> Unit = {},
+        private val failBodyClose: Boolean = false,
+        private val failResponseClose: Boolean = false
     ) : ModelBoundedTransfer.Response {
         private val headers: Map<String?, List<String>?> = raw ?: buildMap {
             location?.let { put("Location", listOf(it)) }
@@ -29,12 +32,23 @@ class ModelCatalogTransportTest {
             return headers
         }
         var bodyCalls = 0
+        var bodyCloses = 0
         var closes = 0
         override fun body(): InputStream {
             bodyCalls++
-            return ByteArrayInputStream(payload)
+            onBody()
+            return object : ByteArrayInputStream(payload) {
+                override fun close() {
+                    bodyCloses++
+                    if (failBodyClose) throw java.io.IOException("Synthetic body close failure")
+                    super.close()
+                }
+            }
         }
-        override fun close() { closes++ }
+        override fun close() {
+            closes++
+            if (failResponseClose) throw java.io.IOException("Synthetic response close failure")
+        }
     }
     private fun reject(action: () -> Unit) {
         try { action(); fail("Expected transfer rejection") } catch (_: Exception) {}
@@ -65,6 +79,7 @@ class ModelCatalogTransportTest {
             assertEquals(3L, transferred)
             assertArrayEquals(byteArrayOf(1, 2, 3), output.toByteArray())
             assertEquals(1, reply.bodyCalls)
+            assertEquals(1, reply.bodyCloses)
             assertEquals(1, reply.closes)
             assertEquals(1, opens)
         }
@@ -85,8 +100,10 @@ class ModelCatalogTransportTest {
         })
         assertEquals(listOf(request.initial, cdn), observed)
         assertEquals(0, redirect.bodyCalls)
+        assertEquals(0, redirect.bodyCloses)
         assertEquals(1, redirect.closes)
         assertEquals(1, terminal.bodyCalls)
+        assertEquals(1, terminal.bodyCloses)
         assertEquals(1, terminal.closes)
         val badRedirect = Reply(code = 302, location = "https://other.invalid/weights")
         var opens = 0
@@ -297,5 +314,59 @@ class ModelCatalogTransportTest {
         assertFalse(unknown.canRelease())
         assertFalse(unknown.canAccept())
         reject { unknown.beforeOpen() }
+    }
+
+    @Test fun pairMediaLengthAndAuthorityGateRejectBeforeOpeningUnboundBody() {
+        val valid = ModelBoundedTransfer.projectHeaders(mapOf(
+            "Content-Type" to listOf("application/octet-stream"), "Content-Length" to listOf("3")))
+        ModelBoundedTransfer.validatePairHeaders(valid, 3)
+        ModelBoundedTransfer.validatePairHeaders(ModelBoundedTransfer.projectHeaders(mapOf(
+            "content-type" to listOf("APPLICATION/OCTET-STREAM"), "Transfer-Encoding" to listOf("chunked"))), 3)
+        reject { ModelBoundedTransfer.validatePairHeaders(valid, 4) }
+        reject { ModelBoundedTransfer.validatePairHeaders(ModelBoundedTransfer.projectHeaders(mapOf(
+            "Content-Type" to listOf("text/plain"))), 3) }
+        reject { ModelBoundedTransfer.validatePairHeaders(ModelBoundedTransfer.projectHeaders(emptyMap()), 3) }
+        reject { ModelBoundedTransfer.projectHeaders(mapOf(
+            "Content-Type" to listOf("application/octet-stream"),
+            "content-type" to listOf("application/octet-stream"))) }
+        var opens = 0
+        reject {
+            ModelBoundedTransfer.openPairStream(ModelTransferRequest.catalog(), {}, {
+                opens++
+                Reply(contentLength = 3)
+            })
+        }
+        assertEquals(0, opens)
+    }
+
+    @Test fun lateRouteLossAfterBodyAcquisitionClosesExactResponseWithoutBytes() {
+        var lost = false
+        val reply = Reply(contentLength = 3, onBody = { lost = true })
+        val out = ByteArrayOutputStream()
+        reject {
+            ModelBoundedTransfer.execute(ModelTransferRequest.catalog(), out,
+                { check(!lost) }, { reply })
+        }
+        assertEquals(1, reply.bodyCalls)
+        assertEquals(1, reply.bodyCloses)
+        assertEquals(1, reply.closes)
+        assertEquals(0, out.size())
+    }
+
+    @Test fun bodyOrResponseCloseFailureNeverReturnsSuccessAndBothClosuresAreAttemptedOnce() {
+        for (reply in listOf(Reply(contentLength = 3, failBodyClose = true),
+            Reply(contentLength = 3, failResponseClose = true))) {
+            var opens = 0
+            reject {
+                ModelBoundedTransfer.execute(ModelTransferRequest.catalog(), ByteArrayOutputStream(), {}, {
+                    opens++
+                    reply
+                })
+            }
+            assertEquals(1, opens)
+            assertEquals(1, reply.bodyCalls)
+            assertEquals(1, reply.bodyCloses)
+            assertEquals(1, reply.closes)
+        }
     }
 }

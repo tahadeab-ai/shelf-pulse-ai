@@ -64,7 +64,7 @@ internal object ModelBoundedTransfer {
         fun body(): InputStream
     }
 
-    internal data class ProjectedHeaders(val location: String?, val contentLength: Long)
+    internal data class ProjectedHeaders(val location: String?, val contentLength: Long, val contentType: String?)
 
     // The platform raw headerFields map, not convenience getters that can
     // collapse duplicates or map malformed Content-Length to unknown.
@@ -76,7 +76,7 @@ internal object ModelBoundedTransfer {
         var valueCount = 0
         var totalChars = 0
         val relevant = mutableMapOf<String, String>()
-        val interesting = setOf("content-length", "transfer-encoding", "content-encoding", "location")
+        val interesting = setOf("content-length", "transfer-encoding", "content-encoding", "location", "content-type")
         for ((key, values) in fields) {
             if (key != null)
                 require(key.length in 1..64 && key.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' })
@@ -101,7 +101,7 @@ internal object ModelBoundedTransfer {
         require(transfer == null || (length == -1L && transfer.equals("chunked", ignoreCase = true)))
         val encoding = relevant["content-encoding"]
         require(encoding == null || encoding.equals("identity", ignoreCase = true))
-        return ProjectedHeaders(relevant["location"], length)
+        return ProjectedHeaders(relevant["location"], length, relevant["content-type"])
     }
 
     internal fun copyBody(input: InputStream, output: OutputStream, limit: Long,
@@ -115,14 +115,50 @@ internal object ModelBoundedTransfer {
         return total
     }
 
-    fun execute(request: ModelTransferRequest, output: OutputStream,
-        check: () -> Unit, open: (URI) -> Response, progress: (Long) -> Unit = {}): Long {
+    internal fun validatePairHeaders(headers: ProjectedHeaders, exactSize: Long) {
+        require(exactSize > 0 && (headers.contentLength == -1L || headers.contentLength == exactSize))
+        require(headers.location == null && headers.contentType?.equals("application/octet-stream", ignoreCase = true) == true)
+    }
+
+    private class OwnedBody(
+        val length: Long,
+        private val input: InputStream,
+        private val response: Response,
+        private val check: () -> Unit
+    ) : InputStream() {
+        private var closed = false
+        override fun read(): Int {
+            require(!closed)
+            check()
+            val result = input.read()
+            check()
+            return result
+        }
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            require(!closed)
+            check()
+            val result = input.read(b, off, len)
+            check()
+            return result
+        }
+        override fun close() {
+            if (closed) return
+            closed = true
+            // A local file transaction may reject or cancel mid-body.
+            // Still retire this exact response, and never dispatch another
+            // if the owning connection's close is not settled.
+            try { input.close() } finally { response.close() }
+        }
+    }
+
+    private fun openBody(request: ModelTransferRequest, check: () -> Unit,
+        open: (URI) -> Response): OwnedBody {
         var current = request.initial
-        // At most the exact initial HTTPS GitHub resource and one
-        // dedicated release-CDN terminal. Never follow a CDN redirect.
         repeat(2) { hop ->
             check()
-            open(current).use { response ->
+            val response = open(current)
+            var handedOff = false
+            try {
                 check()
                 val status = response.code
                 check()
@@ -139,14 +175,42 @@ internal object ModelBoundedTransfer {
                     val length = headers.contentLength
                     require(length == -1L || length in 1..request.limit)
                     require(request.expectedSha256 == null || length == -1L || length == request.limit)
+                    // Signed binary release assets are published with this
+                    // exact media type. Catalog transport retains its existing
+                    // framing policy. MIME is not a substitute for byte pins.
+                    if (request.expectedSha256 != null) validatePairHeaders(headers, request.limit)
                     check()
-                    return response.body().use { input ->
-                        copyBody(input, output, request.limit, request.expectedSha256, length, check, progress)
+                    val input = response.body()
+                    try {
+                        check()
+                        val body = OwnedBody(length, input, response, check)
+                        handedOff = true
+                        return body
+                    } catch (failure: Throwable) {
+                        input.close()
+                        throw failure
                     }
                 }
+            } finally {
+                if (!handedOff) response.close()
             }
         }
         throw Rejected()
+    }
+
+    fun execute(request: ModelTransferRequest, output: OutputStream,
+        check: () -> Unit, open: (URI) -> Response, progress: (Long) -> Unit = {}): Long =
+        openBody(request, check, open).use { input ->
+            copyBody(input, output, request.limit, request.expectedSha256, input.length, check, progress)
+        }
+
+    // Only known-hash release pair requests derived from a sealed offer
+    // may hand a streaming response to the immutable store. The exact
+    // store then enforces full size, digest, EOF and retained-file reproof.
+    internal fun openPairStream(request: ModelTransferRequest, check: () -> Unit,
+        open: (URI) -> Response): InputStream {
+        require(request.expectedSha256 != null && !request.catalogManifest)
+        return openBody(request, check, open)
     }
 }
 
@@ -173,6 +237,7 @@ internal class ModelCatalogClient internal constructor(
 
     companion object {
         private const val DEADLINE_MS = 180_000L
+        private const val PAIR_DEADLINE_MS = 300_000L
         private const val DRAIN_MS = 2_000L
         // One process-wide owner. The detached worker is not cancelled merely
         // by a timeout of its caller; actual close/worker/callback settlement
@@ -221,122 +286,188 @@ internal class ModelCatalogClient internal constructor(
         owner.settled()
     }
 
-    suspend fun check(retained: ModelCatalogContract.Receipt?, installedVersionCode: Long, actualAbi: String): CheckResult {
-        // No owner acquisition, network-manager lookup, worker or callback
-        // registration while the current pinned model-key registry is empty.
-        if (!ModelCatalogContract.trustConfigured()) return CheckResult.NoTrustedKey
-        val owner = acquire() ?: return CheckResult.CleanupPending
-        val deadline = SystemClock.elapsedRealtime() + DEADLINE_MS
+    private suspend fun <T> runOwned(deadlineMs: Long, cleanupPending: T, unavailable: T,
+        wifiRequired: T, work: (ModelTransferOwner, Long) -> T): T {
+        currentCoroutineContext().ensureActive()
+        val owner = acquire() ?: return cleanupPending
+        val deadline = SystemClock.elapsedRealtime() + deadlineMs
+        try {
+            currentCoroutineContext().ensureActive()
+        } catch (cancel: CancellationException) {
+            // Nothing has been dispatched or acquired beyond the empty
+            // owner; settle that exact owner without launching a worker.
+            owner.stop(ModelTransferOwner.StopReason.CANCELLED)
+            owner.workerDone()
+            owner.callerDone()
+            if (owner.canRelease()) active.compareAndSet(owner, null)
+            throw cancel
+        }
         val worker = workers.async {
-            try { checkOnIo(owner, deadline, retained, installedVersionCode, actualAbi) }
+            try { work(owner, deadline) }
             finally { owner.workerDone() }
         }
         try {
-            val result = withTimeoutOrNull(DEADLINE_MS) { worker.await() }
+            val result = withTimeoutOrNull(deadlineMs) { worker.await() }
             if (result == null || SystemClock.elapsedRealtime() >= deadline) {
                 owner.stop(ModelTransferOwner.StopReason.DEADLINE)
-                return if (drain(owner)) CheckResult.Unavailable else CheckResult.CleanupPending
+                return if (drain(owner)) unavailable else cleanupPending
             }
             if (!owner.settled()) {
-                // A worker can end while its asynchronously disconnected
-                // socket or callback unregister remains uncertain.
                 owner.stop(ModelTransferOwner.StopReason.ROUTE_LOST)
-                if (!drain(owner)) return CheckResult.CleanupPending
+                if (!drain(owner)) return cleanupPending
             }
             if (!owner.canAccept()) {
                 return if (owner.reason() == ModelTransferOwner.StopReason.ROUTE_LOST)
-                    CheckResult.WifiRequired else CheckResult.Unavailable
+                    wifiRequired else unavailable
             }
             currentCoroutineContext().ensureActive()
             return if (SystemClock.elapsedRealtime() < deadline && owner.canAccept()) result
-                else CheckResult.Unavailable
+                else unavailable
         } catch (cancel: CancellationException) {
             owner.stop(ModelTransferOwner.StopReason.CANCELLED)
             drain(owner)
             throw cancel
         } catch (_: Exception) {
             owner.stop(ModelTransferOwner.StopReason.CANCELLED)
-            return if (drain(owner)) CheckResult.Unavailable else CheckResult.CleanupPending
+            return if (drain(owner)) unavailable else cleanupPending
         } finally {
             owner.callerDone()
             if (owner.canRelease()) active.compareAndSet(owner, null)
         }
     }
 
-    private fun checkOnIo(owner: ModelTransferOwner, deadline: Long,
-        retained: ModelCatalogContract.Receipt?, installedVersionCode: Long, actualAbi: String): CheckResult {
-        try {
-            owner.guard()
-            val manager = connectivity() ?: throw WifiUnavailable()
-            val network = wifi(manager)
-            fun guard() {
-                owner.guard()
-                val same = try { wifi(manager) == network } catch (_: WifiUnavailable) { false }
-                if (!same) {
-                    owner.stop(ModelTransferOwner.StopReason.ROUTE_LOST)
-                    throw WifiUnavailable()
+    suspend fun check(retained: ModelCatalogContract.Receipt?, installedVersionCode: Long, actualAbi: String): CheckResult {
+        // No owner acquisition, network-manager lookup, worker or callback
+        // registration while the current pinned model-key registry is empty.
+        if (!ModelCatalogContract.trustConfigured()) return CheckResult.NoTrustedKey
+        return runOwned<CheckResult>(DEADLINE_MS, CheckResult.CleanupPending, CheckResult.Unavailable,
+            CheckResult.WifiRequired) { owner, deadline ->
+            try {
+                withOwnedWifi(owner, deadline) { network, guard ->
+                    fun read(request: ModelTransferRequest): ByteArray {
+                        val output = ByteArrayOutputStream()
+                        ModelBoundedTransfer.execute(request, output, guard,
+                            { uri -> openResponse(owner, network, uri, guard) })
+                        return output.toByteArray()
+                    }
+                    val catalog = read(ModelTransferRequest.catalog())
+                    val signature = read(ModelTransferRequest.signature())
+                    guard()
+                    val admission = VerifiedModelOffer.admit(catalog, signature, retained, installedVersionCode, actualAbi)
+                    guard()
+                    CheckResult.Admission(admission)
                 }
-                if (SystemClock.elapsedRealtime() >= deadline) {
-                    owner.stop(ModelTransferOwner.StopReason.DEADLINE)
-                    throw IOException("Model catalog check deadline")
-                }
-                owner.guard()
+            } catch (_: WifiUnavailable) {
+                owner.stop(ModelTransferOwner.StopReason.ROUTE_LOST)
+                CheckResult.WifiRequired
+            } catch (_: ModelBoundedTransfer.NoCatalog) {
+                CheckResult.NoPublishedCatalog
+            } catch (_: Exception) {
+                CheckResult.Unavailable
             }
-            val callback = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(newNetwork: Network) {
-                    if (newNetwork != network) owner.stop(ModelTransferOwner.StopReason.ROUTE_LOST)
-                }
-                override fun onLost(lost: Network) {
-                    if (lost == network) owner.stop(ModelTransferOwner.StopReason.ROUTE_LOST)
-                }
-                override fun onCapabilitiesChanged(changed: Network, capabilities: NetworkCapabilities) {
-                    val admitted = try { changed == network && strictWifi(capabilities) }
-                        catch (_: Exception) { false }
-                    if (!admitted) owner.stop(ModelTransferOwner.StopReason.ROUTE_LOST)
-                }
-                override fun onBlockedStatusChanged(changed: Network, blocked: Boolean) {
-                    if (changed == network && blocked) owner.stop(ModelTransferOwner.StopReason.ROUTE_LOST)
-                }
-            }
-            guard()
-            owner.beginCallback()
-            val result = try {
-                // Register before the first HTTP connection, and recheck
-                // exact default network/capabilities after registration.
-                manager.registerDefaultNetworkCallback(callback)
-                guard()
-                fun read(request: ModelTransferRequest): ByteArray {
-                    val output = ByteArrayOutputStream()
-                    ModelBoundedTransfer.execute(request, output, ::guard,
-                        { uri -> openResponse(owner, network, uri, ::guard) })
-                    return output.toByteArray()
-                }
-                val catalog = read(ModelTransferRequest.catalog())
-                val signature = read(ModelTransferRequest.signature())
-                guard()
-                val admission = VerifiedModelOffer.admit(catalog, signature, retained, installedVersionCode, actualAbi)
-                guard()
-                CheckResult.Admission(admission)
-            } finally {
-                // Attempt exact callback release even if registration threw.
-                // Failure/unknown registration state retains quarantine.
-                val confirmed = try { manager.unregisterNetworkCallback(callback); true }
-                    catch (_: Exception) { false }
-                owner.endCallback(confirmed)
-            }
-            // Exact route revalidated on the worker immediately before
-            // acceptance, including after callback disposal.
-            guard()
-            return result
-        } catch (_: WifiUnavailable) {
-            owner.stop(ModelTransferOwner.StopReason.ROUTE_LOST)
-            return CheckResult.WifiRequired
-        } catch (_: ModelBoundedTransfer.NoCatalog) {
-            return CheckResult.NoPublishedCatalog
-        } catch (_: Exception) {
-            // Never expose native HTTP exception text or CDN query.
-            return CheckResult.Unavailable
         }
+    }
+
+    sealed interface PairResult {
+        data object NoTrustedKey : PairResult
+        data object WifiRequired : PairResult
+        data object Unavailable : PairResult
+        data object CleanupPending : PairResult
+        data object Prepared : PairResult
+    }
+
+    /**
+     * Production-side exact pair operation, called by the private journal
+     * controller only after explicit selection and durable IN_FLIGHT.
+     * Only the controller's exact registered one-shot admission is usable;
+     * arbitrary constructed tokens, raw receipts or renderer data cannot
+     * acquire a pair transfer. No public UI/IPC or arbitrary opener/URI.
+     */
+    internal suspend fun preparePair(admission: ModelDownloadJournal.PairAdmission): PairResult {
+        if (!ModelCatalogContract.trustConfigured()) return PairResult.NoTrustedKey
+        currentCoroutineContext().ensureActive()
+        val exact = ModelDownloadJournal.claimPairAdmission(admission) ?: return PairResult.Unavailable
+        val context = exact.context
+        val offer = exact.offer
+        val matchingReceipt = exact.receipt
+        if (offer.receipt != matchingReceipt) return PairResult.Unavailable
+        return runOwned<PairResult>(PAIR_DEADLINE_MS, PairResult.CleanupPending, PairResult.Unavailable,
+            PairResult.WifiRequired) { owner, deadline ->
+            try {
+                withOwnedWifi(owner, deadline) { network, guard ->
+                    fun openExact(request: ModelTransferRequest): InputStream =
+                        ModelBoundedTransfer.openPairStream(request, guard,
+                            { uri -> openResponse(owner, network, uri, guard) })
+                    // The store opens its fixed namespace and admits the
+                    // transaction before either lazy network supplier runs.
+                    // Both suppliers use the same selected Network and owner;
+                    // the param response must close before the bin can open.
+                    DownloadedPairStore.prepare(context, offer, matchingReceipt, guard,
+                        { openExact(ModelTransferRequest.param(offer)) },
+                        { openExact(ModelTransferRequest.bin(offer)) })
+                    guard()
+                    PairResult.Prepared
+                }
+            } catch (_: WifiUnavailable) {
+                owner.stop(ModelTransferOwner.StopReason.ROUTE_LOST)
+                PairResult.WifiRequired
+            } catch (_: DownloadedPairStore.CleanupPending) {
+                PairResult.CleanupPending
+            } catch (_: Exception) {
+                PairResult.Unavailable
+            }
+        }
+    }
+
+    private fun <T> withOwnedWifi(owner: ModelTransferOwner, deadline: Long,
+        work: (Network, () -> Unit) -> T): T {
+        owner.guard()
+        val manager = connectivity() ?: throw WifiUnavailable()
+        val network = wifi(manager)
+        fun guard() {
+            owner.guard()
+            val same = try { wifi(manager) == network } catch (_: WifiUnavailable) { false }
+            if (!same) {
+                owner.stop(ModelTransferOwner.StopReason.ROUTE_LOST)
+                throw WifiUnavailable()
+            }
+            if (SystemClock.elapsedRealtime() >= deadline) {
+                owner.stop(ModelTransferOwner.StopReason.DEADLINE)
+                throw IOException("Model transfer deadline")
+            }
+            owner.guard()
+        }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(newNetwork: Network) {
+                if (newNetwork != network) owner.stop(ModelTransferOwner.StopReason.ROUTE_LOST)
+            }
+            override fun onLost(lost: Network) {
+                if (lost == network) owner.stop(ModelTransferOwner.StopReason.ROUTE_LOST)
+            }
+            override fun onCapabilitiesChanged(changed: Network, capabilities: NetworkCapabilities) {
+                val admitted = try { changed == network && strictWifi(capabilities) }
+                    catch (_: Exception) { false }
+                if (!admitted) owner.stop(ModelTransferOwner.StopReason.ROUTE_LOST)
+            }
+            override fun onBlockedStatusChanged(changed: Network, blocked: Boolean) {
+                if (changed == network && blocked) owner.stop(ModelTransferOwner.StopReason.ROUTE_LOST)
+            }
+        }
+        guard()
+        owner.beginCallback()
+        val result = try {
+            manager.registerDefaultNetworkCallback(callback)
+            guard()
+            work(network, ::guard)
+        } finally {
+            val confirmed = try { manager.unregisterNetworkCallback(callback); true }
+                catch (_: Exception) { false }
+            owner.endCallback(confirmed)
+        }
+        // Revalidate selected route after exact callback disposal and
+        // before handing a successful result to the outer settlement fence.
+        guard()
+        return result
     }
 
     private fun openResponse(owner: ModelTransferOwner, network: Network, uri: URI,

@@ -2,6 +2,7 @@ package com.shelfpulse.ai.modeldownload
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import com.shelfpulse.ai.BuildConfig
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -13,8 +14,11 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -283,16 +287,23 @@ internal object ModelDownloadJournal {
             return rows.toList()
         }
 
-        private fun append(root: Path, rows: List<Row>, candidate: Candidate): Row {
+        private fun append(root: Path, rows: List<Row>, candidate: Candidate, beforeCreate: () -> Unit = {}): Row {
             require(rows.size < MAX_ROWS)
             val next = Row(rows.size + 1, rows.lastOrNull()?.digest() ?: zero, candidate)
             validateNext(rows, next)
             val bytes = next.bytes()
             require(bytes.size in 1..MAX_ROW_BYTES)
             val path = root.resolve(filename(next.sequence))
+            var writeStarted = false
             try {
                 val key = directoryKey(root)
                 require(readAll(root) == rows && Files.notExists(path, LinkOption.NOFOLLOW_LINKS))
+                // Linearization: cancellation before this exact pre-create
+                // guard prevents the final row. After it returns, the
+                // synchronous CREATE_NEW/write/force/reproof has no
+                // coroutine cancellation point and must settle durably.
+                beforeCreate()
+                writeStarted = true
                 FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE,
                     LinkOption.NOFOLLOW_LINKS).use { output ->
                     val created = fileKey(path)
@@ -304,6 +315,12 @@ internal object ModelDownloadJournal {
                 scope.sync(root)
                 require(directoryKey(root) == key && readAll(root) == rows + next)
                 return next
+            } catch (cancel: CancellationException) {
+                if (!writeStarted) throw cancel
+                // An unexpected cancellation from a synchronous filesystem
+                // operation after creation is still uncertain settlement.
+                scope.uncertain.set(true)
+                throw Pending()
             } catch (_: Exception) {
                 scope.uncertain.set(true)
                 throw Pending()
@@ -346,8 +363,7 @@ internal object ModelDownloadJournal {
         // The lock is not held during the external pair work. Another
         // process sees durable IN_FLIGHT and cannot begin/observe new work.
         // No generic exception implies safe settlement; preserve IN_FLIGHT.
-        fun <T> runPrepared(expected: Row, work: () -> T): T {
-            val inflight = transaction { root, rows ->
+        fun beginPrepared(expected: Row): Row = transaction { root, rows ->
                 if (rows.lastOrNull()?.candidate?.kind == Kind.IN_FLIGHT) throw Pending()
                 require(rows.lastOrNull() == expected && expected.candidate.kind == Kind.AVAILABLE &&
                     versionAllowed(rows, expected.candidate))
@@ -355,13 +371,31 @@ internal object ModelDownloadJournal {
                 // be exhausted merely by opening a pair operation.
                 require(rows.size <= MAX_ROWS - 2)
                 append(root, rows, expected.candidate.copy(kind = Kind.IN_FLIGHT))
-            }
-            val result = work()
+        }
+        fun finishPrepared(inflight: Row, beforeCreate: () -> Unit = {}) {
             transaction { root, rows ->
-                require(rows.lastOrNull() == inflight)
-                append(root, rows, inflight.candidate.copy(kind = Kind.PREPARED))
+                require(rows.lastOrNull() == inflight && inflight.candidate.kind == Kind.IN_FLIGHT)
+                append(root, rows, inflight.candidate.copy(kind = Kind.PREPARED), beforeCreate)
             }
+        }
+        fun <T> runPrepared(expected: Row, work: () -> T): T {
+            val inflight = beginPrepared(expected)
+            val result = work()
+            finishPrepared(inflight)
             return result
+        }
+    }
+
+    private suspend fun finalizeSettledPair(journal: Journal, inflight: Row) {
+        withContext(Dispatchers.IO) {
+            val cancellation = currentCoroutineContext()
+            // Final cancellation check is inside the journal's exact lock,
+            // immediately before CREATE_NEW. The subsequent synchronous
+            // durable append is intentionally not cancellable by coroutine
+            // state. A caller cancelled after that point may not receive a
+            // result, but a complete PREPARED receipt remains for review.
+            // This is not native activation or a failed-download claim.
+            journal.finishPrepared(inflight) { cancellation.ensureActive() }
         }
     }
 
@@ -372,7 +406,57 @@ internal object ModelDownloadJournal {
         data object NoPublishedCatalog : CheckResult
         data object Unavailable : CheckResult
         data object CleanupPending : CheckResult
-        data class Catalog(val status: Status) : CheckResult
+        data class Catalog(val status: Status, val review: OfferReview? = null) : CheckResult
+    }
+
+    // Ephemeral user-visible metadata only; identity is compared by
+    // reference against the current controller selection. No URI/path or
+    // arbitrary descriptor can be supplied by the eventual UI.
+    internal class OfferReview internal constructor(val version: String, val paramBytes: Long,
+        val binBytes: Long, val catalogRevision: Long, val catalogDigest: String) {
+        override fun toString() = "OfferReview(redacted)"
+    }
+    private data class Selected(val offer: VerifiedModelOffer, val row: Row)
+    internal class OneShotReview<T : Any>(private val now: () -> Long) {
+        private data class Selection<T>(val review: OfferReview, val value: T, val created: Long)
+        private var selected: Selection<T>? = null
+        fun clear() { selected = null }
+        fun set(review: OfferReview, value: T) { selected = Selection(review, value, now()) }
+        fun take(review: OfferReview): T? {
+            val exact = selected
+            selected = null
+            val current = now()
+            return if (exact != null && exact.review === review && exact.created >= 0 &&
+                current >= exact.created && current - exact.created < 120_000L) exact.value else null
+        }
+    }
+
+    internal class PairAdmission internal constructor(
+        internal val context: Context, internal val offer: VerifiedModelOffer,
+        internal val receipt: ModelCatalogContract.Receipt, internal val journalSequence: Int,
+        internal val descriptorFingerprint: String
+    ) {
+        override fun toString() = "PairAdmission(redacted)"
+    }
+    // A constructed token alone has no authority. Only Controller registers
+    // the exact object after durable IN_FLIGHT, then the pair adapter spends
+    // its reference once. No token is returned to UI, cache or persistence.
+    private val admittedPair = AtomicReference<PairAdmission?>(null)
+    private val controllerBusy = AtomicBoolean(false)
+    internal fun claimPairAdmission(candidate: PairAdmission): PairAdmission? {
+        if (!admittedPair.compareAndSet(candidate, null)) return null
+        return if (candidate.receipt == candidate.offer.receipt && candidate.journalSequence in 2..MAX_ROWS &&
+            candidate.descriptorFingerprint == fingerprint(candidate.offer.descriptor)) candidate else null
+    }
+
+    sealed interface DownloadResult {
+        data object NotDownloadableProfile : DownloadResult
+        data object NoTrustedKey : DownloadResult
+        data object StaleSelection : DownloadResult
+        data object CleanupPending : DownloadResult
+        data object WifiRequiredHeld : DownloadResult
+        data object UnavailableHeld : DownloadResult
+        data object PreparedReceiptReview : DownloadResult
     }
 
     /**
@@ -381,19 +465,19 @@ internal object ModelDownloadJournal {
      * accepts caller-minted Admission.Empty/Incompatible or raw candidates.
      * No key is currently configured and therefore this cannot fetch.
      *
-     * Pair dispatch intentionally not exposed until the exact transport's
-     * owned pair session, full drain and pair-store reproof are integrated.
+     * The eventual UI must call downloadExplicit only after showing the
+     * exact OfferReview and receiving a separate explicit user action.
+     * There is no product UI callsite or native activation here.
      */
     internal class Controller(context: Context) {
         private val app = context.applicationContext
-        private var selected: Pair<VerifiedModelOffer, Row>? = null
-        private val checking = AtomicBoolean(false)
+        private val selected = OneShotReview<Selected> { SystemClock.elapsedRealtime() }
 
         suspend fun checkExplicit(): CheckResult {
             if (!BuildConfig.DOWNLOADABLE_ENGINE) return CheckResult.NotDownloadableProfile
             if (!ModelCatalogContract.trustConfigured()) return CheckResult.NoTrustedKey
-            if (!checking.compareAndSet(false, true)) return CheckResult.CleanupPending
-            selected = null
+            if (!controllerBusy.compareAndSet(false, true)) return CheckResult.CleanupPending
+            selected.clear()
             try {
                 val journal = Journal(app.filesDir.toPath(), production)
                 withContext(Dispatchers.IO) { journal.requireIdle() }
@@ -416,21 +500,74 @@ internal object ModelDownloadJournal {
                             else -> return CheckResult.Unavailable
                         }
                         val (status, row) = withContext(Dispatchers.IO) { journal.observe(candidate) }
-                        if (row != null && admission is VerifiedModelOffer.Admission.Available)
-                            selected = admission.offer to row
-                        CheckResult.Catalog(status)
+                        val review = if (row != null && admission is VerifiedModelOffer.Admission.Available) {
+                            val offer = admission.offer
+                            val display = OfferReview(offer.descriptor.version, offer.descriptor.paramSize,
+                                offer.descriptor.binSize, offer.receipt.revision, offer.receipt.catalogSha256)
+                            selected.set(display, Selected(offer, row))
+                            display
+                        } else null
+                        CheckResult.Catalog(status, review)
                     }
                 }
             } catch (cancel: CancellationException) {
-                selected = null
+                selected.clear()
                 throw cancel
             } catch (_: Pending) {
-                selected = null
+                selected.clear()
                 return CheckResult.CleanupPending
             } catch (_: Exception) {
-                selected = null
+                selected.clear()
                 return CheckResult.Unavailable
-            } finally { checking.set(false) }
+            } finally { controllerBusy.set(false) }
+        }
+        suspend fun downloadExplicit(review: OfferReview): DownloadResult {
+            if (!BuildConfig.DOWNLOADABLE_ENGINE) return DownloadResult.NotDownloadableProfile
+            if (!ModelCatalogContract.trustConfigured()) return DownloadResult.NoTrustedKey
+            if (!controllerBusy.compareAndSet(false, true)) return DownloadResult.CleanupPending
+            var token: PairAdmission? = null
+            try {
+                val exact = selected.take(review)
+                if (exact == null) return DownloadResult.StaleSelection
+                val journal = Journal(app.filesDir.toPath(), production)
+                // Exact generation/row checked again inside interprocess
+                // lock; durably IN_FLIGHT before any network or staged bytes.
+                val inflight = try {
+                    withContext(Dispatchers.IO) { journal.beginPrepared(exact.row) }
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Pending) { return DownloadResult.CleanupPending }
+                catch (_: Exception) { return DownloadResult.StaleSelection }
+                val admission = PairAdmission(app, exact.offer, inflight.candidate.receipt,
+                    inflight.sequence, inflight.candidate.fingerprint)
+                token = admission
+                if (!admittedPair.compareAndSet(null, admission)) return DownloadResult.CleanupPending
+                return when (ModelCatalogClient(app).preparePair(admission)) {
+                    ModelCatalogClient.PairResult.Prepared -> {
+                        // The adapter returns Prepared only after pair-store
+                        // reproof and exact worker/connection/callback drain.
+                        // No engine invocation; the next active-model consumer
+                        // must reprove the exact pair and latest signed receipt.
+                        finalizeSettledPair(journal, inflight)
+                        DownloadResult.PreparedReceiptReview
+                    }
+                    ModelCatalogClient.PairResult.WifiRequired -> DownloadResult.WifiRequiredHeld
+                    ModelCatalogClient.PairResult.CleanupPending -> DownloadResult.CleanupPending
+                    ModelCatalogClient.PairResult.NoTrustedKey,
+                    ModelCatalogClient.PairResult.Unavailable -> DownloadResult.UnavailableHeld
+                }
+            } catch (cancel: CancellationException) {
+                // Never clear or auto-retry a durable operation. Before
+                // finalization it remains IN_FLIGHT; cancellation after
+                // final CREATE_NEW may leave a durable PREPARED receipt.
+                // Caller must recheck the journal, never infer activation,
+                // rollback or a failed download from cancellation alone.
+                throw cancel
+            } catch (_: Exception) {
+                return DownloadResult.CleanupPending
+            } finally {
+                token?.let { admittedPair.compareAndSet(it, null) }
+                controllerBusy.set(false)
+            }
         }
     }
 
@@ -464,6 +601,19 @@ internal object ModelDownloadJournal {
             selected = null
             if (exact.candidate != pairCandidate(spec)) throw Rejected()
             return journal.runPrepared(exact) { pairStore.prepare(base, spec, check, openParam, openBin) }
+        }
+        suspend fun preparePairExplicitFinalization(pairStore: DownloadedPairStore.SyntheticFixture, base: Path,
+            spec: DownloadedPairStore.SyntheticSpec, check: () -> Unit,
+            openParam: () -> java.io.InputStream, openBin: () -> java.io.InputStream,
+            afterSettled: () -> Unit = {}): DownloadedPairStore.SyntheticPrepared {
+            val exact = selected ?: throw Rejected()
+            selected = null
+            if (exact.candidate != pairCandidate(spec)) throw Rejected()
+            val inflight = withContext(Dispatchers.IO) { journal.beginPrepared(exact) }
+            val result = pairStore.prepare(base, spec, check, openParam, openBin)
+            afterSettled()
+            finalizeSettledPair(journal, inflight)
+            return result
         }
         fun idle() = journal.requireIdle()
         fun <T> downloadExplicit(work: () -> T): T {

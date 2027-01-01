@@ -5,6 +5,12 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.LinkOption
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -192,5 +198,106 @@ class ModelDownloadJournalTest {
         assertEquals(ModelDownloadJournal.Status.NO_MODEL,
             f.observe(ModelDownloadJournal.Kind.EMPTY, receipt(64)))
         reject { f.idle() }
+    }
+
+    @Test fun exactReviewReferenceIsOneShotAndExpiresWithoutNewAction() {
+        var now = 100L
+        val gate = ModelDownloadJournal.OneShotReview<String> { now }
+        val review = ModelDownloadJournal.OfferReview("1.0.0", 3L, 4L, 1L, "a".repeat(64))
+        val forged = ModelDownloadJournal.OfferReview("1.0.0", 3L, 4L, 1L, "a".repeat(64))
+        gate.set(review, "selected")
+        assertNull(gate.take(forged))
+        assertNull(gate.take(review))
+        gate.set(review, "selected")
+        assertEquals("selected", gate.take(review))
+        assertNull(gate.take(review))
+        gate.set(review, "selected")
+        now += 120_000L
+        assertNull(gate.take(review))
+        gate.set(review, "selected")
+        now--
+        assertNull(gate.take(review))
+        gate.set(review, "selected")
+        gate.clear()
+        assertNull(gate.take(review))
+    }
+
+    @Test fun actualSyntheticPairFailureNeverClearsDurableInflightOrLegacy() {
+        val base = newBase()
+        val old = Files.write(Files.createDirectory(base.resolve("models")).resolve("model.ncnn.bin"),
+            byteArrayOf(9))
+        val p = "7767517\n1 1\nInput data 0 1 in\n".toByteArray()
+        val b = byteArrayOf(1, 2, 3)
+        val f = fixture(base)
+        val spec = DownloadedPairStore.SyntheticSpec("1.0.0", receipt(1), p.size.toLong(),
+            ModelCatalogContract.digest(p), b.size.toLong(), ModelCatalogContract.digest(b),
+            "b".repeat(64), "c".repeat(64))
+        assertEquals(ModelDownloadJournal.Status.AVAILABLE, f.observePair(spec))
+        try {
+            f.preparePairExplicit(DownloadedPairStore.SyntheticFixture(), base, spec, {},
+                { ByteArrayInputStream(p) }, { ByteArrayInputStream(byteArrayOf(7)) })
+            fail("Expected failed pair byte validation")
+        } catch (_: DownloadedPairStore.Rejected) {}
+        assertTrue(String(Files.readAllBytes(root(base).resolve("0002.record")), Charsets.UTF_8).contains("\nIN_FLIGHT\n"))
+        assertTrue(Files.notExists(root(base).resolve("0003.record"), LinkOption.NOFOLLOW_LINKS))
+        pending { fixture(base).idle() }
+        assertArrayEquals(byteArrayOf(9), Files.readAllBytes(old))
+    }
+
+    @Test fun settledPairCancellationBeforeFinalCreateKeepsInflight() = runBlocking {
+        val base = newBase()
+        val p = "7767517\n1 1\nInput data 0 1 in\n".toByteArray()
+        val b = byteArrayOf(1, 2, 3)
+        val ownerRef = AtomicReference<Job?>(null)
+        val armed = AtomicBoolean(false)
+        val f = ModelDownloadJournal.SyntheticFixture(base) {
+            // Cancel inside finalization's pre-append root sync, not before
+            // the IO dispatch. The exact beforeCreate guard must deny it.
+            if (armed.get() && Files.notExists(root(base).resolve("0003.record")))
+                ownerRef.get()?.cancel()
+        }
+        val spec = DownloadedPairStore.SyntheticSpec("1.0.0", receipt(1), p.size.toLong(),
+            ModelCatalogContract.digest(p), b.size.toLong(), ModelCatalogContract.digest(b),
+            "b".repeat(64), "c".repeat(64))
+        assertEquals(ModelDownloadJournal.Status.AVAILABLE, f.observePair(spec))
+        val worker = launch {
+            ownerRef.set(checkNotNull(currentCoroutineContext()[Job]))
+            f.preparePairExplicitFinalization(DownloadedPairStore.SyntheticFixture(), base, spec, {},
+                { ByteArrayInputStream(p) }, { ByteArrayInputStream(b) },
+                afterSettled = { armed.set(true) })
+            fail("Cancelled caller may not claim completion")
+        }
+        worker.join()
+        assertTrue(worker.isCancelled)
+        assertTrue(String(Files.readAllBytes(root(base).resolve("0002.record")), Charsets.UTF_8).contains("\nIN_FLIGHT\n"))
+        assertTrue(Files.notExists(root(base).resolve("0003.record"), LinkOption.NOFOLLOW_LINKS))
+        pending { fixture(base).idle() }
+    }
+
+    @Test fun cancellationAfterFinalCreateSettlesPreparedReceiptWithoutCallerSuccess() = runBlocking {
+        val base = newBase()
+        val ownerRef = AtomicReference<Job?>(null)
+        val f = ModelDownloadJournal.SyntheticFixture(base) {
+            // Trigger cancellation only after actual final row creation,
+            // when the synchronous root force/reproof must still settle.
+            if (Files.exists(root(base).resolve("0003.record"))) ownerRef.get()?.cancel()
+        }
+        val p = "7767517\n1 1\nInput data 0 1 in\n".toByteArray()
+        val b = byteArrayOf(1, 2, 3)
+        val spec = DownloadedPairStore.SyntheticSpec("1.0.0", receipt(1), p.size.toLong(),
+            ModelCatalogContract.digest(p), b.size.toLong(), ModelCatalogContract.digest(b),
+            "b".repeat(64), "c".repeat(64))
+        assertEquals(ModelDownloadJournal.Status.AVAILABLE, f.observePair(spec))
+        val worker = launch {
+            ownerRef.set(checkNotNull(currentCoroutineContext()[Job]))
+            f.preparePairExplicitFinalization(DownloadedPairStore.SyntheticFixture(), base, spec, {},
+                { ByteArrayInputStream(p) }, { ByteArrayInputStream(b) })
+            fail("Cancelled caller may not claim completion")
+        }
+        worker.join()
+        assertTrue(worker.isCancelled)
+        assertTrue(String(Files.readAllBytes(root(base).resolve("0003.record")), Charsets.UTF_8).contains("\nPREPARED\n"))
+        assertEquals(ModelDownloadJournal.Status.PREPARED_RECEIPT_REVIEW, fixture(base).observePair(spec))
+        assertTrue(Files.notExists(root(base).resolve("0004.record"), LinkOption.NOFOLLOW_LINKS))
     }
 }
