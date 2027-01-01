@@ -1,17 +1,17 @@
-name: ShelfPulse keyless UI duplicate manifest provenance diagnostic
+name: ShelfPulse keyless UI remaining merged manifest inspection
 on:
   push:
-    branches: ['qual/keyless-ui-manifest-duplicate-d4f41f89-v1']
+    branches: ['qual/keyless-ui-manifest-remaining-4b2c33c9-v1']
     paths: ['.github/workflows/android-keyless-model-ui-manifest-inspection.yml']
 permissions:
   contents: read
 jobs:
   qualify:
-    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-ui-manifest-duplicate-d4f41f89-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-ui-manifest-remaining-4b2c33c9-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
-      group: shelfpulse-keyless-ui-manifest-duplicate-d4f41f89-v1
+      group: shelfpulse-keyless-ui-manifest-remaining-4b2c33c9-v1
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -19,7 +19,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
-      - name: Verify exact diagnostic parent and unchanged source
+      - name: Verify exact manifest diagnostic parent and unchanged source
         id: source
         shell: bash
         run: |
@@ -31,9 +31,9 @@ jobs:
               return subprocess.check_output(["git", *args], text=True).strip()
           def need(ok):
               if not ok: raise ValueError("Exact owned pair source differs")
-          base = "d4f41f89b3075050ccade0dd4cad5dc91e07e1d5"
+          base = "4b2c33c9ae080a9125eb447c56ddcb126adc9e4d"
           workflow = ".github/workflows/android-keyless-model-ui-manifest-inspection.yml"
-          branch = "refs/heads/qual/keyless-ui-manifest-duplicate-d4f41f89-v1"
+          branch = "refs/heads/qual/keyless-ui-manifest-remaining-4b2c33c9-v1"
           head = git("rev-parse","HEAD")
           need(head == os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD") == f"{head} {base}")
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
@@ -46,7 +46,7 @@ jobs:
           allowed = {".github/workflows/android-keyless-model-ui-manifest-inspection.yml":"M"}
           need(sorted(git("diff","--name-status","--no-renames",base,"HEAD").splitlines()) ==
                sorted(f"{status}\t{path}" for path,status in allowed.items()))
-          preimages = {".github/workflows/android-keyless-model-ui-manifest-inspection.yml":"1de4c0cce9e2b0475ac275471e9e8aeff44de67f"}
+          preimages = {".github/workflows/android-keyless-model-ui-manifest-inspection.yml":"fb18f2f0aa92df14a2b80dfd7e7371c1b8a444e6"}
           for path,digest in preimages.items():
               need(git("rev-parse",base+":"+path)==digest)
           for path,status in allowed.items():
@@ -61,7 +61,7 @@ jobs:
           need(Path(workflow).is_file() and not Path(workflow).is_symlink() and
                git("hash-object","--no-filters",workflow)==git("rev-parse","HEAD:"+workflow))
           need(not git("status","--porcelain"))
-          print("SHELFPULSE_KEYLESS_UI_MANIFEST_DUPLICATE_SOURCE_PASS pins=43 delta=1")
+          print("SHELFPULSE_KEYLESS_UI_MANIFEST_REMAINING_SOURCE_PASS pins=43 delta=1")
           PY
       - name: Verify no model assets before any build
         shell: bash
@@ -114,7 +114,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
           cache-disabled: true
-      - name: Inspect only duplicate keyless host report blocks
+      - name: Inspect only remaining host and test permission evidence
         shell: bash
         run: |
           set -euo pipefail
@@ -247,25 +247,43 @@ jobs:
                       # Keep each operation in order, even identical records.
                       # Never print raw path, report text or unknown source.
                       active["records"].append({"operation":op,"origin":origin,"indentation":"indented" if line[:1].isspace() else "unindented"})
-              duplicate=sum(len(v)>1 for v in blocks.values())
               missing=sum(not v for v in blocks.values())
               unknown=sum(r["origin"] in {"UNKNOWN","UNATTRIBUTED_FORM"} for v in blocks.values() for b in v for r in b["records"])
               empty=sum(not b["records"] for v in blocks.values() for b in v)
-              for tag,name in sorted(expected):
-                  evidence={"tag":tag,"attributes":expected[(tag,name)],"blocks":blocks[(tag,name)]}
-                  encoded=json.dumps(evidence,sort_keys=True,separators=(",",":"))
-                  need(len(encoded)<=32768)
-                  print("SHELFPULSE_KEYLESS_UI_HOST_PERMISSION_BLOCKS "+encoded)
-              print("SHELFPULSE_KEYLESS_UI_HOST_PROVENANCE_DIAGNOSTIC "+
-                    json.dumps({"tupleCount":len(expected),"blockCount":count,"duplicateIdentityCount":duplicate,
-                                "missingIdentityCount":missing,"unknownOriginCount":unknown,"emptyBlockCount":empty},
-                               sort_keys=True,separators=(",",":")))
-              need(duplicate>=1)
-              # A known duplicate remains HOLD for permission admission.
-              # This result is diagnostic evidence, not a successful trust gate.
-              print("SHELFPULSE_KEYLESS_UI_HOST_DUPLICATE_OBSERVED_NO_PERMISSION_ADMISSION")
-          need(mode=="keylessui")
-          for role,variant,task,pkg in (("host","debug","processDebugManifestForPackage",package),):
+              need(missing==0 and unknown==0 and empty==0)
+              dynamic=pkg+".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+              placeholder="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+              for (tag,name),items in blocks.items():
+                  attrs=expected[(tag,name)]
+                  if len(items)==1:
+                      need(items[0]["rawName"]==name)
+                      need(any(r["operation"] in ("ADDED","MERGED","IMPLIED","INJECTED") and
+                               r["indentation"]=="unindented" for r in items[0]["records"]))
+                  else:
+                      # Only the two exact observed AndroidX Core 1.15.0
+                      # dynamic receiver identities may have two blocks.
+                      # Keep both blocks and all repetitions, compare exact
+                      # raw heading order, attributes, origin, operation and
+                      # indentation sequence; never union arbitrary origins.
+                      need(name==dynamic and tag in ("permission","uses-permission") and len(items)==2)
+                      need(attrs==({"name":dynamic,"protectionLevel":"signature"} if tag=="permission" else {"name":dynamic}))
+                      need([b["rawName"] for b in items]==[placeholder,dynamic])
+                      core="maven:androidx.core:core:1.15.0"
+                      exact=[{"indentation":"unindented","operation":"ADDED","origin":core},
+                             {"indentation":"indented","operation":"ADDED","origin":core}]
+                      if tag=="permission": exact.append({"indentation":"indented","operation":"ADDED","origin":core})
+                      need(all(b["records"]==exact for b in items))
+              return [{"tag":tag,"attributes":expected[(tag,name)],"blocks":blocks[(tag,name)]}
+                      for tag,name in sorted(expected)]
+          # Actual host9 inventory from exact run 53108743257; evidence-only,
+          # no fresh host acceptance or permission admission here. Manual
+          # host must reproduce it exactly after the package suffix change.
+          prior_host=json.loads("[{\"attributes\":{\"name\":\"com.shelfpulse.ai.keylessui.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION\",\"protectionLevel\":\"signature\"},\"blocks\":[{\"rawName\":\"${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION\",\"records\":[{\"indentation\":\"unindented\",\"operation\":\"ADDED\",\"origin\":\"maven:androidx.core:core:1.15.0\"},{\"indentation\":\"indented\",\"operation\":\"ADDED\",\"origin\":\"maven:androidx.core:core:1.15.0\"},{\"indentation\":\"indented\",\"operation\":\"ADDED\",\"origin\":\"maven:androidx.core:core:1.15.0\"}]},{\"rawName\":\"com.shelfpulse.ai.keylessui.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION\",\"records\":[{\"indentation\":\"unindented\",\"operation\":\"ADDED\",\"origin\":\"maven:androidx.core:core:1.15.0\"},{\"indentation\":\"indented\",\"operation\":\"ADDED\",\"origin\":\"maven:androidx.core:core:1.15.0\"},{\"indentation\":\"indented\",\"operation\":\"ADDED\",\"origin\":\"maven:androidx.core:core:1.15.0\"}]}],\"tag\":\"permission\"},{\"attributes\":{\"name\":\"android.permission.ACCESS_NETWORK_STATE\"},\"blocks\":[{\"rawName\":\"android.permission.ACCESS_NETWORK_STATE\",\"records\":[{\"indentation\":\"unindented\",\"operation\":\"ADDED\",\"origin\":\"project:app/src/main/AndroidManifest.xml\"},{\"indentation\":\"unindented\",\"operation\":\"MERGED\",\"origin\":\"maven:androidx.work:work-runtime:2.9.1\"},{\"indentation\":\"unindented\",\"operation\":\"MERGED\",\"origin\":\"maven:androidx.work:work-runtime:2.9.1\"},{\"indentation\":\"indented\",\"operation\":\"ADDED\",\"origin\":\"project:app/src/main/AndroidManifest.xml\"}]}],\"tag\":\"uses-permission\"},{\"attributes\":{\"name\":\"android.permission.CAMERA\"},\"blocks\":[{\"rawName\":\"android.permission.CAMERA\",\"records\":[{\"indentation\":\"unindented\",\"operation\":\"ADDED\",\"origin\":\"project:app/src/main/AndroidManifest.xml\"},{\"indentation\":\"indented\",\"operation\":\"ADDED\",\"origin\":\"project:app/src/main/AndroidManifest.xml\"}]}],\"tag\":\"uses-permission\"},{\"attributes\":{\"name\":\"android.permission.FOREGROUND_SERVICE\"},\"blocks\":[{\"rawName\":\"android.permission.FOREGROUND_SERVICE\",\"records\":[{\"indentation\":\"unindented\",\"operation\":\"ADDED\",\"origin\":\"maven:androidx.work:work-runtime:2.9.1\"},{\"indentation\":\"indented\",\"operation\":\"ADDED\",\"origin\":\"maven:androidx.work:work-runtime:2.9.1\"}]}],\"tag\":\"uses-permission\"},{\"attributes\":{\"name\":\"android.permission.INTERNET\"},\"blocks\":[{\"rawName\":\"android.permission.INTERNET\",\"records\":[{\"indentation\":\"unindented\",\"operation\":\"ADDED\",\"origin\":\"project:app/src/main/AndroidManifest.xml\"},{\"indentation\":\"indented\",\"operation\":\"ADDED\",\"origin\":\"project:app/src/main/AndroidManifest.xml\"}]}],\"tag\":\"uses-permission\"},{\"attributes\":{\"name\":\"android.permission.RECEIVE_BOOT_COMPLETED\"},\"blocks\":[{\"rawName\":\"android.permission.RECEIVE_BOOT_COMPLETED\",\"records\":[{\"indentation\":\"unindented\",\"operation\":\"ADDED\",\"origin\":\"maven:androidx.work:work-runtime:2.9.1\"},{\"indentation\":\"indented\",\"operation\":\"ADDED\",\"origin\":\"maven:androidx.work:work-runtime:2.9.1\"}]}],\"tag\":\"uses-permission\"},{\"attributes\":{\"name\":\"android.permission.REQUEST_INSTALL_PACKAGES\"},\"blocks\":[{\"rawName\":\"android.permission.REQUEST_INSTALL_PACKAGES\",\"records\":[{\"indentation\":\"unindented\",\"operation\":\"ADDED\",\"origin\":\"project:app/src/main/AndroidManifest.xml\"},{\"indentation\":\"indented\",\"operation\":\"ADDED\",\"origin\":\"project:app/src/main/AndroidManifest.xml\"}]}],\"tag\":\"uses-permission\"},{\"attributes\":{\"name\":\"android.permission.WAKE_LOCK\"},\"blocks\":[{\"rawName\":\"android.permission.WAKE_LOCK\",\"records\":[{\"indentation\":\"unindented\",\"operation\":\"ADDED\",\"origin\":\"maven:androidx.work:work-runtime:2.9.1\"},{\"indentation\":\"indented\",\"operation\":\"ADDED\",\"origin\":\"maven:androidx.work:work-runtime:2.9.1\"}]}],\"tag\":\"uses-permission\"},{\"attributes\":{\"name\":\"com.shelfpulse.ai.keylessui.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION\"},\"blocks\":[{\"rawName\":\"${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION\",\"records\":[{\"indentation\":\"unindented\",\"operation\":\"ADDED\",\"origin\":\"maven:androidx.core:core:1.15.0\"},{\"indentation\":\"indented\",\"operation\":\"ADDED\",\"origin\":\"maven:androidx.core:core:1.15.0\"}]},{\"rawName\":\"com.shelfpulse.ai.keylessui.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION\",\"records\":[{\"indentation\":\"unindented\",\"operation\":\"ADDED\",\"origin\":\"maven:androidx.core:core:1.15.0\"},{\"indentation\":\"indented\",\"operation\":\"ADDED\",\"origin\":\"maven:androidx.core:core:1.15.0\"}]}],\"tag\":\"uses-permission\"}]")
+          need(len(prior_host)==9)
+          roles=(("test","debugAndroidTest","processDebugAndroidTestManifest",package+".test"),) if mode=="keylessui" else (
+                 ("host","debug","processDebugManifestForPackage",package),
+                 ("test","debugAndroidTest","processDebugAndroidTestManifest",package+".test"))
+          for role,variant,task,pkg in roles:
               path=choose_manifest(variant,task)
               data=bounded_file(path,1048576)
               root=ET.fromstring(data)
@@ -274,7 +292,7 @@ jobs:
               need(app is not None)
               if role=="host":
                   need(app.attrib.get(namespace+"name")=="com.shelfpulse.ai.ShelfPulseApplication")
-                  need(root.attrib.get(namespace+"versionCode")==("14" if mode=="keylessui" else "15"))
+                  need(root.attrib.get(namespace+"versionCode")=="15" and root.attrib.get(namespace+"versionName")=="2.5.1")
                   need(len([x for x in app.findall("activity") if x.attrib.get(namespace+"name")=="com.shelfpulse.ai.ui.MainActivity"])==1)
                   need(not root.findall("instrumentation"))
               else:
@@ -283,10 +301,24 @@ jobs:
                        inst[0].attrib.get(namespace+"targetPackage")==package)
               tuples=parse_permissions(root)
               report=bounded_file(choose_report(role),4194304)
-              need(all(tuples.get(k)==v for k,v in declared.items()))
-              provenance_diagnostic(report,tuples,pkg)
+              rows=provenance_diagnostic(report,tuples,pkg)
+              if role=="host":
+                  need(mode=="manualui" and all(tuples.get(k)==v for k,v in declared.items()))
+                  expected_manual=json.loads(json.dumps(prior_host).replace("com.shelfpulse.ai.keylessui.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+                                                                           "com.shelfpulse.ai.manualui.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"))
+                  need(rows==expected_manual)
+              for row in rows:
+                  evidence={"profile":mode,"role":role,"package":pkg,**row}
+                  serialized=json.dumps(evidence,sort_keys=True,separators=(",",":"))
+                  need(len(serialized)<=32768)
+                  print("SHELFPULSE_KEYLESS_UI_REMAINING_PERMISSION_BLOCKS "+serialized)
+              receipt={"profile":mode,"role":role,"package":pkg,"manifestSha256":hashlib.sha256(data).hexdigest(),
+                       "tupleCount":len(rows),"blockCount":sum(len(r["blocks"]) for r in rows),
+                       "duplicateIdentityCount":sum(len(r["blocks"])>1 for r in rows),"unknownOriginCount":0}
+              print("SHELFPULSE_KEYLESS_UI_REMAINING_PERMISSION_RECEIPT "+json.dumps(receipt,sort_keys=True,separators=(",",":")))
           PY
-          for mode in keylessui; do
+          echo SHELFPULSE_KEYLESS_UI_PRIOR_HOST9_DIAGNOSTIC_RETAINED_NO_READMISSION
+          for mode in keylessui manualui; do
             if [[ "$mode" == keylessui ]]; then manual=false; downloadable=true; else manual=true; downloadable=false; fi
             start="$(python -B -c 'import time; print(time.time_ns())')"
             bash gradlew --no-daemon :app:processDebugManifestForPackage :app:processDebugAndroidTestManifest -PshelfpulseKeylessUiFixture=true -PmodelFree="$manual" -PdownloadableEngine="$downloadable" -PotaUnsigned=true --rerun-tasks --no-build-cache
@@ -294,7 +326,7 @@ jobs:
             test ! -e app/build/outputs/apk
             python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
           done
-          echo SHELFPULSE_KEYLESS_UI_HOST_DIAGNOSTIC_ONLY_NO_APK_OR_INSTALL
+          echo SHELFPULSE_KEYLESS_UI_REMAINING_MANIFEST_EVIDENCE_NO_APK_OR_INSTALL_NO_PERMISSION_ADMISSION
       - name: Verify unchanged tracked source, data, model, and OTA
         if: always() && steps.source.outcome == 'success'
         shell: bash
@@ -303,7 +335,7 @@ jobs:
           git diff --exit-code
           git diff --cached --exit-code
           test -z "$(git status --porcelain --untracked-files=no)"
-          git diff --exit-code d4f41f89b3075050ccade0dd4cad5dc91e07e1d5 HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml
+          git diff --exit-code 4b2c33c9ae080a9125eb447c56ddcb126adc9e4d HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml
           test ! -e app/build/outputs/apk
           test ! -e app/build/test-results
           python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
