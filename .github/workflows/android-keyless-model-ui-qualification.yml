@@ -1,17 +1,17 @@
-name: ShelfPulse keyless model UI qualification
+name: ShelfPulse keyless host APK counter diagnostic
 on:
   push:
-    branches: ['qual/keyless-model-ui-four-role-d2b61ca3-v1']
+    branches: ['qual/keyless-ui-apk-counter-5cfa2fbf-v1']
     paths: ['.github/workflows/android-keyless-model-ui-qualification.yml']
 permissions:
   contents: read
 jobs:
   qualify:
-    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-model-ui-four-role-d2b61ca3-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-ui-apk-counter-5cfa2fbf-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 20
     concurrency:
-      group: shelfpulse-keyless-model-ui-four-role-d2b61ca3-v1
+      group: shelfpulse-keyless-ui-apk-counter-5cfa2fbf-v1
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -31,22 +31,23 @@ jobs:
               return subprocess.check_output(["git", *args], text=True).strip()
           def need(ok):
               if not ok: raise ValueError("Exact owned pair source differs")
-          base = "d2b61ca341cd125c8b9644f78e81e76dfab0878c"
+          base = "5cfa2fbf60707660aa0dfbadc1f0e7bfb5cbd740"
           workflow = ".github/workflows/android-keyless-model-ui-qualification.yml"
-          branch = "refs/heads/qual/keyless-model-ui-four-role-d2b61ca3-v1"
+          branch = "refs/heads/qual/keyless-ui-apk-counter-5cfa2fbf-v1"
           head = git("rev-parse","HEAD")
           need(head == os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD") == f"{head} {base}")
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
           need(event.get("before")=="0"*40 and event.get("after")==head and event.get("ref")==branch and
-               event.get("created") is True and event.get("deleted") is False)
+               event.get("created") is True and event.get("deleted") is False and
+               event.get("sender",{}).get("login")=="tahadeab-ai" and event.get("sender",{}).get("id")==298242713)
           need(os.environ["GITHUB_REF"] == branch and os.environ["GITHUB_EVENT_NAME"] == "push" and
                os.environ["GITHUB_RUN_ATTEMPT"] == "1" and os.environ["GITHUB_REPOSITORY"] == "tahadeab-ai/shelf-pulse-ai" and
                os.environ["GITHUB_WORKFLOW_SHA"] == head and
                os.environ["GITHUB_WORKFLOW_REF"] == f"tahadeab-ai/shelf-pulse-ai/{workflow}@{branch}")
-          allowed = {workflow:"M","app/src/main/java/com/shelfpulse/ai/ui/MainActivity.kt":"M"}
+          allowed = {workflow:"M"}
           need(sorted(git("diff","--name-status","--no-renames",base,"HEAD").splitlines()) ==
                sorted(f"{status}\t{path}" for path,status in allowed.items()))
-          preimages = {workflow:"0dac74f70ca1a180e7e3cdb3dd929d6a94a66a73","app/src/main/java/com/shelfpulse/ai/ui/MainActivity.kt":"9133a81c0ae95f0bbf63fe4904d634fb153b79d1"}
+          preimages = {workflow:"fe8512aa304315b27665423d8307a12669a0d6b4"}
           for path,digest in preimages.items():
               need(git("rev-parse",base+":"+path)==digest)
           for path,status in allowed.items():
@@ -61,7 +62,7 @@ jobs:
           need(Path(workflow).is_file() and not Path(workflow).is_symlink() and
                git("hash-object","--no-filters",workflow)==git("rev-parse","HEAD:"+workflow))
           need(not git("status","--porcelain"))
-          print("SHELFPULSE_KEYLESS_UI_EXACT_SOURCE_PASS pins=44 delta=2")
+          print("SHELFPULSE_KEYLESS_UI_EXACT_SOURCE_PASS pins=44 delta=1")
           PY
       - name: Verify no model assets before any build
         shell: bash
@@ -114,49 +115,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
           cache-disabled: true
-      - name: Actual fresh 3 keyless UI JVM tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
-          test ! -e app/build/test-results/testDebugUnitTest
-          test ! -e app/build/generated/source/buildConfig/debug/com/shelfpulse/ai/BuildConfig.java
-          start_ns="$(python -B -c 'import time; print(time.time_ns())')"
-          bash gradlew :app:testDebugUnitTest --rerun --no-build-cache -PmodelFree=false -PdownloadableEngine=true -PotaUnsigned=true --tests com.shelfpulse.ai.ui.components.ModelDownloadDialogTest
-          python -B -I - "$start_ns" <<'PY'
-          import re,sys,xml.etree.ElementTree as ET
-          from pathlib import Path
-          def need(ok):
-              if not ok: raise ValueError("Exact fresh owned pair JVM evidence differs")
-          start = int(sys.argv[1])
-          config = Path("app/build/generated/source/buildConfig/debug/com/shelfpulse/ai/BuildConfig.java")
-          need(config.is_file() and not config.is_symlink() and 0 < config.stat().st_size <= 262144 and config.stat().st_mtime_ns >= start)
-          raw = config.read_text(encoding="utf-8")
-          for typ,key,value in (("boolean","MODEL_FREE","false"),("boolean","DOWNLOADABLE_ENGINE","true"),
-                                ("int","VERSION_CODE","14"),("String","VERSION_NAME",'"2.5.0-downloadable-dev"'),
-                                ("String","APPLICATION_ID",'"com.shelfpulse.ai"')):
-              need(re.findall(rf"public static final {typ} {key} = ([^;]+);",raw)==[value])
-          tests = {"com.shelfpulse.ai.ui.components.ModelDownloadDialogTest":["entryOnlyInDownloadableHistoryLiveAndVideo","keylessStatusDoesNotClaimCatalogOrDownloadAvailable","provisionedKeyAloneStillDoesNotEnableDownloadOrInference"]}
-          root = Path("app/build/test-results/testDebugUnitTest")
-          expected = {root / f"TEST-{name}.xml" for name in tests}
-          reports = set(root.glob("TEST-*.xml"))
-          need(expected == reports)
-          for p in expected:
-              need(p.is_file() and not p.is_symlink() and 0 < p.stat().st_size <= 1048576 and p.stat().st_mtime_ns >= start)
-              suite = ET.parse(p).getroot()
-              name = suite.attrib.get("name")
-              need(name in tests and p.name == f"TEST-{name}.xml" and suite.tag == "testsuite")
-              cases = suite.findall("testcase")
-              need(suite.attrib.get("tests")==str(len(tests[name])) and
-                   all(suite.attrib.get(k)=="0" for k in ("failures","errors","skipped")) and
-                   len(cases)==len(tests[name]) and {c.attrib.get("name") for c in cases}==set(tests[name]) and
-                   all(c.attrib.get("classname")==name and not list(c) for c in cases))
-          need(sum(map(len,tests.values()))==3)
-          need(not any(Path("app/build/outputs").rglob("*.apk")))
-          print("SHELFPULSE_KEYLESS_UI_3_FRESH_JVM_PASS")
-          PY
-          python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
-      - name: Prepare native SDKs and fresh owned API31 emulator
+      - name: Prepare exact native build prerequisites only
         shell: bash
         run: |
           set -euo pipefail
@@ -164,59 +123,37 @@ jobs:
           test -f app/src/main/cpp/third_party/ncnn-android-vulkan/x86_64/lib/cmake/ncnn/ncnnConfig.cmake
           test -d app/src/main/cpp/third_party/opencv-mobile-android/sdk/native/staticlibs/x86_64
           python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
-          test -c /dev/kvm
-          sudo chgrp "$(id -gn)" /dev/kvm
-          sudo chmod g+rw /dev/kvm
-          if ! ldconfig -p | grep 'libpulse.so.0' >/dev/null; then
-            # Prior official Ubuntu package index referenced a retired dependency
-            # and returned HTTP 404. Refresh only the existing configured indexes.
-            sudo timeout --kill-after=15s 180s apt-get -q -o APT::Update::Error-Mode=any -o Acquire::Retries=0 update
-            sudo timeout --kill-after=15s 120s apt-get -qy --no-install-recommends --no-upgrade --no-remove -o Acquire::Retries=0 install libpulse0
-            ldconfig -p | grep 'libpulse.so.0' >/dev/null
-          fi
-          sdk="$ANDROID_HOME"
-          test -d "$sdk"
-          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
-          test -x "$manager"
-          image='system-images;android-31;google_apis;x86_64'
-          "$manager" --sdk_root="$sdk" --install emulator "$image"
-          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-keyless-ui-android"
-          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
-          test ! -e "$ANDROID_USER_HOME"
-          mkdir -p "$ANDROID_AVD_HOME"
-          "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --name shelfpulse_keyless_ui_api31 --package "$image" --path "$ANDROID_AVD_HOME/shelfpulse_keyless_ui_api31.avd" <<< no
-          test -s "$ANDROID_AVD_HOME/shelfpulse_keyless_ui_api31.ini"
-          test "$("$sdk/emulator/emulator" -list-avds)" = shelfpulse_keyless_ui_api31
-      - name: Assemble two isolated real-UI debug fixtures
+      - name: Inspect only the prior failed keyless host APK counter
         shell: bash
         run: |
           set -euo pipefail
-          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-keyless-ui-android"
-          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
           umask 077
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-counter-debug"
+          test ! -e "$ANDROID_USER_HOME"
+          test ! -L "$ANDROID_USER_HOME"
+          mkdir "$ANDROID_USER_HOME"
           key="$ANDROID_USER_HOME/debug.keystore"
           test ! -e "$key"
-          keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Disposable ShelfPulse Keyless Model UI Debug'
+          test ! -L "$key"
+          keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Disposable ShelfPulse Keyless Counter Diagnostic'
           signer="$(keytool -exportcert -keystore "$key" -storepass android -alias androiddebugkey | sha256sum | cut -d ' ' -f 1)"
           [[ "$signer" =~ ^[a-f0-9]{64}$ ]]
           export SHELFPULSE_UI_SIGNER_SHA256="$signer"
-          output="$RUNNER_TEMP/shelfpulse-keyless-ui-apks"
-          test ! -e "$output"
-          mkdir "$output"
-          for mode in keylessui manualui; do
-            python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
-            if [[ "$mode" == keylessui ]]; then manual=false; downloadable=true; else manual=true; downloadable=false; fi
-            bash gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -PshelfpulseKeylessUiFixture=true -PmodelFree="$manual" -PdownloadableEngine="$downloadable" -PotaUnsigned=true --no-build-cache
-            export SHELFPULSE_UI_MODE="$mode"
-            python -B - <<'PY'
-          import hashlib,os,re,shutil,subprocess,zipfile,xml.etree.ElementTree as ET
+          python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
+          test ! -e app/build/outputs/apk
+          test ! -L app/build/outputs/apk
+          # Existing Gradle admission requires the exact host/test assemble pair.
+          # No manual profile, JVM repeat, emulator, install, or UI execution.
+          bash gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -PshelfpulseKeylessUiFixture=true -PmodelFree=false -PdownloadableEngine=true -PotaUnsigned=true --no-build-cache
+          python -B - <<'PY'
+          import hashlib,os,re,subprocess,zipfile,xml.etree.ElementTree as ET
           from pathlib import Path
+          import collections,stat
           def need(ok):
               if not ok: raise ValueError("UI fixture APK privacy or identity differs")
-          mode=os.environ["SHELFPULSE_UI_MODE"]
-          need(mode in ("keylessui","manualui"))
-          package="com.shelfpulse.ai."+mode
-          code="14" if mode=="keylessui" else "15"
+          mode="keylessui"
+          package="com.shelfpulse.ai.keylessui"
+          code="14"
           sdk=Path(os.environ["ANDROID_HOME"])
           apksigner=sdk/"build-tools/35.0.0/apksigner"
           analyzer=sdk/"cmdline-tools/latest/bin/apkanalyzer"
@@ -234,34 +171,6 @@ jobs:
           host=Path("app/build/outputs/apk/debug/app-debug.apk")
           test=Path("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")
           ns="{http://schemas.android.com/apk/res/android}"
-          # Prior actual host tuples: 4b2c33c9 run53108743257/keyless,
-          # 7933c682 run53112670643/manual. Both exact test manifest
-          # line maps show node + name attribute at the same line from
-          # androidx.test:core:1.6.1. Official Maven AAR manifest line24
-          # contains one direct uses-permission with its name on that line.
-          # Verify the actual resolved AAR bytes (not a parallel download),
-          # then compare the complete typed final APK XML tuples.
-          import collections,stat
-          gradle_home=Path(os.environ.get("GRADLE_USER_HOME",str(Path.home()/".gradle")))
-          coordinate=gradle_home/"caches/modules-2/files-2.1/androidx.test/core/1.6.1"
-          need(coordinate.is_dir() and not coordinate.is_symlink() and coordinate.resolve()==coordinate.absolute())
-          candidates=list(coordinate.glob("*/core-1.6.1.aar"))
-          need(len(candidates)==1)
-          aar=candidates[0]
-          need(stat.S_ISREG(aar.lstat().st_mode) and not aar.parent.is_symlink() and
-               aar.resolve()==aar.absolute() and re.fullmatch(r"[0-9a-f]{40}",aar.parent.name) is not None and
-               aar.stat().st_size==89304)
-          with aar.open("rb") as source: aar_bytes=source.read(89305)
-          need(len(aar_bytes)==89304 and hashlib.sha1(aar_bytes).hexdigest()==aar.parent.name and
-               hashlib.sha256(aar_bytes).hexdigest()=="7a7af31c21785ddb7c4319c838847e6d4d9b5bb531f3a951481ec3b98780bf51")
-          import io
-          with zipfile.ZipFile(io.BytesIO(aar_bytes)) as z:
-              entries=[x for x in z.infolist() if x.filename=="AndroidManifest.xml"]
-              need(len(entries)==1 and 0<entries[0].file_size<=65536)
-              raw_manifest=z.read(entries[0])
-          need(hashlib.sha256(raw_manifest).hexdigest()=="f9c220415bfe12c442142ea70ba1a6d21399146ff351bf6325074c974153c49a")
-          library=ET.fromstring(raw_manifest)
-          need(library.tag=="manifest" and library.attrib.get("package")=="androidx.test.core")
           def permission_tag(tag):
               local=tag.rsplit("}",1)[-1]
               return local in ("permission","permission-group","permission-tree") or local.startswith("uses-permission")
@@ -287,580 +196,86 @@ jobs:
                     "android.permission.INTERNET","android.permission.RECEIVE_BOOT_COMPLETED",
                     "android.permission.REQUEST_INSTALL_PACKAGES","android.permission.WAKE_LOCK",dynamic)]
               return collections.Counter(uses+[("permission",tuple(sorted(((ns+"name",dynamic),(ns+"protectionLevel","signature")))))])
-          need(permission_tuples(library)==expected_permissions("androidx.test.core","test"))
-          print("SHELFPULSE_KEYLESS_UI_"+mode.upper()+"_TEST_CORE_161_EXACT_AAR_PASS")
           def verify_permissions(root,pkg,kind):
               need(root.tag=="manifest" and root.attrib.get("package")==pkg)
               actual=permission_tuples(root)
               expected=expected_permissions(pkg,kind)
               need(sum(actual.values())==(9 if kind=="host" else 1) and actual==expected)
-          # Independent synthetic parser fixtures (no Android execution):
-          # exact host/test positives, plus mandatory duplicate/extra/missing,
-          # wrong attribute, unknown tag, nested role or wrong package refusal.
-          def fixture_root(pkg,kind):
-              root=ET.Element("manifest",{"package":pkg})
-              for (tag,attributes),count in expected_permissions(pkg,kind).items():
-                  need(count==1)
-                  ET.SubElement(root,tag,dict(attributes))
-              return root
-          cases=0
-          for pk,kind in ((package,"host"),(package+".test","test")):
-              verify_permissions(fixture_root(pk,kind),pk,kind)
-              for variant in ("duplicate","extra","missing","attribute","unknown-tag","nested","wrong-package"):
-                  fixture=fixture_root(pk,kind)
-                  node=fixture[0]
-                  if variant=="duplicate": ET.SubElement(fixture,node.tag,dict(node.attrib))
-                  elif variant=="extra": ET.SubElement(fixture,"uses-permission",{ns+"name":"android.permission.ACCESS_FINE_LOCATION"})
-                  elif variant=="missing": fixture.remove(node)
-                  elif variant=="attribute": node.set(ns+"maxSdkVersion","31")
-                  elif variant=="unknown-tag": node.tag="uses-permission-sdk-23"
-                  elif variant=="nested":
-                      fixture.remove(node)
-                      ET.SubElement(fixture,"application").append(node)
-                  elif variant=="wrong-package": fixture.set("package","com.example.invalid")
-                  try: verify_permissions(fixture,pk,kind)
-                  except ValueError: cases+=1
-                  else: raise ValueError("Permission projection accepted invalid fixture")
-          need(cases==14)
-          print("SHELFPULSE_KEYLESS_UI_"+mode.upper()+"_APK_PERMISSION_PARSER_FIXTURES_PASS negatives=14")
-          output=Path(os.environ["RUNNER_TEMP"])/"shelfpulse-keyless-ui-apks"
-          for src,kind,pkg in ((host,"host",package),(test,"test",package+".test")):
-              need(src.is_file() and not src.is_symlink() and 0<src.stat().st_size<=268435456)
-              result=subprocess.run([str(apksigner),"verify","--verbose","--print-certs",str(src)],capture_output=True,text=True,timeout=45)
-              need(result.returncode==0 and len(result.stdout)<=1048576)
-              lines=result.stdout.splitlines()
-              need(lines.count("Verifies")==1 and [x.strip() for x in lines if x.strip().startswith("Number of signers")]==["Number of signers: 1"])
-              rows=[x.strip() for x in lines if "certificate SHA-256 digest" in x]
-              need(1<=len(rows)<=8 and all(signer_pattern.fullmatch(x) and signer_pattern.fullmatch(x).group(1).lower()==expected_signer for x in rows))
-              xml=subprocess.run([str(analyzer),"manifest","print",str(src)],capture_output=True,text=True,timeout=45)
-              need(xml.returncode==0 and 0<len(xml.stdout)<=1048576)
-              root=ET.fromstring(xml.stdout)
-              need(root.tag=="manifest" and root.attrib.get("package")==pkg)
-              app=root.find("application")
-              need(app is not None)
-              verify_permissions(root,pkg,kind)
-              if kind=="host":
-                  need(root.attrib.get(ns+"versionCode")==code)
-                  need(app.attrib.get(ns+"name")=="com.shelfpulse.ai.ShelfPulseApplication" and
-                       app.attrib.get(ns+"debuggable")=="true" and app.attrib.get(ns+"allowBackup")=="false" and
-                       app.attrib.get(ns+"usesCleartextTraffic")=="false")
-                  activity=[x for x in app.findall("activity") if x.attrib.get(ns+"name")=="com.shelfpulse.ai.ui.MainActivity"]
-                  need(len(activity)==1 and activity[0].attrib.get(ns+"exported")=="true")
-                  need(not root.findall("instrumentation"))
-              else:
-                  inst=root.findall("instrumentation")
-                  need(len(inst)==1 and inst[0].attrib.get(ns+"name")=="androidx.test.runner.AndroidJUnitRunner" and inst[0].attrib.get(ns+"targetPackage")==package)
+          def classify(actual,expected,pkg):
+              if actual==expected: return "EXACT_TYPED_TUPLES"
+              if any(count!=1 for count in actual.values()): return "DUPLICATE_IDENTICAL_TUPLE"
+              dynamic=pkg+".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+              signature=("permission",tuple(sorted(((ns+"name",dynamic),(ns+"protectionLevel","signature")))))
+              # Only the complete exact original projection minus one expected
+              # declaration, plus the sole same identity/all attrs numeric alias,
+              # qualifies a diagnostic category. Never normalizes/admit it.
+              if expected-actual==collections.Counter([signature]):
+                  for value,label in (("2","SOLE_SIGNATURE_DECIMAL_2"),("0x2","SOLE_SIGNATURE_HEX_2")):
+                      alias=("permission",tuple(sorted(((ns+"name",dynamic),(ns+"protectionLevel",value)))))
+                      if actual-expected==collections.Counter([alias]):
+                          return label
+              if sum(actual.values())<sum(expected.values()): return "COUNT_LOWER"
+              if sum(actual.values())>sum(expected.values()): return "COUNT_HIGHER"
+              def identities(counter):
+                  rows=collections.Counter()
+                  for (tag,attrs),count in counter.items():
+                      rows[(tag,dict(attrs).get(ns+"name"))]+=count
+                  return rows
+              if identities(actual)!=identities(expected): return "IDENTITY_DIFFERENCE"
+              return "ATTRIBUTE_DIFFERENCE_OTHER"
+          expected=expected_permissions(package,"host")
+          def altered(value):
+              result=expected.copy()
+              dynamic=package+".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+              signature=("permission",tuple(sorted(((ns+"name",dynamic),(ns+"protectionLevel","signature")))))
+              del result[signature]
+              result[("permission",tuple(sorted(((ns+"name",dynamic),(ns+"protectionLevel",value)))))] = 1
+              return result
+          fixtures=[
+              (expected,"EXACT_TYPED_TUPLES"),
+              (altered("2"),"SOLE_SIGNATURE_DECIMAL_2"),
+              (altered("0x2"),"SOLE_SIGNATURE_HEX_2"),
+              (altered("3"),"ATTRIBUTE_DIFFERENCE_OTHER"),
+              (expected+collections.Counter([used("android.permission.ACCESS_FINE_LOCATION")]),"COUNT_HIGHER"),
+              (expected-collections.Counter([used("android.permission.CAMERA")]),"COUNT_LOWER"),
+              (expected+collections.Counter([used("android.permission.CAMERA")]),"DUPLICATE_IDENTICAL_TUPLE"),
+              (expected-collections.Counter([used("android.permission.CAMERA")])+collections.Counter([used("android.permission.ACCESS_FINE_LOCATION")]),"IDENTITY_DIFFERENCE"),
+              (altered("2")+collections.Counter([used("android.permission.ACCESS_FINE_LOCATION")]),"COUNT_HIGHER"),
+          ]
+          need(all(classify(actual,expected,package)==label for actual,label in fixtures))
+          print("SHELFPULSE_KEYLESS_HOST_COUNTER_CLASSIFIER_FIXTURES_PASS cases=9")
+          # Both generated debug APKs remain private; no copy/artifact/install.
+          for src,kind in ((host,"host"),(test,"test")):
+              need(stat.S_ISREG(src.lstat().st_mode) and 0<src.stat().st_size<=268435456)
               with zipfile.ZipFile(src) as z:
                   names=z.namelist()
                   need(len(set(names))==len(names) and not any(n.lower().startswith("assets/models/") or "model.ncnn." in n.lower() for n in names))
                   need(not any(n.startswith("lib/") and not n.startswith("lib/x86_64/") for n in names))
                   if kind=="host": need("lib/x86_64/lib_shelfpulse_native.so" in names)
-              destination=output/(mode+"-"+kind+".apk")
-              with src.open("rb") as source, destination.open("xb") as target:
-                  expected=hashlib.file_digest(source,"sha256").hexdigest()
-                  source.seek(0)
-                  shutil.copyfileobj(source,target)
-              with destination.open("rb") as f: need(hashlib.file_digest(f,"sha256").hexdigest()==expected)
-              with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as f:
-                  f.write("SHELFPULSE_UI_"+mode.upper()+"_"+kind.upper()+"_SHA256="+expected+"\n")
-              print("SHELFPULSE_KEYLESS_UI_"+mode.upper()+"_"+kind.upper()+"_EXACT_FINAL_APK_PERMISSION_PASS tuples="+str(9 if kind=="host" else 1))
-          print("SHELFPULSE_KEYLESS_UI_"+mode.upper()+"_PRIVATE_SIGNED_APK_IDENTITY_PASS")
+          result=subprocess.run([str(apksigner),"verify","--verbose","--print-certs",str(host)],capture_output=True,text=True,timeout=45)
+          need(result.returncode==0 and len(result.stdout)<=1048576)
+          lines=result.stdout.splitlines()
+          need(lines.count("Verifies")==1 and [x.strip() for x in lines if x.strip().startswith("Number of signers")]==["Number of signers: 1"])
+          rows=[x.strip() for x in lines if "certificate SHA-256 digest" in x]
+          need(1<=len(rows)<=8 and all(signer_pattern.fullmatch(x) and signer_pattern.fullmatch(x).group(1).lower()==expected_signer for x in rows))
+          xml=subprocess.run([str(analyzer),"manifest","print",str(host)],capture_output=True,text=True,timeout=45)
+          need(xml.returncode==0 and 0<len(xml.stdout)<=1048576)
+          root=ET.fromstring(xml.stdout)
+          need(root.tag=="manifest" and root.attrib.get("package")==package)
+          need(root.find("application") is not None)
+          try:
+              actual=permission_tuples(root)
+          except ValueError:
+              print("SHELFPULSE_KEYLESS_HOST_COUNTER_CATEGORY STRUCTURAL_MISMATCH",flush=True)
+              raise
+          category=classify(actual,expected,package)
+          print("SHELFPULSE_KEYLESS_HOST_COUNTER_CATEGORY "+category,flush=True)
+          # Original exact failed permission gate is unchanged. No category
+          # can normalize or grant admission, even a numeric-only mismatch.
+          verify_permissions(root,package,"host")
+          print("SHELFPULSE_KEYLESS_HOST_COUNTER_DIAGNOSTIC_EXACT_ONLY_NO_ADMISSION")
           PY
-          done
-          test "$(find "$output" -maxdepth 1 -type f -name '*.apk' | wc -l)" = 4
-          echo SHELFPULSE_KEYLESS_UI_FOUR_ROLE_PERMISSION_GATE_PASS
           python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
-      - name: Write bounded private exact UI receipt validator
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          test ! -e "$RUNNER_TEMP/assert-keyless-ui-receipt.py"
-          cat > "$RUNNER_TEMP/assert-keyless-ui-receipt.py" <<'PY'
-          import sys,re,stat
-          from pathlib import Path
-          def reject(reason):
-              # Only fixed internal category strings reach logs.
-              print("SHELFPULSE_UI_RECEIPT_UNQUALIFIED_"+reason)
-              raise ValueError("API31 UI receipt not qualified")
-          def bounded(path):
-              p=Path(path)
-              st=p.lstat()
-              if not stat.S_ISREG(st.st_mode) or st.st_size>65536: reject("BOUND")
-              with p.open("rb") as fp: data=fp.read(65537)
-              if len(data)>65536: reject("BOUND")
-              return data
-          data,stderr=bounded(sys.argv[1]),bounded(sys.argv[2])
-          try: lines=[row.removesuffix("\r") for row in data.decode("utf-8",errors="strict").split("\n")]
-          except UnicodeError: reject("UTF8")
-          if any("\r" in row for row in lines): reject("EMBEDDED_CR")
-          # Parse the reserved protocol as an ordered state machine. Unknown,
-          # malformed, or duplicate keys cannot disappear into ignored text.
-          status_prefix="INSTRUMENTATION_STATUS: "
-          code_prefix="INSTRUMENTATION_STATUS_CODE: "
-          result_prefix="INSTRUMENTATION_RESULT: "
-          terminal_prefix="INSTRUMENTATION_CODE: "
-          allowed_status={"class","test","numtests","current","id","stream","stack","shelfpulse_keyless_ui"}
-          grouped=[]
-          group={}
-          result_lines=[]
-          result_seen=False
-          terminal_seen=False
-          continuing=None
-          for row in lines:
-              if row.startswith(status_prefix):
-                  if result_seen or terminal_seen: reject("STATUS_AFTER_RESULT")
-                  field=row.removeprefix(status_prefix)
-                  key,sep,value=field.partition("=")
-                  if not sep or key not in allowed_status or key in group: reject("STATUS_FIELDS")
-                  group[key]=value
-                  continuing=key if key in ("stream","stack") else None
-              elif row.startswith(code_prefix):
-                  if result_seen or terminal_seen or not group: reject("STATUS_PHASE")
-                  code=row.removeprefix(code_prefix)
-                  if code not in ("1","2","0","-2"): reject("STATUS_CODES")
-                  grouped.append((code,group))
-                  group={}
-                  continuing=None
-              elif row.startswith(result_prefix):
-                  if result_seen or terminal_seen or group or not grouped or grouped[-1][0] not in ("0","-2"):
-                      reject("RESULT_PHASE")
-                  field=row.removeprefix(result_prefix)
-                  key,sep,value=field.partition("=")
-                  if not sep or key!="stream": reject("RESULT_FIELDS")
-                  result_seen=True
-                  result_lines.append(value)
-                  continuing="result"
-              elif row.startswith(terminal_prefix):
-                  if terminal_seen or not result_seen or group or row!=terminal_prefix+"-1":
-                      reject("TERMINAL_PROTOCOL")
-                  terminal_seen=True
-                  continuing=None
-              elif row.lstrip().startswith("INSTRUMENTATION_"):
-                  reject("RESERVED_PROTOCOL")
-              elif continuing=="result":
-                  result_lines.append(row)
-              elif continuing in ("stream","stack"):
-                  # Stack/stream continuation stays private; never emit it.
-                  pass
-              elif row.strip():
-                  reject("UNATTRIBUTED_TEXT")
-          if group or not result_seen or not terminal_seen: reject("INCOMPLETE_PROTOCOL")
-          if sys.argv[3]!="0" or stderr or not data.endswith(b"\n"):
-              reject("INSTRUMENTATION_TERMINAL")
-          if any(re.search(r"INSTRUMENTATION_FAILED|Short Msg:|INSTRUMENTATION_ABORTED",row) for row in result_lines):
-              reject("INSTRUMENTATION_ABORT")
-          mode,locale,theme=sys.argv[4:]
-          if mode not in ("keylessui","manualui") or locale not in ("en","ar") or theme not in ("light","dark"): reject("CASE")
-          common=["admission_pass","manual_snap_import_pass"]
-          final=["manual_snap_return_pass","no_model_dirs_or_activation_pass"]
-          expected=common+(["history_screenshot_pass","history_close_pass","history_back_pass","live_recreate_inert_pass","live_rotation_no_replay_pass","video_back_same_tab_pass"] if mode=="keylessui" else ["manual_history_entry_absent_pass","manual_live_unavailable_pass","manual_video_unavailable_pass"])+final
-          if len(grouped)!=len(expected)+2: reject("STATUS_COUNT")
-          if grouped[0][0]!="1" or grouped[-1][0]!="0": reject("STATUS_CODES")
-          for i in (0,len(grouped)-1):
-              fields=grouped[i][1]
-              if (fields.get("class")!="com.shelfpulse.ai.ui.KeylessModelUiDeviceFixtureTest" or
-                  fields.get("test")!="actualKeylessModelUi" or fields.get("numtests")!="1" or
-                  "shelfpulse_keyless_ui" in fields or "stack" in fields or
-                  fields.get("current","1")!="1" or fields.get("id","AndroidJUnitRunner")!="AndroidJUnitRunner"):
-                  reject("TEST_IDENTITY")
-          for (code,fields),mark in zip(grouped[1:-1],expected):
-              if code!="2" or fields!={"shelfpulse_keyless_ui":mark}: reject("MARKER_ORDER")
-          if result_lines.count("OK (1 test)")!=1 or result_lines.count("FAILURES!!!") or any(re.match(r"Tests run:",x) for x in result_lines):
-              reject("PASS_SUMMARY")
-          for mark in expected: print("SHELFPULSE_UI_"+mode+"_"+locale+"_"+theme+"_"+mark)
-          PY
-          python -B - "$RUNNER_TEMP/assert-keyless-ui-receipt.py" <<'PY'
-          import ast,sys
-          from pathlib import Path
-          ast.parse(Path(sys.argv[1]).read_text(encoding="utf-8"))
-          PY
-      - name: Actual offline API31 keyless and manual UI matrix, no activation
-        shell: bash
-        run: |
-          set -euo pipefail
-          export ANDROID_USER_HOME="$RUNNER_TEMP/shelfpulse-keyless-ui-android"
-          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
-          adb_bin="$ANDROID_HOME/platform-tools/adb"
-          emulator="$ANDROID_HOME/emulator/emulator"
-          serial=emulator-5554
-          test "$(nproc)" -ge 4
-          host_available="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
-          host_disk="$(df -Pk "$RUNNER_TEMP" | awk 'NR==2{print $4}')"
-          [[ "$host_available" =~ ^[0-9]+$ && "$host_disk" =~ ^[0-9]+$ ]]
-          test "$host_available" -ge 7340032
-          test "$host_disk" -ge 8388608
-          guest_memory_mb=4096
-          if (( host_available >= 9437184 )); then guest_memory_mb=6144; fi
-          # Never let ambient ADB server selection redirect this fixture.
-          unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_PORT ANDROID_ADB_SERVER_ADDRESS ADB_SERVER_PORT ADB_SERVER_HOST ANDROID_SERIAL
-          "$adb_bin" start-server
-          adb_server_identity() {
-            python3 -B - "$adb_bin" <<'PY'
-          from pathlib import Path
-          import os,re,subprocess,sys
-          try:
-              image=Path(sys.argv[1]).resolve(strict=True)
-              report=subprocess.run(["ss","-H","-ltnp"],capture_output=True,text=True,timeout=5)
-              if report.returncode!=0 or len(report.stdout)>1048576: raise ValueError()
-              owners=set()
-              for line in report.stdout.splitlines():
-                  fields=line.split(None,5)
-                  if len(fields)<5: raise ValueError()
-                  addr,port=fields[3].rsplit(":",1)
-                  if port!="5037": continue
-                  if addr not in ("127.0.0.1","[::1]","::1") or len(fields)!=6: raise ValueError()
-                  pids=re.findall(r"\bpid=([1-9][0-9]*),fd=[0-9]+",fields[5])
-                  if not pids: raise ValueError()
-                  owners.update(map(int,pids))
-              if len(owners)!=1: raise ValueError()
-              pid=owners.pop()
-              proc=Path(f"/proc/{pid}")
-              if proc.stat().st_uid!=os.getuid() or (proc/"exe").resolve(strict=True)!=image: raise ValueError()
-              row=(proc/"stat").read_text().rsplit(")",1)[1].split()
-              if row[0]=="Z" or int(row[19])<=0: raise ValueError()
-              print(f"{pid}:{int(row[19])}")
-          except (OSError,ValueError,IndexError,subprocess.TimeoutExpired):
-              raise SystemExit(1)
-          PY
-          }
-          adb_server_stamp="$(adb_server_identity)"
-          test -n "$adb_server_stamp"
-          # On this disposable runner, prove a fresh ADB inventory and unoccupied
-          # console/transport ports before starting a fixed-serial guest. No raw
-          # inventory or process command line is emitted.
-          devices="$(timeout 10 "$adb_bin" devices | sed 's/\r$//')"
-          test "$devices" = 'List of devices attached'
-          observed_server="$(adb_server_identity)"
-          test "$observed_server" = "$adb_server_stamp"
-          python3 - <<'PY'
-          import socket, subprocess
-          result = subprocess.run(["ss", "-H", "-ltn"], capture_output=True, text=True, timeout=5)
-          assert result.returncode == 0 and len(result.stdout) <= 1048576
-          for line in result.stdout.splitlines():
-              fields = line.split()
-              assert len(fields) >= 5
-              assert fields[3].rsplit(":", 1)[-1] not in ("5554", "5555")
-          # Probe both address families without connecting to any listener.
-          for family, address in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-              for port in (5554, 5555):
-                  with socket.socket(family, socket.SOCK_STREAM) as probe:
-                      if family == socket.AF_INET6:
-                          probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-                      probe.bind((address, port))
-          print("SHELFPULSE_UI_EMULATOR_PRESPAWN_ABSENCE_PASS")
-          PY
-          proc_start() {
-            python3 - "$1" <<'PY'
-          from pathlib import Path
-          import os, sys
-          try:
-              pid = int(sys.argv[1])
-              assert Path(f"/proc/{pid}").stat().st_uid == os.getuid()
-              stat = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-              assert pid > 0 and stat[0] != "Z" and int(stat[19]) > 0
-              print(stat[19])
-          except (OSError, ValueError, IndexError, AssertionError):
-              raise SystemExit(1)
-          PY
-          }
-          verify_listener_owner() {
-            python3 - "$SHELFPULSE_UI_EMULATOR_PID" "$SHELFPULSE_UI_EMULATOR_START" <<'PY'
-          from pathlib import Path
-          import os, re, subprocess, sys
-          root, start = map(int, sys.argv[1:])
-          def proc(pid):
-              path = Path(f"/proc/{pid}")
-              assert path.stat().st_uid == os.getuid()
-              fields = (path / "stat").read_text().rsplit(")", 1)[1].split()
-              assert fields[0] != "Z"
-              return int(fields[1]), int(fields[19])
-          def owned(pid):
-              seen = set()
-              while pid > 1 and pid not in seen and len(seen) < 32:
-                  seen.add(pid)
-                  parent, created = proc(pid)
-                  if pid == root:
-                      return created == start
-                  pid = parent
-              return False
-          try:
-              assert root > 1 and start > 0 and proc(root)[1] == start
-              report = subprocess.run(["ss", "-H", "-ltnp"], capture_output=True, text=True, timeout=5)
-              assert report.returncode == 0 and len(report.stdout) <= 1048576
-              found = set()
-              for line in report.stdout.splitlines():
-                  fields = line.split(None, 5)
-                  assert len(fields) >= 5
-                  port = fields[3].rsplit(":", 1)[-1]
-                  if port not in ("5554", "5555"):
-                      continue
-                  assert len(fields) == 6
-                  owners = re.findall(r"\bpid=([1-9][0-9]*),fd=[0-9]+", fields[5])
-                  assert owners and all(owned(int(pid)) for pid in owners)
-                  found.add(port)
-              assert found == {"5554", "5555"} and proc(root)[1] == start
-          except (OSError, ValueError, IndexError, AssertionError, subprocess.TimeoutExpired):
-              raise SystemExit(1)
-          PY
-          }
-          assert_owned_emulator() {
-            local observed inventory avd server
-            server="$(adb_server_identity)" || return 1
-            [[ "$server" == "$adb_server_stamp" ]] || return 1
-            observed="$(proc_start "$SHELFPULSE_UI_EMULATOR_PID")" || return 1
-            [[ "$observed" == "$SHELFPULSE_UI_EMULATOR_START" ]] || return 1
-            verify_listener_owner || return 1
-            inventory="$(timeout 10 "$adb_bin" devices | sed 's/\r$//')" || return 1
-            [[ "$inventory" == $'List of devices attached\nemulator-5554\tdevice' ]] || return 1
-            avd="$(timeout 10 "$adb_bin" -s emulator-5554 emu avd name | sed 's/\r$//')" || return 1
-            [[ "$avd" == $'shelfpulse_keyless_ui_api31\nOK' ]] || return 1
-            # Revalidate the two listeners, ADB server and process instance after the console query.
-            verify_listener_owner || return 1
-            server="$(adb_server_identity)" || return 1
-            [[ "$server" == "$adb_server_stamp" ]]
-          }
-          "$emulator" -accel-check
-          "$emulator" -avd shelfpulse_keyless_ui_api31 -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -accel on -cores 4 -memory "$guest_memory_mb" -partition-size 8192 -camera-back none -camera-front none > "$RUNNER_TEMP/keyless-ui-emulator.log" 2>&1 &
-          pid=$!
-          owner_start=
-          owner_verified=0
-          verify_post_teardown_absence() {
-            local observed inventory
-            # Only query the still-exact local ADB daemon; do not let an
-            # absent/replaced daemon create a new server during teardown.
-            observed="$(adb_server_identity)" || return 1
-            [[ "$observed" == "$adb_server_stamp" ]] || return 1
-            python3 -B - <<'PY' || return 1
-          import subprocess
-          try:
-              report=subprocess.run(["ss","-H","-ltn"],capture_output=True,text=True,timeout=5)
-              if report.returncode!=0 or len(report.stdout)>1048576: raise ValueError()
-              for line in report.stdout.splitlines():
-                  fields=line.split()
-                  if len(fields)<5 or fields[3].rsplit(":",1)[-1] in ("5554","5555"): raise ValueError()
-          except (ValueError,OSError,subprocess.TimeoutExpired):
-              raise SystemExit(1)
-          PY
-            inventory="$(timeout 10 "$adb_bin" devices | sed 's/\r$//')" || return 1
-            [[ "$inventory" == 'List of devices attached' ]] || return 1
-            observed="$(adb_server_identity)" || return 1
-            [[ "$observed" == "$adb_server_stamp" ]]
-          }
-          stop_owned() {
-            local rc=$?
-            local current
-            set +e
-            # Never use adb emu kill, foreign process or package deletion.
-            # Only signal our exact original PID, UID and kernel start time.
-            # If originally admitted, first reprove console/transport/AVD.
-            if [[ -n "$owner_start" ]] && current="$(proc_start "$pid")" && [[ "$current" == "$owner_start" ]]; then
-              if (( owner_verified == 1 )) && ! assert_owned_emulator; then
-                echo SHELFPULSE_UI_EMULATOR_CLEANUP_HOLD >&2
-                exit 1
-              fi
-              kill "$pid" 2>/dev/null || rc=1
-              for attempt in $(seq 1 15); do
-                if ! current="$(proc_start "$pid")" || [[ "$current" != "$owner_start" ]]; then break; fi
-                sleep 1
-              done
-              if [[ -e "/proc/$pid" ]]; then
-                echo SHELFPULSE_UI_EMULATOR_EXIT_UNCONFIRMED >&2
-                rc=1
-              else
-                wait "$pid" >/dev/null 2>&1 || true
-                if verify_post_teardown_absence; then
-                  echo SHELFPULSE_UI_OWNED_EMULATOR_EXIT_LISTENERS_ADB_ABSENT
-                else
-                  echo SHELFPULSE_UI_POST_TEARDOWN_ABSENCE_HOLD >&2
-                  rc=1
-                fi
-              fi
-            else
-              echo SHELFPULSE_UI_EMULATOR_CLEANUP_HOLD >&2
-              rc=1
-            fi
-            exit "$rc"
-          }
-          trap stop_owned EXIT
-          owner_start="$(proc_start "$pid")"
-          export SHELFPULSE_UI_EMULATOR_PID="$pid" SHELFPULSE_UI_EMULATOR_START="$owner_start"
-          adb_owned() {
-            local seconds="$1" rc=0
-            shift
-            assert_owned_emulator || return 1
-            timeout "$seconds" "$adb_bin" -s "$serial" "$@" || rc=$?
-            # Reprove even after a failed command; never mask its status.
-            if ! assert_owned_emulator; then
-              if (( rc != 0 )); then return "$rc"; fi
-              return 1
-            fi
-            return "$rc"
-          }
-          adb() { adb_owned 15 "$@"; }
-          for attempt in $(seq 1 90); do
-            observed="$(proc_start "$pid")"
-            test "$observed" = "$owner_start"
-            if assert_owned_emulator &&
-               boot_done="$(adb_owned 5 shell getprop sys.boot_completed 2>/dev/null | sed 's/\r$//')" &&
-               [[ "$boot_done" == 1 ]]; then break; fi
-            sleep 2
-          done
-          assert_owned_emulator
-          owner_verified=1
-          boot_done="$(adb shell getprop sys.boot_completed | sed 's/\r$//')"
-          guest_sdk="$(adb shell getprop ro.build.version.sdk | sed 's/\r$//')"
-          guest_qemu="$(adb shell getprop ro.kernel.qemu | sed 's/\r$//')"
-          guest_abi="$(adb shell getprop ro.product.cpu.abi | sed 's/\r$//')"
-          guest_cpus="$(adb shell cat /proc/cpuinfo | awk '/^processor[[:space:]]*:/ {n++} END{print n+0}')"
-          [[ "$boot_done" == 1 && "$guest_sdk" == 31 && "$guest_qemu" == 1 && "$guest_abi" == x86_64 && "$guest_cpus" == 4 ]]
-          echo SHELFPULSE_UI_EMULATOR_OWNERSHIP_PASS
-          enable_offline() {
-            adb shell cmd connectivity airplane-mode enable >/dev/null &&
-            adb shell cmd wifi set-wifi-enabled disabled >/dev/null &&
-            adb shell settings put global mobile_data 0 &&
-            adb shell svc data disable
-          }
-          verify_offline() {
-            local airplane mobile wifi network
-            airplane="$(adb shell settings get global airplane_mode_on | sed 's/\r$//')" || return 1
-            mobile="$(adb shell settings get global mobile_data | sed 's/\r$//')" || return 1
-            wifi="$(adb shell cmd wifi status | sed 's/\r$//')" || return 1
-            network="$(adb shell dumpsys connectivity | sed 's/\r$//')" || return 1
-            [[ "$airplane" == 1 && "$mobile" == 0 ]] &&
-              grep -Eixq 'Wi-?fi is disabled' <<< "$wifi" &&
-              [[ "$(grep -Ec '^[[:space:]]*Active default network:[[:space:]]*(none|null)[[:space:]]*$' <<< "$network")" == 1 ]] &&
-              [[ "$(grep -Ec '^[[:space:]]*Active default network:' <<< "$network")" == 1 ]]
-          }
-          for attempt in $(seq 1 12); do if enable_offline && verify_offline; then break; fi; sleep 2; done
-          verify_offline
-          echo SHELFPULSE_UI_API31_OFFLINE_PREINSTALL_PASS
-          adb shell wm size 720x1280 >/dev/null
-          adb shell wm density 320 >/dev/null
-          adb shell settings put system font_scale 2.0
-          adb shell settings put system accelerometer_rotation 0
-          adb shell settings put system user_rotation 0
-          [[ "$(adb shell wm size | sed 's/\r$//' | tail -1)" == "Override size: 720x1280" ]]
-          [[ "$(adb shell wm density | sed 's/\r$//' | tail -1)" == "Override density: 320" ]]
-          [[ "$(adb shell settings get system font_scale | sed 's/\r$//')" == 2.0 ]]
-          verify_offline
-          output="$RUNNER_TEMP/shelfpulse-keyless-ui-apks"
-          declare -A expected=([com.shelfpulse.ai.keylessui]=0 [com.shelfpulse.ai.keylessui.test]=0 [com.shelfpulse.ai.manualui]=0 [com.shelfpulse.ai.manualui.test]=0)
-          package_inventory() {
-            local packages line anchors=0 target
-            local -A found=([com.shelfpulse.ai.keylessui]=0 [com.shelfpulse.ai.keylessui.test]=0 [com.shelfpulse.ai.manualui]=0 [com.shelfpulse.ai.manualui.test]=0)
-            packages="$(adb shell pm list packages -u --user 0 2>/dev/null)" || return 1
-            [[ "$packages" != "" && "$(printf %s "$packages" | wc -c)" -le 262144 ]] || return 1
-            while IFS= read -r line; do
-              line="${line%$'\r'}"
-              [[ "$line" =~ ^package:[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$ ]] || return 1
-              target="${line#package:}"
-              case "$target" in
-                android) anchors=$((anchors+1)) ;;
-                com.shelfpulse.ai.keylessui|com.shelfpulse.ai.keylessui.test|com.shelfpulse.ai.manualui|com.shelfpulse.ai.manualui.test) found["$target"]=$((found["$target"]+1)) ;;
-                com.shelfpulse.ai|com.shelfpulse.ai.*) return 1 ;;
-              esac
-            done <<< "$packages"
-            [[ "$anchors" == 1 ]] || return 1
-            for target in "${!expected[@]}"; do [[ "${found[$target]}" == "${expected[$target]}" ]] || return 1; done
-          }
-          verify_host() {
-            local path="$1" digest="$2" observed
-            [[ -f "$path" && ! -L "$path" && "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
-            observed="$(sha256sum "$path" | cut -d ' ' -f 1)" || return 1
-            [[ "$observed" == "$digest" ]]
-          }
-          verify_installed() {
-            local target="$1" apk="$2" digest="$3" installed_path guest
-            verify_host "$apk" "$digest" || return 1
-            installed_path="$(adb shell pm path --user 0 "$target" | sed 's/\r$//')" || return 1
-            [[ "$installed_path" =~ ^package:/data/app/([A-Za-z0-9_+=~.-]+/)+base\.apk$ ]] || return 1
-            if [[ "$installed_path" == *'/../'* || "$installed_path" == *'/./'* ]]; then return 1; fi
-            guest="$(adb shell sha256sum "$(printf %s "$installed_path" | cut -c9-)" | sed 's/\r$//')" || return 1
-            [[ "$guest" == "$digest  $(printf %s "$installed_path" | cut -c9-)" ]]
-          }
-          install_exact() {
-            local target="$1" apk="$2" digest="$3" kind="$4" reply
-            package_inventory && [[ "${expected[$target]}" == 0 ]] && verify_host "$apk" "$digest" && verify_offline || return 1
-            if [[ "$kind" == test ]]; then
-              reply="$(adb_owned 120 install -R -t --no-streaming "$apk" | sed 's/\r$//')"
-            else
-              reply="$(adb_owned 120 install -R --no-streaming "$apk" | sed 's/\r$//')"
-            fi
-            [[ "$reply" == $'Performing Push Install\nSuccess' || "$reply" == Success ]]
-            expected["$target"]=1
-            verify_installed "$target" "$apk" "$digest"
-            package_inventory
-          }
-          install_exact com.shelfpulse.ai.keylessui "$output/keylessui-host.apk" "$SHELFPULSE_UI_KEYLESSUI_HOST_SHA256" host
-          install_exact com.shelfpulse.ai.keylessui.test "$output/keylessui-test.apk" "$SHELFPULSE_UI_KEYLESSUI_TEST_SHA256" test
-          install_exact com.shelfpulse.ai.manualui "$output/manualui-host.apk" "$SHELFPULSE_UI_MANUALUI_HOST_SHA256" host
-          install_exact com.shelfpulse.ai.manualui.test "$output/manualui-test.apk" "$SHELFPULSE_UI_MANUALUI_TEST_SHA256" test
-          inst_list="$(adb shell pm list instrumentation | sed 's/\r$//' | LC_ALL=C sort)"
-          [[ "$inst_list" == $'instrumentation:com.shelfpulse.ai.keylessui.test/androidx.test.runner.AndroidJUnitRunner (target=com.shelfpulse.ai.keylessui)\ninstrumentation:com.shelfpulse.ai.manualui.test/androidx.test.runner.AndroidJUnitRunner (target=com.shelfpulse.ai.manualui)' ]]
-          echo SHELFPULSE_UI_EXACT_NONREPLACING_INSTALL_BYTES_PASS
-          verify_all() {
-            package_inventory &&
-            verify_installed com.shelfpulse.ai.keylessui "$output/keylessui-host.apk" "$SHELFPULSE_UI_KEYLESSUI_HOST_SHA256" &&
-            verify_installed com.shelfpulse.ai.keylessui.test "$output/keylessui-test.apk" "$SHELFPULSE_UI_KEYLESSUI_TEST_SHA256" &&
-            verify_installed com.shelfpulse.ai.manualui "$output/manualui-host.apk" "$SHELFPULSE_UI_MANUALUI_HOST_SHA256" &&
-            verify_installed com.shelfpulse.ai.manualui.test "$output/manualui-test.apk" "$SHELFPULSE_UI_MANUALUI_TEST_SHA256"
-          }
-          umask 077
-          screenshots="$RUNNER_TEMP/shelfpulse-keyless-ui-screens"
-          test ! -e "$screenshots"
-          mkdir "$screenshots"
-          for row in keylessui:en:light keylessui:en:dark keylessui:ar:light keylessui:ar:dark manualui:en:light manualui:ar:dark; do
-            IFS=: read -r mode locale theme <<< "$row"
-            pkg="com.shelfpulse.ai.$mode"
-            instrumentation="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
-            report="$RUNNER_TEMP/keyless-ui-$mode-$locale-$theme-report.txt"
-            errors="$RUNNER_TEMP/keyless-ui-$mode-$locale-$theme-errors.txt"
-            test ! -e "$report" && test ! -e "$errors"
-            assert_owned_emulator
-            verify_offline
-            verify_all
-            set +e
-            (
-              ulimit -f 64 || exit 125
-              exec timeout 180 "$adb_bin" -s "$serial" shell am instrument -w -r \
-                -e class 'com.shelfpulse.ai.ui.KeylessModelUiDeviceFixtureTest#actualKeylessModelUi' \
-                -e fixture_locale "$locale" -e fixture_theme "$theme" "$instrumentation"
-            ) </dev/null >"$report" 2>"$errors"
-            status=$?
-            set -e
-            assert_owned_emulator
-            verify_offline
-            verify_all
-            python -B "$RUNNER_TEMP/assert-keyless-ui-receipt.py" "$report" "$errors" "$status" "$mode" "$locale" "$theme"
-            if [[ "$mode" == keylessui ]]; then
-              image="$screenshots/keyless-ui-$locale-$theme.png"
-              test ! -e "$image"
-              (
-                ulimit -f 8192 || exit 125
-                adb_owned 15 exec-out run-as "$pkg" cat "cache/keyless-ui-$locale-$theme.png"
-              ) </dev/null >"$image" 2>/dev/null
-              python -B - "$image" "$locale" "$theme" <<'PY'
-          import hashlib,struct,sys,stat
-          from pathlib import Path
-          p=Path(sys.argv[1])
-          st=p.lstat()
-          if not stat.S_ISREG(st.st_mode) or not 33<=st.st_size<=8388608: raise ValueError("UI screenshot bounds")
-          with p.open("rb") as f: data=f.read(8388609)
-          if len(data)!=st.st_size or data[:16]!=b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" or data[-8:-4]!=b"IEND":
-              raise ValueError("UI screenshot structure")
-          width,height=struct.unpack(">II",data[16:24])
-          if (width,height)!=(720,1280): raise ValueError("UI screenshot dimensions")
-          print("SHELFPULSE_UI_PRIVATE_PNG_"+sys.argv[2]+"_"+sys.argv[3]+" "+hashlib.sha256(data).hexdigest())
-          PY
-            fi
-            verify_offline
-            verify_all
-          done
-          test "$(find "$screenshots" -maxdepth 1 -type f -name '*.png' | wc -l)" = 4
-          verify_offline
-          verify_all
-          echo SHELFPULSE_UI_API31_MATRIX_COMPLETE_PRIVATE_CAPTURES_NO_VISUAL_REVIEW
       - name: Verify tracked sources, prior workflows, model assets and user data code unchanged
         if: always() && steps.source.outcome == 'success'
         shell: bash
@@ -869,6 +284,8 @@ jobs:
           git diff --exit-code
           git diff --cached --exit-code
           test -z "$(git status --porcelain --untracked-files=no)"
-          git diff --exit-code d2b61ca341cd125c8b9644f78e81e76dfab0878c HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml .github/workflows/android-keyless-model-ui-manifest-inspection.yml
+          git diff --exit-code 5cfa2fbf60707660aa0dfbadc1f0e7bfb5cbd740 HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml .github/workflows/android-keyless-model-ui-manifest-inspection.yml
           python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
+          test ! -e app/build/test-results/testDebugUnitTest
           echo SHELFPULSE_UI_TRACKED_SOURCE_DATA_OTA_MODEL_UNCHANGED
+          echo SHELFPULSE_KEYLESS_HOST_COUNTER_NO_INSTALL_NO_PERMISSION_ADMISSION
