@@ -117,7 +117,7 @@ dependencies {
     if (shelfPulseRoomMigrationFixture.get()) {
         androidTestImplementation("androidx.test.ext:junit:1.2.1")
         androidTestImplementation("androidx.test:runner:1.6.2")
-        androidTestImplementation("androidx.room:room-testing:2.6.1")
+        androidTestImplementation("androidx.room:room-testing:2.8.5")
     }
     // Core & Lifecycle
     implementation(libs.androidx.core.ktx)
