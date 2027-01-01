@@ -1,17 +1,17 @@
-name: ShelfPulse keyless UI merged manifest inspection
+name: ShelfPulse keyless UI duplicate manifest provenance diagnostic
 on:
   push:
-    branches: ['qual/keyless-ui-manifest-7ee44587-v2']
+    branches: ['qual/keyless-ui-manifest-duplicate-d4f41f89-v1']
     paths: ['.github/workflows/android-keyless-model-ui-manifest-inspection.yml']
 permissions:
   contents: read
 jobs:
   qualify:
-    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-ui-manifest-7ee44587-v2' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/keyless-ui-manifest-duplicate-d4f41f89-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
-      group: shelfpulse-keyless-ui-manifest-7ee44587-v2
+      group: shelfpulse-keyless-ui-manifest-duplicate-d4f41f89-v1
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -19,7 +19,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
-      - name: Verify exact parent and manifest-inspection source overlay
+      - name: Verify exact diagnostic parent and unchanged source
         id: source
         shell: bash
         run: |
@@ -31,9 +31,9 @@ jobs:
               return subprocess.check_output(["git", *args], text=True).strip()
           def need(ok):
               if not ok: raise ValueError("Exact owned pair source differs")
-          base = "7ee445872a775a129d0647a8288ee01dd795da20"
+          base = "d4f41f89b3075050ccade0dd4cad5dc91e07e1d5"
           workflow = ".github/workflows/android-keyless-model-ui-manifest-inspection.yml"
-          branch = "refs/heads/qual/keyless-ui-manifest-7ee44587-v2"
+          branch = "refs/heads/qual/keyless-ui-manifest-duplicate-d4f41f89-v1"
           head = git("rev-parse","HEAD")
           need(head == os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD") == f"{head} {base}")
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
@@ -43,10 +43,10 @@ jobs:
                os.environ["GITHUB_RUN_ATTEMPT"] == "1" and os.environ["GITHUB_REPOSITORY"] == "tahadeab-ai/shelf-pulse-ai" and
                os.environ["GITHUB_WORKFLOW_SHA"] == head and
                os.environ["GITHUB_WORKFLOW_REF"] == f"tahadeab-ai/shelf-pulse-ai/{workflow}@{branch}")
-          allowed = {"app/src/main/java/com/shelfpulse/ai/ui/MainActivity.kt":"M","app/src/main/java/com/shelfpulse/ai/ui/screens/HistoryScreen.kt":"M","app/src/main/java/com/shelfpulse/ai/ui/components/ModelDownloadDialog.kt":"A","app/src/test/java/com/shelfpulse/ai/ui/components/ModelDownloadDialogTest.kt":"A","app/src/main/res/values/strings.xml":"M","app/src/main/res/values-ar/strings.xml":"M","app/src/cloudKeylessUiFixture/java/com/shelfpulse/ai/ui/KeylessModelUiDeviceFixtureTest.kt":"A","app/build.gradle.kts":"M",".github/workflows/android-keyless-model-ui-manifest-inspection.yml":"A"}
+          allowed = {".github/workflows/android-keyless-model-ui-manifest-inspection.yml":"M"}
           need(sorted(git("diff","--name-status","--no-renames",base,"HEAD").splitlines()) ==
                sorted(f"{status}\t{path}" for path,status in allowed.items()))
-          preimages = {"app/src/main/java/com/shelfpulse/ai/ui/MainActivity.kt":"96dd5576489ee2c8b50c9e56b365722d83d8ed36","app/src/main/java/com/shelfpulse/ai/ui/screens/HistoryScreen.kt":"5a43ad0e70db2e980f073d9c6e767c5fd85d90a8","app/src/main/res/values/strings.xml":"6803cba22fc2c0f968020750732165822a79627b","app/src/main/res/values-ar/strings.xml":"cf236bc54bea2c5a0d9220d416c985b645bf01a9","app/build.gradle.kts":"e0c83c3a56d6aaa99fb782e456a7ec9f0c1aa670"}
+          preimages = {".github/workflows/android-keyless-model-ui-manifest-inspection.yml":"1de4c0cce9e2b0475ac275471e9e8aeff44de67f"}
           for path,digest in preimages.items():
               need(git("rev-parse",base+":"+path)==digest)
           for path,status in allowed.items():
@@ -61,7 +61,7 @@ jobs:
           need(Path(workflow).is_file() and not Path(workflow).is_symlink() and
                git("hash-object","--no-filters",workflow)==git("rev-parse","HEAD:"+workflow))
           need(not git("status","--porcelain"))
-          print("SHELFPULSE_KEYLESS_UI_MANIFEST_SOURCE_PASS pins=43 delta=9")
+          print("SHELFPULSE_KEYLESS_UI_MANIFEST_DUPLICATE_SOURCE_PASS pins=43 delta=1")
           PY
       - name: Verify no model assets before any build
         shell: bash
@@ -114,7 +114,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
           cache-disabled: true
-      - name: Inspect exact merged permission tuples and attributed dependency origins
+      - name: Inspect only duplicate keyless host report blocks
         shell: bash
         run: |
           set -euo pipefail
@@ -205,41 +205,67 @@ jobs:
                   need(not any(part in ("..",".") for part in rel.parts))
                   return "generated:debugAndroidTest"
               need(False)
-          def provenance(data,expected,pkg):
-              blocks={}
+          def provenance_diagnostic(data,expected,pkg):
+              # Preserve every physical report block, including raw/resolved
+              # placeholder aliases and repeated identical headings. No
+              # merging, deduplication, or admission from this diagnostic.
+              blocks={k:[] for k in expected}
               active=None
               report=data.decode("utf-8",errors="strict")
               need(len(report.splitlines())<=100000)
+              count=0
               for line in report.splitlines():
                   top=heading.fullmatch(line)
                   if top:
-                      tag,name=top.groups()
-                      name=name.replace("${applicationId}",pkg)
+                      tag,raw_name=top.groups()
+                      name=raw_name.replace("${applicationId}",pkg)
                       identity=(tag,name)
-                      active=identity if identity in expected else None
-                      if active is not None:
-                          need(active not in blocks)
-                          blocks[active]=set()
+                      active=None
+                      if identity in expected:
+                          need(raw_name==name or (raw_name.startswith("${applicationId}.") and raw_name.count("${applicationId}")==1 and
+                               name_re.fullmatch(name) is not None))
+                          need(len(blocks[identity])<8 and count<128)
+                          active={"rawName":raw_name,"records":[]}
+                          blocks[identity].append(active)
+                          count+=1
                       continue
                   if active is None: continue
                   match=operation.fullmatch(line)
-                  if not match and line and not line[0].isspace():
-                      # A top-level entry without a keyed heading terminates
-                      # the prior permission block, e.g. application.
+                  bare=re.fullmatch(r"\s*(ADDED|MERGED|IMPLIED|INJECTED|REJECTED|REMOVED)(?:\s+.*)?",line) if not match else None
+                  if not match and not bare and line and not line[0].isspace():
                       active=None
                       continue
-                  if match:
-                      op,raw=match.groups()
-                      # Removal/rejection is logged only as provenance, not
-                      # as evidence of an added permission.
-                      if op in ("ADDED","MERGED","IMPLIED","INJECTED"):
-                          blocks[active].add(normalized_source(raw))
-              need(set(blocks)==set(expected))
-              need(all(1<=len(origins)<=16 for origins in blocks.values()))
-              return blocks
-          for role,variant,task,pkg in (
-              ("host","debug","processDebugManifestForPackage",package),
-              ("test","debugAndroidTest","processDebugAndroidTestManifest",package+".test")):
+                  if match or bare:
+                      if match:
+                          op,raw=match.groups()
+                          try: origin=normalized_source(raw)
+                          except ValueError: origin="UNKNOWN"
+                      else:
+                          op=bare.group(1)
+                          origin="UNATTRIBUTED_FORM"
+                      need(len(active["records"])<128)
+                      # Keep each operation in order, even identical records.
+                      # Never print raw path, report text or unknown source.
+                      active["records"].append({"operation":op,"origin":origin,"indentation":"indented" if line[:1].isspace() else "unindented"})
+              duplicate=sum(len(v)>1 for v in blocks.values())
+              missing=sum(not v for v in blocks.values())
+              unknown=sum(r["origin"] in {"UNKNOWN","UNATTRIBUTED_FORM"} for v in blocks.values() for b in v for r in b["records"])
+              empty=sum(not b["records"] for v in blocks.values() for b in v)
+              for tag,name in sorted(expected):
+                  evidence={"tag":tag,"attributes":expected[(tag,name)],"blocks":blocks[(tag,name)]}
+                  encoded=json.dumps(evidence,sort_keys=True,separators=(",",":"))
+                  need(len(encoded)<=32768)
+                  print("SHELFPULSE_KEYLESS_UI_HOST_PERMISSION_BLOCKS "+encoded)
+              print("SHELFPULSE_KEYLESS_UI_HOST_PROVENANCE_DIAGNOSTIC "+
+                    json.dumps({"tupleCount":len(expected),"blockCount":count,"duplicateIdentityCount":duplicate,
+                                "missingIdentityCount":missing,"unknownOriginCount":unknown,"emptyBlockCount":empty},
+                               sort_keys=True,separators=(",",":")))
+              need(duplicate>=1)
+              # A known duplicate remains HOLD for permission admission.
+              # This result is diagnostic evidence, not a successful trust gate.
+              print("SHELFPULSE_KEYLESS_UI_HOST_DUPLICATE_OBSERVED_NO_PERMISSION_ADMISSION")
+          need(mode=="keylessui")
+          for role,variant,task,pkg in (("host","debug","processDebugManifestForPackage",package),):
               path=choose_manifest(variant,task)
               data=bounded_file(path,1048576)
               root=ET.fromstring(data)
@@ -257,18 +283,10 @@ jobs:
                        inst[0].attrib.get(namespace+"targetPackage")==package)
               tuples=parse_permissions(root)
               report=bounded_file(choose_report(role),4194304)
-              origins=provenance(report,tuples,pkg)
-              if role=="host":
-                  need(all(tuples.get(k)==v and "project:app/src/main/AndroidManifest.xml" in origins[k] for k,v in declared.items()))
-              rows=[{"tag":tag,"attributes":tuples[(tag,name)],"origins":sorted(origins[(tag,name)])}
-                    for tag,name in sorted(tuples)]
-              evidence={"profile":mode,"role":role,"package":pkg,"manifestSha256":hashlib.sha256(data).hexdigest(),
-                        "permissionTuples":rows}
-              serialized=json.dumps(evidence,sort_keys=True,separators=(",",":"))
-              need(len(serialized)<=32768)
-              print("SHELFPULSE_KEYLESS_UI_MANIFEST_TUPLES "+serialized)
+              need(all(tuples.get(k)==v for k,v in declared.items()))
+              provenance_diagnostic(report,tuples,pkg)
           PY
-          for mode in keylessui manualui; do
+          for mode in keylessui; do
             if [[ "$mode" == keylessui ]]; then manual=false; downloadable=true; else manual=true; downloadable=false; fi
             start="$(python -B -c 'import time; print(time.time_ns())')"
             bash gradlew --no-daemon :app:processDebugManifestForPackage :app:processDebugAndroidTestManifest -PshelfpulseKeylessUiFixture=true -PmodelFree="$manual" -PdownloadableEngine="$downloadable" -PotaUnsigned=true --rerun-tasks --no-build-cache
@@ -276,7 +294,7 @@ jobs:
             test ! -e app/build/outputs/apk
             python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
           done
-          echo SHELFPULSE_KEYLESS_UI_MANIFEST_INSPECTION_ONLY_NO_APK_OR_INSTALL
+          echo SHELFPULSE_KEYLESS_UI_HOST_DIAGNOSTIC_ONLY_NO_APK_OR_INSTALL
       - name: Verify unchanged tracked source, data, model, and OTA
         if: always() && steps.source.outcome == 'success'
         shell: bash
@@ -285,7 +303,7 @@ jobs:
           git diff --exit-code
           git diff --cached --exit-code
           test -z "$(git status --porcelain --untracked-files=no)"
-          git diff --exit-code 7ee445872a775a129d0647a8288ee01dd795da20 HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml
+          git diff --exit-code d4f41f89b3075050ccade0dd4cad5dc91e07e1d5 HEAD -- app/schemas app/src/main/java/com/shelfpulse/ai/data app/src/main/java/com/shelfpulse/ai/update app/src/main/AndroidManifest.xml app/src/main/java/com/shelfpulse/ai/ShelfPulseApplication.kt app/src/main/java/com/shelfpulse/ai/modeldownload app/src/main/java/com/shelfpulse/ai/nativebridge .github/workflows/android-downloadable-pair-qualification.yml .github/workflows/android-downloadable-owned-pair-jvm-ci.yml
           test ! -e app/build/outputs/apk
           test ! -e app/build/test-results
           python -B "$RUNNER_TEMP/assert-shelfpulse-ci-assets.py"
