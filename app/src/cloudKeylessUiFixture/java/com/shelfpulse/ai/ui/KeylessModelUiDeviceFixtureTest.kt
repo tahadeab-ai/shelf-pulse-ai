@@ -173,13 +173,22 @@ class KeylessModelUiDeviceFixtureTest {
     }
 
     @Test
-    fun actualKeylessModelUi() {
+    fun actualKeylessModelUi() = runUi(false)
+
+    @Test
+    fun actualKeylessModelUiUntilLiveRecreateDiagnostic() = runUi(true)
+
+    private fun runUi(liveDiagnostic: Boolean) {
+        fun diagnosticMark(value: String) {
+            if (liveDiagnostic) marker(value)
+        }
         val args = InstrumentationRegistry.getArguments()
         val locale = args.getString("fixture_locale") ?: ""
         val theme = args.getString("fixture_theme") ?: ""
         val downloadable = BuildConfig.DOWNLOADABLE_ENGINE
         need(Build.VERSION.SDK_INT == 31 && Build.SUPPORTED_ABIS.firstOrNull() == "x86_64")
         need(locale in setOf("en", "ar") && theme in setOf("light", "dark"))
+        if (liveDiagnostic) need(downloadable && locale == "en" && theme == "light")
         need(target.packageName == if (downloadable) "com.shelfpulse.ai.keylessui" else "com.shelfpulse.ai.manualui")
         need(BuildConfig.MODEL_FREE != downloadable && !ModelCatalogContract.trustConfigured())
         val expectedProfile = if (downloadable) ModelBuildProfile.DOWNLOADABLE_ENGINE_DORMANT else ModelBuildProfile.MANUAL_ONLY
@@ -260,15 +269,53 @@ class KeylessModelUiDeviceFixtureTest {
                 modelAbsent()
                 marker("manual_history_entry_absent_pass")
             }
-            tab(R.string.tab_live_scan)
+            if (liveDiagnostic) {
+                diagnosticMark("diag_live_tab_label_begin")
+                val name = label(R.string.tab_live_scan)
+                diagnosticMark("diag_live_tab_click_begin")
+                click(name)
+                diagnosticMark("diag_live_tab_click_pass")
+                await { selected(name) }
+                diagnosticMark("diag_live_tab_selected_pass")
+            } else tab(R.string.tab_live_scan)
+            diagnosticMark("diag_live_unavailable_begin")
             await { shown(unavailable) }
+            diagnosticMark("diag_live_unavailable_pass")
             if (downloadable) {
-                open()
+                if (liveDiagnostic) {
+                    diagnosticMark("diag_live_open_click_begin")
+                    click(title, scrollHistory = true)
+                    diagnosticMark("diag_live_open_click_pass")
+                    await { shown(noTrust) && shown(close) }
+                    diagnosticMark("diag_live_open_dialog_pass")
+                    modelAbsent()
+                    diagnosticMark("diag_live_open_model_absent_pass")
+                } else open()
                 // Actual Activity recreation must not restore modal or intent.
+                diagnosticMark("diag_live_recreate_begin")
                 scenario.recreate()
-                await { shown(unavailable) && shown(title) && !shown(noTrust) && selected(label(R.string.tab_live_scan)) }
+                diagnosticMark("diag_live_recreate_returned")
+                diagnosticMark("diag_live_recreate_state_begin")
+                try {
+                    await { shown(unavailable) && shown(title) && !shown(noTrust) && selected(label(R.string.tab_live_scan)) }
+                } catch (failure: AssertionError) {
+                    if (liveDiagnostic) {
+                        // Failure-only observations are fresh sequential reads, not
+                        // an atomic snapshot or a replacement success predicate.
+                        // No raw accessibility text or exception is emitted.
+                        val state = try {
+                            listOf(shown(unavailable), shown(title), shown(noTrust),
+                                selected(label(R.string.tab_live_scan))).joinToString("") { if (it) "1" else "0" }
+                        } catch (_: AssertionError) { "unknown" }
+                          catch (_: RuntimeException) { "unknown" }
+                        diagnosticMark("diag_live_recreate_failure_state_" + state)
+                    }
+                    throw failure
+                }
+                diagnosticMark("diag_live_recreate_state_pass")
                 modelAbsent()
                 marker("live_recreate_inert_pass")
+                if (liveDiagnostic) return@use
                 open()
                 // Manifest handles orientation changes in-place. The dialog
                 // may remain visible, but no operation or state is replayed.
