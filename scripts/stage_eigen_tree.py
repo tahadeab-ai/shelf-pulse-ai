@@ -187,6 +187,11 @@ def batch_input(commit, root, listing):
 
 def checked_files(commit, root, listing, batch):
     check_commit(commit, root)
+    return _checked_tree_files(listing, batch)
+
+
+def _checked_tree_files(listing, batch):
+    """Internal shared tree/blob receipt checks; caller proves acquisition identity."""
     items = parse_listing(listing)
     need(type(batch) is bytes and 0 < len(batch) <= MAX_BATCH)
     offset = 0
@@ -258,6 +263,11 @@ def materialize_candidate(parent, commit, root, listing, batch):
     intentionally retained and future attempts refuse the occupied name.
     """
     files, digest = checked_files(commit, root, listing, batch)
+    return _materialize_checked_candidate(parent, files, digest)
+
+
+def _materialize_checked_candidate(parent, files, digest):
+    """Internal writer invoked only after full, acquisition-specific byte proofs."""
     parent = Path(parent)
     need(sys_platform_linux() and parent.is_absolute() and parent.resolve(strict=True) == parent)
     parent_fd = open_dir(parent)

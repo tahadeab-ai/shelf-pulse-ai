@@ -1,0 +1,547 @@
+name: Eigen 3.4.0 synthetic archive adapter qualification
+on:
+  push:
+    branches: ['qual/eigen-archive-c5773584-v1']
+    paths: ['.github/workflows/eigen-archive-synthetic-qualification.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/eigen-archive-c5773584-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    concurrency:
+      group: shelfpulse-eigen-archive-c5773584-v1
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact audited source and synthetic-only admission
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -I - <<'PY'
+          import json,os,subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(["git",*args],text=True).strip()
+          def need(ok):
+              if not ok: raise ValueError("Eigen exact source admission HOLD")
+          base="c57735845df882cc77a100032edda7c6d8748baf"
+          workflow=".github/workflows/eigen-archive-synthetic-qualification.yml"
+          branch="refs/heads/qual/eigen-archive-c5773584-v1"
+          head=git("rev-parse","HEAD")
+          need(head==os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD")==f"{head} {base}")
+          event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+          need(event.get("before")=="0"*40 and event.get("after")==head and event.get("ref")==branch and
+               event.get("created") is True and event.get("deleted") is False and
+               event.get("sender",{}).get("login")=="tahadeab-ai" and event.get("sender",{}).get("id")==298242713)
+          need(os.environ["GITHUB_REF"]==branch and os.environ["GITHUB_EVENT_NAME"]=="push" and
+               os.environ["GITHUB_RUN_ATTEMPT"]=="1" and os.environ["GITHUB_REPOSITORY"]=="tahadeab-ai/shelf-pulse-ai" and
+               os.environ["GITHUB_WORKFLOW_SHA"]==head and
+               os.environ["GITHUB_WORKFLOW_REF"]==f"tahadeab-ai/shelf-pulse-ai/{workflow}@{branch}")
+          allowed={"scripts/stage_eigen_tree.py":"M","scripts/stage_eigen_archive.py":"A","scripts/tests/test_stage_eigen_archive.py":"A",workflow:"A"}
+          need(sorted(git("diff","--name-status","--no-renames",base,"HEAD").splitlines())==
+               sorted(f"{status}\t{name}" for name,status in allowed.items()))
+          for name,status in allowed.items():
+              if status=="A": need(not git("ls-tree",base,name))
+          need(git("rev-parse",base+":scripts/stage_eigen_tree.py")=="c11aa3ce1ec9162e433ab11b0dfddb68bb9ff741")
+          pins={"scripts/stage_ncnn_archive.py":"eba1b031c3202d8144e015c801a538cc524d1a73","scripts/fetch_native_deps.sh":"e56e1eb21cde237534403329bb5f6b06030c7068","scripts/fetch_native_deps.ps1":"e943ba69b8a3f47b1719080f1fc9c1aab2821cbd","app/src/main/cpp/CMakeLists.txt":"3ae9ca6f2d80843220c5050a527b246c4ddcab52","app/build.gradle.kts":"e89839529d1b42a742577c8af615240e69be980b","app/src/main/cpp/src/jni_bridge.cpp":"7d8f4370bcc2fb9fb1b32ae3660774e29a8ae8a0",".github/workflows/ncnn-fresh-archive-synthetic-qualification.yml":"492aa09322298617ce9f501f41b047016a1f661c",".github/workflows/ncnn-official-fresh-archive-qualification.yml":"1dc53112c99418e892093d140d7707eda48acc97",".github/workflows/android-ci.yml":"81270136adb23fe0cd0e1e861e60c5d2aa01a96c",".github/workflows/android-release.yml":"07ccfdf6400385cdc70b595fcc298c11dc14d95d",".github/workflows/android-ota-packaging.yml":"fb6cfa999cf9bf934a22fa44d2c9324fc50a7e5a",".github/workflows/android-manual-prerelease-packaging.yml":"6e5184e624ebbd95c6d94bcc6821e7e9d0912688","scripts/stage_opencv_archive.py":"890845870f7f9a6cceab896cdac1c66c36ff27cb","scripts/tests/test_stage_opencv_archive.py":"1bb8ec6f39a273449f09aa9a6ee82314e1173f90",".github/workflows/opencv-v34-fresh-synthetic-qualification.yml":"f4aa17fe927e7f71deeff37b3e276adf8a2ddf5c",".github/workflows/opencv-v34-official-fresh-qualification.yml":"bb952f355364a7e0454e693d88cae188490ac887","scripts/stage_eigen_tree.py":"9176f4f2aefaaa2c88732823a0b56cf91033cddd","scripts/tests/test_stage_eigen_tree.py":"324d2721720a6a715aa102053cfba38a987e0232",".github/workflows/eigen-tree-synthetic-qualification.yml":"22627e639b28ab9e8cdec2961f3607e5e3419e32","scripts/stage_eigen_archive.py":"b0a38d57a0ce89430b598d809321b91cb86c2c77","scripts/tests/test_stage_eigen_archive.py":"a33a23b0fded8d6f4ffe591450ef3e8a64a5b91f"}
+          need(len(pins)==21)
+          for name,digest in pins.items():
+              item=Path(name)
+              need(item.is_file() and not item.is_symlink() and
+                   git("rev-parse","HEAD:"+name)==digest and git("hash-object","--no-filters",name)==digest)
+              if name not in allowed: need(git("rev-parse",base+":"+name)==digest)
+          need(Path(workflow).is_file() and not Path(workflow).is_symlink() and
+               git("hash-object","--no-filters",workflow)==git("rev-parse","HEAD:"+workflow))
+          need(not git("status","--porcelain","--untracked-files=all"))
+          need(git("ls-files","app/src/main/assets/models")=="app/src/main/assets/models/.gitkeep")
+          models=Path("app/src/main/assets/models")
+          keep=models/".gitkeep"
+          need(models.is_dir() and not models.is_symlink() and list(models.iterdir())==[keep] and
+               keep.is_file() and not keep.is_symlink())
+          target=Path("app/src/main/cpp/third_party")
+          need(not target.exists() and not target.is_symlink())
+          print("SHELFPULSE_EIGEN_ARCHIVE_EXACT_SOURCE_PASS pins=21 delta=4 NO_NATIVE_ASSETS")
+          PY
+      - name: Owned isolated networkless Linux Eigen synthetic archive and object cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          repo="$(pwd -P)"
+          [[ "$repo" == "$GITHUB_WORKSPACE" && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -e -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          uid="$(id -u)" gid="$(id -g)"
+          [[ "$uid" =~ ^[1-9][0-9]*$ && "$gid" =~ ^[0-9]+$ ]]
+          outer_namespace="$(stat -Lc '%d:%i' /proc/self/ns/net)"
+          [[ "$outer_namespace" =~ ^[0-9]+:[1-9][0-9]*$ ]]
+          outer_net="${outer_namespace##*:}"
+          root="$(mktemp -d "$RUNNER_TEMP/shelfpulse-eigen-archive-fixture.XXXXXXXX")"
+          [[ -d "$root" && ! -L "$root" && "$(stat -c '%u:%a' "$root")" == "$uid:700" ]]
+          root_identity="$(stat -c '%d:%i:%u:%a' "$root")"
+          mkdir "$root/tmp" "$root/home"
+          temp_identity="$(stat -c '%d:%i:%u:%a' "$root/tmp")"
+          home_identity="$(stat -c '%d:%i:%u:%a' "$root/home")"
+          settled=1  # no child has been started yet
+          runner="$root/runner.py"
+          report="$root/report.txt"
+          errors="$root/errors.txt"
+          runner_identity=
+          report_identity=
+          errors_identity=
+          exact_file() {
+            local item="$1" expected="$2"
+            [[ -n "$expected" && -f "$item" && ! -L "$item" &&
+               "$(stat -c '%d:%i:%u:%h' -- "$item")" == "$expected" ]]
+          }
+          capture_file() {
+            local fd="$1" item="$2" identity
+            identity="$(stat -Lc '%d:%i:%u:%h' "/proc/$$/fd/$fd")" || return 1
+            [[ "$identity" =~ ^[0-9]+:[0-9]+:$uid:1$ ]] && exact_file "$item" "$identity" || return 1
+            printf '%s' "$identity"
+          }
+          cleanup() {
+            local rc=$? bad=0 item expected_identity
+            trap - EXIT
+            # Never remove private files after an uncertain child exit or
+            # an unrecognized terminal receipt. Preserve unknown replacements.
+            if (( ! settled )) || [[ ! -d "$root" || -L "$root" ||
+                "$(stat -c '%d:%i:%u:%a' "$root")" != "$root_identity" ]]; then
+              echo SHELFPULSE_EIGEN_ARCHIVE_OWNED_TEMP_RETAINED_HOLD
+              exit 1
+            fi
+            for item in "$root/tmp" "$root/home"; do
+              case "$item" in
+                "$root/tmp") expected_identity="$temp_identity" ;;
+                "$root/home") expected_identity="$home_identity" ;;
+              esac
+              if [[ ! -d "$item" || -L "$item" ||
+                    "$(stat -c '%d:%i:%u:%a' "$item")" != "$expected_identity" ||
+                    -n "$(find "$item" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
+                echo SHELFPULSE_EIGEN_ARCHIVE_OWNED_TEMP_RETAINED_HOLD
+                exit 1
+              fi
+            done
+            # Preflight all three names before any removal. Missing or changed
+            # original identity, or an unidentified new object, is HOLD.
+            for item in "$runner" "$report" "$errors"; do
+              case "$item" in
+                "$runner") expected_identity="$runner_identity" ;;
+                "$report") expected_identity="$report_identity" ;;
+                "$errors") expected_identity="$errors_identity" ;;
+              esac
+              if [[ -n "$expected_identity" ]]; then
+                exact_file "$item" "$expected_identity" || bad=1
+              elif [[ -e "$item" || -L "$item" ]]; then
+                bad=1
+              fi
+            done
+            if (( bad )); then
+              echo SHELFPULSE_EIGEN_ARCHIVE_OWNED_TEMP_RETAINED_HOLD
+              exit 1
+            fi
+            for item in "$runner" "$report" "$errors"; do
+              case "$item" in
+                "$runner") expected_identity="$runner_identity" ;;
+                "$report") expected_identity="$report_identity" ;;
+                "$errors") expected_identity="$errors_identity" ;;
+              esac
+              if [[ -n "$expected_identity" ]]; then
+                if ! exact_file "$item" "$expected_identity" || ! rm -- "$item"; then
+                  echo SHELFPULSE_EIGEN_ARCHIVE_OWNED_TEMP_CLEANUP_HOLD
+                  exit 1
+                fi
+              fi
+            done
+            for item in "$root/tmp" "$root/home" "$root"; do
+              case "$item" in
+                "$root/tmp") expected_identity="$temp_identity" ;;
+                "$root/home") expected_identity="$home_identity" ;;
+                "$root") expected_identity="$root_identity" ;;
+              esac
+              if [[ -d "$item" && ! -L "$item" && "$(stat -c '%d:%i:%u:%a' "$item")" == "$expected_identity" ]]; then
+                rmdir -- "$item" 2>/dev/null || bad=1
+              else
+                bad=1
+              fi
+            done
+            if (( bad )); then
+              echo SHELFPULSE_EIGEN_ARCHIVE_OWNED_TEMP_CLEANUP_HOLD
+              exit 1
+            fi
+            echo SHELFPULSE_EIGEN_ARCHIVE_OWNED_TEMP_CLEANUP_PASS
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          test ! -e "$runner" && test ! -L "$runner"
+          set -C
+          exec {runner_fd}>"$runner"
+          set +C
+          runner_identity="$(capture_file "$runner_fd" "$runner")"
+          cat >&"$runner_fd" <<'PY'
+          import importlib,os,resource,stat,sys,tempfile,unittest
+          from pathlib import Path
+          EXPECTED=["scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_official_identity_and_root_metadata_exact","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_exact_batch_request_and_synthetic_tree_bytes","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_synthetic_valid_materializes_exact_headers_licenses_and_empty_file","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_official_executable_header_metadata_exact","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_known_header_executable_metadata_materializes_nonexecutable","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_known_header_wrong_oid_or_mode_and_unlisted_exec_denied","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_wrong_commit_or_tree_before_any_mutation","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_root_license_mismatch_even_when_root_hash_recomputed","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_missing_header_license_or_changed_blob_oid_denies_tree","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_unsafe_paths_mode_duplicates_and_bad_listing_grammar","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_batch_header_type_size_truncation_content_and_extra_rejected","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_wrong_version_rejected_even_for_self_consistent_synthetic_tree","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_existing_candidate_never_overwritten","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_symlink_candidate_and_linked_parent_preserve_external_objects","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_racing_unknown_object_retained_and_blocks_candidate","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_official_archive_url_and_all_selected_metadata_digest_exact","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_exact_synthetic_tree_archives_only_selected_nonexecutable_files","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_wrong_archive_comment_or_raw_bounds_denied_without_write","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_central_count_offset_and_single_disk_bounds_denied","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_changed_bytes_wrong_selected_metadata_and_tree_denied","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_missing_required_selected_file_or_notice_and_directory_denied","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_extra_selected_file_empty_directory_and_case_alias_denied","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_duplicate_traversal_foreign_root_and_symlink_denied","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_selected_size_total_and_member_crc_denied","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_self_consistent_wrong_version_denied_and_never_calls_raw_commit_check","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_existing_candidate_preserved_no_overwrite"]
+          def need(ok):
+              if not ok: raise ValueError("synthetic qualification HOLD")
+          def plain_private(path,uid):
+              st=path.lstat()
+              return stat.S_ISDIR(st.st_mode) and st.st_uid==uid and stat.S_IMODE(st.st_mode)==0o700 and path.resolve()==path
+          phase="ARGV"
+          def main():
+              global phase
+              repo=Path(sys.argv[1]); temp=Path(sys.argv[2]); uid=int(sys.argv[3]); gid=int(sys.argv[4]); outer=int(sys.argv[5])
+              home=temp.parent/"home"
+              phase="NONROOT_IDS_AND_GROUPS"
+              need(len(sys.argv)==6 and uid>0 and os.getuid()==os.geteuid()==uid and os.getgid()==os.getegid()==gid and os.getgroups()==[])
+              phase="EXACT_ENVIRONMENT"
+              need(dict(os.environ)=={"PATH":"/usr/bin:/bin","HOME":str(home),"TMPDIR":str(temp),"LANG":"C.UTF-8","LC_ALL":"C.UTF-8"})
+              phase="PRIVATE_EMPTY_DIRS"
+              need(plain_private(temp,uid) and plain_private(home,uid) and not list(temp.iterdir()) and not list(home.iterdir()))
+              phase="TEMPFILE_LOCATION"
+              need(Path(tempfile.gettempdir())==temp)
+              phase="REPO_CANONICAL"
+              need(repo.resolve()==repo and repo.is_dir())
+              phase="PROC_STATUS_READ"
+              status={}
+              for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
+                  if ":" in line:
+                      k,v=line.split(":",1); status[k]=v.strip()
+              phase="CAPABILITIES_ZERO"
+              need(status.get("CapEff")=="0000000000000000")
+              phase="NO_NEW_PRIVILEGES"
+              need(status.get("NoNewPrivs")=="1")
+              phase="NETWORK_NAMESPACE"
+              need(os.stat("/proc/self/ns/net").st_ino!=outer)
+              phase="NETWORK_INTERFACE_READ"
+              interfaces=[line.split(":",1)[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
+              phase="LOOPBACK_ONLY"
+              need(interfaces==["lo"])
+              phase="IPV4_ROUTES"
+              # Linux fib_route_seq_start returns NULL before the header when
+              # RT_TABLE_MAIN is absent. Otherwise the header is %-127s + LF.
+              header=(b"Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT".ljust(127,b" ")+b"\n")
+              with Path("/proc/net/route").open("rb") as routes:
+                  route_bytes=routes.read(129)
+              need(route_bytes in (b"",header))
+              route_state="MAIN_ABSENT" if route_bytes==b"" else "HEADER_ONLY"
+              phase="IPV4_FORWARDING"
+              with Path("/proc/sys/net/ipv4/ip_forward").open("rb") as forwarding:
+                  need(forwarding.read(3)==b"0\n")
+              phase="IPV6_ROUTES"
+              ipv6=Path("/proc/net/ipv6_route")
+              if ipv6.exists():
+                  need(all(line.split()[-1]=="lo" for line in ipv6.read_text().splitlines() if line.strip()))
+              phase="RESOURCE_LIMITS"
+              for kind,maximum,category in ((resource.RLIMIT_FSIZE,1048576,"RESOURCE_FSIZE"),(resource.RLIMIT_CPU,30,"RESOURCE_CPU"),(resource.RLIMIT_NOFILE,128,"RESOURCE_NOFILE")):
+                  phase=category
+                  _,hard=resource.getrlimit(kind)
+                  cap=maximum if hard==resource.RLIM_INFINITY else min(maximum,hard)
+                  need(cap>0)
+                  resource.setrlimit(kind,(cap,cap))
+              phase="AUDIT_HOOK"
+              blocked=[]
+              def deny_external(event,args):
+                  if event.startswith(("socket.","subprocess.")) or event in (
+                          "os.system","os.exec","os.posix_spawn","os.fork","os.forkpty","os.spawn"):
+                      blocked.append(1)
+                      raise RuntimeError("external action forbidden")
+              sys.addaudithook(deny_external)
+              print("SHELFPULSE_EIGEN_ARCHIVE_IPV4_ROUTE_PASS state="+route_state+" forwarding=OFF",flush=True)
+              phase="AFTER_PREFLIGHT"
+              print("SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_ISOLATION_PASS",flush=True)
+              sys.path.insert(0,str(repo))
+              modules=[importlib.import_module(name) for name in ("scripts.tests.test_stage_eigen_tree","scripts.tests.test_stage_eigen_archive")]
+              def ids(suite):
+                  result=[]
+                  for item in suite:
+                      if isinstance(item,unittest.TestSuite): result.extend(ids(item))
+                      else: result.append(item.id())
+                  return result
+              loader=unittest.TestLoader()
+              discovered=[item for module in modules for item in ids(loader.loadTestsFromModule(module))]
+              need(not loader.errors and len(EXPECTED)==len(set(EXPECTED))==26 and sorted(discovered)==sorted(EXPECTED))
+              suite=loader.loadTestsFromNames(EXPECTED)
+              need(not loader.errors and ids(suite)==EXPECTED)
+              print("SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_DISCOVERY_PASS count=26",flush=True)
+              class Receipt(unittest.TestResult):
+                  def __init__(self):
+                      super().__init__()
+                      self.started=[]; self.passed=[]
+                  def startTest(self,test):
+                      super().startTest(test); self.started.append(test.id())
+                  def addSuccess(self,test):
+                      super().addSuccess(test); self.passed.append(test.id())
+              result=Receipt()
+              result.failfast=True
+              suite.run(result)
+              ok=(result.wasSuccessful() and result.testsRun==26 and not result.skipped and
+                  not result.expectedFailures and not result.unexpectedSuccesses and
+                  result.started==EXPECTED and result.passed==EXPECTED and not blocked)
+              if not ok:
+                  first=next((name for name in EXPECTED if name not in result.passed),"NONE")
+                  print(f"SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_TEST_HOLD started={len(result.started)} passed={len(result.passed)} first={first}",flush=True)
+                  raise ValueError("test contract HOLD")
+              need(not list(temp.iterdir()) and not list(home.iterdir()))
+              for name in EXPECTED:
+                  print("SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_CASE_PASS "+name)
+              print("SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_ALL_PASS tests=26 blocked_events=0")
+              print("SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_TEMP_EMPTY_PASS")
+          try:
+              main()
+          except BaseException:
+              if phase!="AFTER_PREFLIGHT":
+                  print("SHELFPULSE_EIGEN_ARCHIVE_ISOLATION_DIAGNOSTIC_HOLD stage="+phase,flush=True)
+              print("SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_HOLD",flush=True)
+              sys.exit(1)
+          PY
+          exec {runner_fd}>&-
+          exact_file "$runner" "$runner_identity"
+          test ! -e "$report" && test ! -L "$report" && test ! -e "$errors" && test ! -L "$errors"
+          set -C
+          exec {report_fd}>"$report"
+          report_identity="$(capture_file "$report_fd" "$report")"
+          exec {errors_fd}>"$errors"
+          errors_identity="$(capture_file "$errors_fd" "$errors")"
+          set +C
+          exact_file "$runner" "$runner_identity"
+          namespace_setup="$(cat <<'PY'
+          import os,re,stat,sys
+          from pathlib import Path
+          stage="ARGS"
+          def need(ok):
+              if not ok: raise ValueError("namespace setup HOLD")
+          def identity(st):
+              return (st.st_dev,st.st_ino)
+          def file_identity(st):
+              return (st.st_dev,st.st_ino,st.st_uid,stat.S_IFMT(st.st_mode))
+          def setup():
+              global stage
+              need(len(sys.argv)==8 and sys.argv[0]=="-c")
+              outer,uid,gid,runner,repo,temp,outer_net=sys.argv[1:]
+              need(re.fullmatch(r"[0-9]+:[1-9][0-9]*",outer) is not None and
+                   re.fullmatch(r"[1-9][0-9]*",uid) is not None and
+                   re.fullmatch(r"[0-9]+",gid) is not None and outer.split(":")[1]==outer_net)
+              outer_id=tuple(map(int,outer.split(":")))
+              stage="EXACT_ENVIRONMENT"
+              need(dict(os.environ)=={"PATH":"/usr/bin:/bin","HOME":str(Path(temp).parent/"home"),"TMPDIR":temp,"LANG":"C.UTF-8","LC_ALL":"C.UTF-8"})
+              stage="ROOT_CAPABILITY"
+              need(os.getuid()==os.geteuid()==0)
+              status=dict((line.split(":",1)[0],line.split(":",1)[1].strip())
+                          for line in Path("/proc/self/status").read_text().splitlines() if ":" in line)
+              cap=status.get("CapEff","")
+              need(re.fullmatch(r"[0-9a-f]{16}",cap) is not None and int(cap,16)&(1<<12)!=0)
+              stage="NAMESPACE_IDENTITY"
+              ns=os.open("/proc/self/ns/net",os.O_RDONLY|os.O_CLOEXEC)
+              try:
+                  own=identity(os.fstat(ns))
+                  def reprove_namespace():
+                      need(own!=outer_id and own[1]!=outer_id[1] and
+                           identity(os.fstat(ns))==own and identity(os.stat("/proc/self/ns/net"))==own)
+                  reprove_namespace()
+                  stage="LOOPBACK_ONLY"
+                  lines=Path("/proc/net/dev").read_text().splitlines()
+                  need([line.split(":",1)[0].strip() for line in lines[2:]]==["lo"])
+                  stage="PROC_MOUNT"
+                  mountpoints=[]
+                  for line in Path("/proc/self/mountinfo").read_text().splitlines():
+                      left,right=line.split(" - ",1)
+                      fields=left.split()
+                      mountpoints.append((fields[3],fields[4],right.split()[0]))
+                  need([entry for entry in mountpoints if entry[1]=="/proc"]==[("/","/proc","proc")])
+                  path="/proc/sys/net/ipv4/ip_forward"
+                  need(not any(point!="/proc" and point.startswith("/proc/") and
+                               (path==point or path.startswith(point+"/")) for _,point,_ in mountpoints))
+                  need(os.path.realpath(path)==path)
+                  procdev=os.stat("/proc").st_dev
+                  stage="FORWARDING_READ"
+                  reprove_namespace()
+                  fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+                  try:
+                      original=os.fstat(fd)
+                      original_id=file_identity(original)
+                      def reprove_sysctl(other_fd):
+                          reprove_namespace()
+                          need(original.st_dev==procdev and original.st_uid==0 and stat.S_ISREG(original.st_mode) and
+                               file_identity(os.fstat(fd))==original_id and file_identity(os.lstat(path))==original_id and
+                               file_identity(os.fstat(other_fd))==original_id)
+                      reprove_sysctl(fd)
+                      prior=os.read(fd,3)
+                      need(prior in (b"0\n",b"1\n"))
+                      if prior==b"1\n":
+                          stage="FORWARDING_WRITE"
+                          reprove_sysctl(fd)
+                          out=os.open(path,os.O_WRONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+                          try:
+                              reprove_sysctl(out)
+                              need(os.write(out,b"0\n")==2)
+                          finally:
+                              os.close(out)
+                      stage="FORWARDING_REPROOF"
+                      again=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+                      try:
+                          reprove_sysctl(again)
+                          need(os.read(again,3)==b"0\n")
+                          reprove_sysctl(again)
+                      finally:
+                          os.close(again)
+                  finally:
+                      os.close(fd)
+                  reprove_namespace()
+              finally:
+                  os.close(ns)
+              stage="DROP_AND_EXEC"
+              print("SHELFPULSE_EIGEN_ARCHIVE_NAMESPACE_FORWARDING_OFF prior="+("OFF" if prior==b"0\n" else "ON"),flush=True)
+              os.execve("/usr/bin/setpriv",["/usr/bin/setpriv","--reuid",uid,"--regid",gid,"--clear-groups","--no-new-privs",
+                        "/usr/bin/python3","-I","-B",runner,repo,temp,uid,gid,outer_net],dict(os.environ))
+          try:
+              setup()
+          except BaseException:
+              print("SHELFPULSE_EIGEN_ARCHIVE_NAMESPACE_SETUP_HOLD stage="+stage,flush=True)
+              print("SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_HOLD",flush=True)
+              sys.exit(1)
+          PY
+          )"
+          settled=0
+          set +e
+          (
+            ulimit -f 64 || exit 125
+            exec /usr/bin/timeout --kill-after=5s 90s /usr/bin/sudo -n /usr/bin/unshare --net --fork --kill-child=KILL -- \
+              /usr/bin/env -i PATH=/usr/bin:/bin HOME="$root/home" TMPDIR="$root/tmp" LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+              /usr/bin/python3 -I -B -c "$namespace_setup" "$outer_namespace" "$uid" "$gid" "$runner" "$repo" "$root/tmp" "$outer_net"
+          ) </dev/null >&"$report_fd" 2>&"$errors_fd"
+          rc=$?
+          set -e
+          exec {report_fd}>&-
+          exec {errors_fd}>&-
+          # Only the full fixed terminal grammar can authorize cleanup.
+          # Positive and recognized HOLD results have distinct exit codes.
+          if ! exact_file "$runner" "$runner_identity"; then
+            echo SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_RECEIPT_IDENTITY_HOLD
+            exit 1
+          fi
+          if ! exact_file "$report" "$report_identity"; then
+            echo SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_RECEIPT_IDENTITY_HOLD
+            exit 1
+          fi
+          if ! exact_file "$errors" "$errors_identity"; then
+            echo SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_RECEIPT_IDENTITY_HOLD
+            exit 1
+          fi
+          set +e
+          /usr/bin/python3 -B -I - "$report" "$errors" "$rc" "$report_identity" "$errors_identity" <<'PY'
+          import os,re,stat,sys
+          from pathlib import Path
+          names=["scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_official_identity_and_root_metadata_exact","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_exact_batch_request_and_synthetic_tree_bytes","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_synthetic_valid_materializes_exact_headers_licenses_and_empty_file","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_official_executable_header_metadata_exact","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_known_header_executable_metadata_materializes_nonexecutable","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_known_header_wrong_oid_or_mode_and_unlisted_exec_denied","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_wrong_commit_or_tree_before_any_mutation","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_root_license_mismatch_even_when_root_hash_recomputed","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_missing_header_license_or_changed_blob_oid_denies_tree","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_unsafe_paths_mode_duplicates_and_bad_listing_grammar","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_batch_header_type_size_truncation_content_and_extra_rejected","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_wrong_version_rejected_even_for_self_consistent_synthetic_tree","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_existing_candidate_never_overwritten","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_symlink_candidate_and_linked_parent_preserve_external_objects","scripts.tests.test_stage_eigen_tree.EigenReceiptTest.test_racing_unknown_object_retained_and_blocks_candidate","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_official_archive_url_and_all_selected_metadata_digest_exact","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_exact_synthetic_tree_archives_only_selected_nonexecutable_files","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_wrong_archive_comment_or_raw_bounds_denied_without_write","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_central_count_offset_and_single_disk_bounds_denied","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_changed_bytes_wrong_selected_metadata_and_tree_denied","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_missing_required_selected_file_or_notice_and_directory_denied","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_extra_selected_file_empty_directory_and_case_alias_denied","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_duplicate_traversal_foreign_root_and_symlink_denied","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_selected_size_total_and_member_crc_denied","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_self_consistent_wrong_version_denied_and_never_calls_raw_commit_check","scripts.tests.test_stage_eigen_archive.EigenArchiveReceiptTest.test_existing_candidate_preserved_no_overwrite"]
+          def file_identity(s):
+              return f"{s.st_dev}:{s.st_ino}:{s.st_uid}:{s.st_nlink}"
+          def bounded(path,identity):
+              p=Path(path)
+              fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+              with os.fdopen(fd,"rb") as f:
+                  s=os.fstat(f.fileno())
+                  if not stat.S_ISREG(s.st_mode) or file_identity(s)!=identity or s.st_size>65536:
+                      raise ValueError("bounded receipt HOLD")
+                  data=f.read(65537)
+                  after=os.fstat(f.fileno())
+                  current=p.lstat()
+                  if (len(data)!=s.st_size or file_identity(after)!=identity or
+                      file_identity(current)!=identity or not stat.S_ISREG(current.st_mode) or
+                      (after.st_size,after.st_mtime_ns,after.st_ctime_ns)!=(s.st_size,s.st_mtime_ns,s.st_ctime_ns)):
+                      raise ValueError("bounded receipt HOLD")
+              return data
+          expected=["SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_ISOLATION_PASS","SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_DISCOVERY_PASS count=26"]
+          expected+=["SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_CASE_PASS "+name for name in names]
+          expected+=["SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_ALL_PASS tests=26 blocked_events=0","SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_TEMP_EMPTY_PASS"]
+          namespace_rows=["SHELFPULSE_EIGEN_ARCHIVE_NAMESPACE_FORWARDING_OFF prior=OFF","SHELFPULSE_EIGEN_ARCHIVE_NAMESPACE_FORWARDING_OFF prior=ON"]
+          setup_categories=["ARGS","EXACT_ENVIRONMENT","ROOT_CAPABILITY","NAMESPACE_IDENTITY","LOOPBACK_ONLY","PROC_MOUNT","FORWARDING_READ","FORWARDING_WRITE","FORWARDING_REPROOF","DROP_AND_EXEC"]
+          route_rows=["SHELFPULSE_EIGEN_ARCHIVE_IPV4_ROUTE_PASS state=MAIN_ABSENT forwarding=OFF","SHELFPULSE_EIGEN_ARCHIVE_IPV4_ROUTE_PASS state=HEADER_ONLY forwarding=OFF"]
+          categories=["ARGV","NONROOT_IDS_AND_GROUPS","EXACT_ENVIRONMENT","PRIVATE_EMPTY_DIRS","TEMPFILE_LOCATION","REPO_CANONICAL","PROC_STATUS_READ","CAPABILITIES_ZERO","NO_NEW_PRIVILEGES","NETWORK_NAMESPACE","NETWORK_INTERFACE_READ","LOOPBACK_ONLY","IPV4_ROUTES","IPV4_FORWARDING","IPV6_ROUTES","RESOURCE_LIMITS","AUDIT_HOOK","RESOURCE_FSIZE","RESOURCE_CPU","RESOURCE_NOFILE"]
+          stage="UNKNOWN"
+          known_hold=False
+          failed=None
+          try:
+              output=bounded(sys.argv[1],sys.argv[4]); errors=bounded(sys.argv[2],sys.argv[5])
+              lines=output.decode("ascii",errors="strict").splitlines()
+              namespace_row=lines[0] if lines and lines[0] in namespace_rows else None
+              route_row=lines[1] if namespace_row and len(lines)>1 and lines[1] in route_rows else None
+              exact=("\n".join([namespace_row,route_row]+expected)+"\n").encode("ascii") if route_row else b""
+              ok=sys.argv[3]=="0" and errors==b"" and route_row is not None and output==exact
+              canonical=output==("\n".join(lines)+"\n").encode("ascii")
+              hold="SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_HOLD"
+              if sys.argv[3]=="1" and errors==b"" and canonical:
+                  if len(lines)==2 and lines[-1]==hold and lines[0] in [
+                          "SHELFPULSE_EIGEN_ARCHIVE_NAMESPACE_SETUP_HOLD stage="+category for category in setup_categories]:
+                      stage="SETUP_"+lines[0].split("=")[-1]; known_hold=True
+                  elif namespace_row is not None and len(lines)==3 and lines[-1]==hold and lines[1] in [
+                          "SHELFPULSE_EIGEN_ARCHIVE_ISOLATION_DIAGNOSTIC_HOLD stage="+category for category in categories]:
+                      stage=lines[1].split("=")[-1]; known_hold=True
+                  elif route_row is not None and lines==[namespace_row,route_row,expected[0],hold]: stage="DISCOVERY"; known_hold=True
+                  elif route_row is not None and lines==[namespace_row,route_row,expected[0],expected[1],hold]: stage="AFTER_DISCOVERY"; known_hold=True
+                  elif route_row is not None and len(lines)==6 and lines[2:4]==expected[:2] and lines[-1]==hold:
+                      fixed=re.fullmatch(r"SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_TEST_HOLD started=(0|[1-9][0-9]?) passed=(0|[1-9][0-9]?) first=([A-Za-z0-9_.]+)",lines[4])
+                      if fixed:
+                          started,passed=int(fixed[1]),int(fixed[2])
+                          first=fixed[3]
+                          if (0<=passed<=started<=26 and
+                              ((first=="NONE" and passed==started==26) or (first in names and passed<26 and names.index(first)<=passed))):
+                              stage="TESTS"; known_hold=True
+                              failed=(first,fixed[1],fixed[2])
+          except (OSError,ValueError,UnicodeError):
+              ok=False
+              known_hold=False
+          if ok:
+              print(exact.decode("ascii"),end="")
+              sys.exit(0)
+          if known_hold:
+              if namespace_row is not None: print(namespace_row)
+              if route_row is not None: print(route_row)
+              if failed is not None:
+                  print("SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_FAILED_CASE "+failed[0]+" started="+failed[1]+" passed="+failed[2])
+              print("SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_RECEIPT_HOLD stage="+stage+" terminal=RECOGNIZED")
+              sys.exit(10)
+          print("SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_RECEIPT_HOLD stage=UNKNOWN terminal=UNRECOGNIZED")
+          sys.exit(11)
+          PY
+          parsed=$?
+          set -e
+          case "$parsed" in
+            0) settled=1 ;;
+            10) settled=1; exit 1 ;;
+            *) exit 1 ;;
+          esac
+      - name: Verify source and absence of real native or model artifacts
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code --no-ext-diff HEAD --
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test ! -e app/src/main/cpp/third_party && test ! -L app/src/main/cpp/third_party
+          test "$(git ls-files app/src/main/assets/models)" = "app/src/main/assets/models/.gitkeep"
+          python3 -B -I - <<'PY'
+          import subprocess
+          from pathlib import Path
+          models=Path("app/src/main/assets/models")
+          keep=models/".gitkeep"
+          if not models.is_dir() or models.is_symlink() or list(models.iterdir())!=[keep] or not keep.is_file() or keep.is_symlink():
+              raise ValueError("model assets HOLD")
+          pins={"scripts/stage_ncnn_archive.py":"eba1b031c3202d8144e015c801a538cc524d1a73","scripts/fetch_native_deps.sh":"e56e1eb21cde237534403329bb5f6b06030c7068","scripts/fetch_native_deps.ps1":"e943ba69b8a3f47b1719080f1fc9c1aab2821cbd","app/src/main/cpp/CMakeLists.txt":"3ae9ca6f2d80843220c5050a527b246c4ddcab52","app/build.gradle.kts":"e89839529d1b42a742577c8af615240e69be980b","app/src/main/cpp/src/jni_bridge.cpp":"7d8f4370bcc2fb9fb1b32ae3660774e29a8ae8a0",".github/workflows/ncnn-fresh-archive-synthetic-qualification.yml":"492aa09322298617ce9f501f41b047016a1f661c",".github/workflows/ncnn-official-fresh-archive-qualification.yml":"1dc53112c99418e892093d140d7707eda48acc97",".github/workflows/android-ci.yml":"81270136adb23fe0cd0e1e861e60c5d2aa01a96c",".github/workflows/android-release.yml":"07ccfdf6400385cdc70b595fcc298c11dc14d95d",".github/workflows/android-ota-packaging.yml":"fb6cfa999cf9bf934a22fa44d2c9324fc50a7e5a",".github/workflows/android-manual-prerelease-packaging.yml":"6e5184e624ebbd95c6d94bcc6821e7e9d0912688","scripts/stage_opencv_archive.py":"890845870f7f9a6cceab896cdac1c66c36ff27cb","scripts/tests/test_stage_opencv_archive.py":"1bb8ec6f39a273449f09aa9a6ee82314e1173f90",".github/workflows/opencv-v34-fresh-synthetic-qualification.yml":"f4aa17fe927e7f71deeff37b3e276adf8a2ddf5c",".github/workflows/opencv-v34-official-fresh-qualification.yml":"bb952f355364a7e0454e693d88cae188490ac887","scripts/stage_eigen_tree.py":"9176f4f2aefaaa2c88732823a0b56cf91033cddd","scripts/tests/test_stage_eigen_tree.py":"324d2721720a6a715aa102053cfba38a987e0232",".github/workflows/eigen-tree-synthetic-qualification.yml":"22627e639b28ab9e8cdec2961f3607e5e3419e32","scripts/stage_eigen_archive.py":"b0a38d57a0ce89430b598d809321b91cb86c2c77","scripts/tests/test_stage_eigen_archive.py":"a33a23b0fded8d6f4ffe591450ef3e8a64a5b91f"}
+          for name,digest in pins.items():
+              p=Path(name)
+              if not p.is_file() or p.is_symlink() or subprocess.check_output(
+                      ["git","hash-object","--no-filters",name],text=True).strip()!=digest:
+                  raise ValueError("source integrity HOLD")
+          workflow=Path(".github/workflows/eigen-archive-synthetic-qualification.yml")
+          if not workflow.is_file() or workflow.is_symlink() or subprocess.check_output(
+                  ["git","hash-object","--no-filters",str(workflow)],text=True).strip()!=subprocess.check_output(
+                  ["git","rev-parse","HEAD:"+str(workflow)],text=True).strip():
+              raise ValueError("qualification workflow integrity HOLD")
+          print("SHELFPULSE_EIGEN_ARCHIVE_FINAL_SOURCE_NO_NATIVE_DOWNLOAD_BUILD_PASS")
+          print("SHELFPULSE_EIGEN_ARCHIVE_SYNTHETIC_ONLY_NO_ACTUAL_EIGEN_ARCHIVE_OR_GIT_FETCH_CACHE_OTHER_DEPS_RELEASE_HOLD")
+          PY
