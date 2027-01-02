@@ -1,0 +1,238 @@
+package com.shelfpulse.ai.modeldownload
+
+/**
+ * Local-review presentation only. These labels never assert downloaded bytes,
+ * a verified active model, a current remote catalog, or completed cleanup.
+ */
+internal enum class LocalReviewPanelLabel {
+    NOT_DOWNLOADABLE_PROFILE,
+    NO_TRUSTED_KEY,
+    NO_EXISTING_REVIEW_OBSERVED,
+    HISTORICAL_OFFER_RECORDED,
+    HISTORICAL_EMPTY,
+    HISTORICAL_INCOMPATIBLE,
+    IN_FLIGHT_RETAINED,
+    PREPARED_RECEIPT_NEEDS_REPROOF,
+    CLEANUP_PENDING_OR_UNKNOWN
+}
+
+internal data class LocalReviewPanelProjection(
+    val label: LocalReviewPanelLabel,
+    val historicalOnly: Boolean = false,
+    val previousPreparedObserved: Boolean = false
+)
+
+internal sealed interface LocalReviewPanelStatus {
+    data object NotReviewed : LocalReviewPanelStatus
+    data object Busy : LocalReviewPanelStatus
+    data class Observation(val projection: LocalReviewPanelProjection) : LocalReviewPanelStatus
+}
+
+/** Supply current values on each admission/publication; never cache a render boolean. */
+internal data class LocalReviewPanelGate(
+    val downloadableProfile: Boolean,
+    val tabEligible: Boolean,
+    val otherModalPresent: Boolean,
+    val resumed: Boolean,
+    val trustConfigured: Boolean
+) {
+    val canOpen: Boolean
+        get() = downloadableProfile && tabEligible && !otherModalPresent && resumed
+    val canReview: Boolean
+        get() = canOpen && trustConfigured
+}
+
+/**
+ * Non-saveable, owner-thread-confined publication authority for one parent.
+ * A Compose parent must construct it on Main and synchronously close its
+ * exact current modal before tab changes or on pause/stop/destroy. No IO,
+ * Controller, coroutine launch, key handling, or process-wide slot is owned
+ * here. A cancellation request is not proof of physical IO retirement.
+ */
+internal class LocalReviewModalAuthority(private val liveGate: () -> LocalReviewPanelGate) {
+    internal class Modal internal constructor()
+    internal class Request internal constructor()
+    internal fun interface Cancellation {
+        fun requestCancel()
+    }
+
+    private data class Pending(
+        val request: Request,
+        var cancellation: Cancellation? = null,
+        var dispatched: Boolean = false
+    )
+
+    private val ownerThread = Thread.currentThread()
+    private var current: Modal? = null
+    private var pending: Pending? = null
+    private var notifyingCancellation = false
+    private var status: LocalReviewPanelStatus = LocalReviewPanelStatus.NotReviewed
+
+    private fun checkThread() {
+        check(Thread.currentThread() === ownerThread) { "Local review must stay on its owner thread" }
+    }
+
+    /** The parent reads this only synchronously before revoking for a transition. */
+    fun currentModal(): Modal? {
+        checkThread()
+        return current
+    }
+
+    /** Explicit opening while a modal is current is a no-op, never a replacement. */
+    fun openExplicit(): Modal? {
+        checkThread()
+        if (notifyingCancellation || current != null || !liveGate().canOpen) return null
+        return Modal().also {
+            current = it
+            status = LocalReviewPanelStatus.NotReviewed
+        }
+    }
+
+    fun isModalCurrent(modal: Modal): Boolean {
+        checkThread()
+        return !notifyingCancellation && current === modal && liveGate().canOpen
+    }
+
+    fun panelStatus(modal: Modal): LocalReviewPanelStatus? {
+        checkThread()
+        if (current !== modal) return null
+        val gate = liveGate()
+        if (!gate.canOpen) return null
+        if (!gate.trustConfigured) {
+            return LocalReviewPanelStatus.Observation(
+                LocalReviewPanelProjection(LocalReviewPanelLabel.NO_TRUSTED_KEY)
+            )
+        }
+        return status
+    }
+
+    /** The caller creates a lazy structured child only after this exact admission. */
+    fun beginExplicit(modal: Modal): Request? {
+        checkThread()
+        if (notifyingCancellation || current !== modal || pending != null || !liveGate().canReview) return null
+        val request = Request()
+        pending = Pending(request)
+        status = LocalReviewPanelStatus.Busy
+        return request
+    }
+
+    private fun matching(modal: Modal, request: Request): Pending? =
+        pending?.takeIf { current === modal && it.request === request }
+
+    /**
+     * Register the exact owned lazy child before dispatch. A rejected late
+     * child is cancelled, but never cancel a handle already owned by another
+     * current request. Repeating the exact active registration is idempotent.
+     */
+    fun register(modal: Modal, request: Request, child: Cancellation): Boolean {
+        checkThread()
+        // Do not recursively invoke another arbitrary notification. A caller
+        // whose registration is refused must never start its lazy child and
+        // remains responsible for retiring that unregistered child.
+        if (notifyingCancellation) return false
+        val active = pending
+        val exact = matching(modal, request)
+        if (active?.cancellation === child) {
+            return exact === active && liveGate().canReview
+        }
+        if (exact == null || exact.cancellation != null || !liveGate().canReview) {
+            cancelNotification(child)
+            return false
+        }
+        exact.cancellation = child
+        return true
+    }
+
+    /** One-shot recheck immediately before constructing/entering the actual controller. */
+    fun claimDispatch(modal: Modal, request: Request): Boolean {
+        checkThread()
+        if (notifyingCancellation) return false
+        val exact = matching(modal, request) ?: return false
+        if (exact.cancellation == null || exact.dispatched || !liveGate().canReview) return false
+        exact.dispatched = true
+        return true
+    }
+
+    private fun settle(
+        modal: Modal,
+        request: Request,
+        next: LocalReviewPanelStatus
+    ): Boolean {
+        checkThread()
+        if (notifyingCancellation) return false
+        val exact = matching(modal, request) ?: return false
+        if (!exact.dispatched || exact.cancellation == null || !liveGate().canReview) return false
+        pending = null
+        status = next
+        return true
+    }
+
+    /** Call only after the structured child actually returns a typed review result. */
+    fun complete(
+        modal: Modal,
+        request: Request,
+        projection: LocalReviewPanelProjection
+    ): Boolean = settle(modal, request, LocalReviewPanelStatus.Observation(projection))
+
+    fun fail(modal: Modal, request: Request): Boolean = complete(
+        modal, request, LocalReviewPanelProjection(LocalReviewPanelLabel.CLEANUP_PENDING_OR_UNKNOWN)
+    )
+
+    /** Cancellation has no observation or success and does not clear controller authority. */
+    fun cancelled(modal: Modal, request: Request): Boolean {
+        checkThread()
+        if (notifyingCancellation) return false
+        val exact = matching(modal, request) ?: return false
+        if (exact.cancellation == null || !liveGate().canReview) return false
+        pending = null
+        status = LocalReviewPanelStatus.NotReviewed
+        return true
+    }
+
+    /** A lazy child could not be created; only the exact unregistered request may settle. */
+    fun abandonUnregistered(modal: Modal, request: Request): Boolean {
+        checkThread()
+        if (notifyingCancellation) return false
+        val exact = matching(modal, request) ?: return false
+        if (exact.cancellation != null || !liveGate().canReview) return false
+        pending = null
+        status = LocalReviewPanelStatus.Observation(
+            LocalReviewPanelProjection(LocalReviewPanelLabel.CLEANUP_PENDING_OR_UNKNOWN)
+        )
+        return true
+    }
+
+    /**
+     * Synchronous exact revocation precedes cancellation notification. An old
+     * dismiss/dispose cannot clear a newer modal, even during recomposition.
+     * True means publication revoked, NOT that the child or IO retired.
+     */
+    fun closeExact(modal: Modal): Boolean {
+        checkThread()
+        if (notifyingCancellation || current !== modal) return false
+        val retired = pending?.cancellation
+        current = null
+        pending = null
+        status = LocalReviewPanelStatus.NotReviewed
+        if (retired != null) cancelNotification(retired)
+        return true
+    }
+
+    private fun cancelNotification(child: Cancellation) {
+        // Ownership was already revoked (or registration refused). Never
+        // translate even successful cancellation notification into drain proof.
+        // A cancellation handler may synchronously run arbitrary owner-thread
+        // callbacks. Do not permit another modal or request to acquire authority
+        // until the enclosing parent transition can continue.
+        check(!notifyingCancellation)
+        notifyingCancellation = true
+        try {
+            child.requestCancel()
+        } catch (_: Exception) {
+            // No local result is published; any retained work remains the
+            // actual controller's responsibility. This is notification only.
+        } finally {
+            notifyingCancellation = false
+        }
+    }
+}

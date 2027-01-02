@@ -1,0 +1,362 @@
+package com.shelfpulse.ai.modeldownload
+
+import com.shelfpulse.ai.modeldownload.ModelDownloadJournal.Kind
+import com.shelfpulse.ai.modeldownload.ModelDownloadJournal.LocalReviewState
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LocalReviewModalAuthorityTest {
+    private val allowed = LocalReviewPanelGate(
+        downloadableProfile = true,
+        tabEligible = true,
+        otherModalPresent = false,
+        resumed = true,
+        trustConfigured = true
+    )
+    private val absent = LocalReviewPanelProjection(LocalReviewPanelLabel.NO_EXISTING_REVIEW_OBSERVED)
+    private val unknown = LocalReviewPanelProjection(LocalReviewPanelLabel.CLEANUP_PENDING_OR_UNKNOWN)
+
+    private class Child : LocalReviewModalAuthority.Cancellation {
+        var cancellations = 0
+            private set
+        override fun requestCancel() { cancellations++ }
+    }
+
+    @Test
+    fun keylessAndIneligibleGatesNeverAdmitOrConfuseAbsence() {
+        var gate = allowed.copy(trustConfigured = false)
+        val owner = LocalReviewModalAuthority { gate }
+        assertNull(owner.currentModal())
+        val modal = requireNotNull(owner.openExplicit())
+        assertEquals(
+            LocalReviewPanelStatus.Observation(
+                LocalReviewPanelProjection(LocalReviewPanelLabel.NO_TRUSTED_KEY)
+            ),
+            owner.panelStatus(modal)
+        )
+        assertNull(owner.beginExplicit(modal))
+        assertNull(owner.openExplicit())
+        assertTrue(owner.closeExact(modal))
+        for (blocked in listOf(
+            allowed.copy(downloadableProfile = false),
+            allowed.copy(tabEligible = false),
+            allowed.copy(otherModalPresent = true),
+            allowed.copy(resumed = false)
+        )) {
+            gate = blocked
+            assertNull(owner.openExplicit())
+            assertNull(owner.currentModal())
+        }
+        assertFalse(absent == projectLocalReview(LocalReviewState.NoTrustedKey))
+    }
+
+    @Test
+    fun explicitRequestHasOneRegistrationAndOneDispatchBeforeExactPublication() {
+        val owner = LocalReviewModalAuthority { allowed }
+        var factoryCalls = 0
+        val modal = requireNotNull(owner.openExplicit())
+        assertEquals(LocalReviewPanelStatus.NotReviewed, owner.panelStatus(modal))
+        assertEquals(0, factoryCalls)
+        val request = requireNotNull(owner.beginExplicit(modal))
+        assertEquals(LocalReviewPanelStatus.Busy, owner.panelStatus(modal))
+        assertNull(owner.beginExplicit(modal))
+        assertFalse(owner.claimDispatch(modal, request))
+        assertFalse(owner.complete(modal, request, absent))
+        val child = Child()
+        assertTrue(owner.register(modal, request, child))
+        assertTrue(owner.register(modal, request, child))
+        if (owner.claimDispatch(modal, request)) factoryCalls++
+        if (owner.claimDispatch(modal, request)) factoryCalls++
+        assertEquals(1, factoryCalls)
+        assertTrue(owner.complete(modal, request, absent))
+        assertEquals(LocalReviewPanelStatus.Observation(absent), owner.panelStatus(modal))
+        assertFalse(owner.complete(modal, request, unknown))
+        assertEquals(0, child.cancellations)
+        assertNotSame(request, requireNotNull(owner.beginExplicit(modal)))
+    }
+
+    @Test
+    fun closeAndImmediateReopenRejectEveryOldCallbackWithoutClearingNewBusy() {
+        val owner = LocalReviewModalAuthority { allowed }
+        val old = requireNotNull(owner.openExplicit())
+        val oldRequest = requireNotNull(owner.beginExplicit(old))
+        val oldChild = Child()
+        assertTrue(owner.register(old, oldRequest, oldChild))
+        assertTrue(owner.claimDispatch(old, oldRequest))
+        assertTrue(owner.closeExact(old))
+        assertEquals(1, oldChild.cancellations)
+        val fresh = requireNotNull(owner.openExplicit())
+        assertNotSame(old, fresh)
+        val freshRequest = requireNotNull(owner.beginExplicit(fresh))
+        val freshChild = Child()
+        assertTrue(owner.register(fresh, freshRequest, freshChild))
+        assertTrue(owner.claimDispatch(fresh, freshRequest))
+
+        assertNull(owner.beginExplicit(old))
+        assertFalse(owner.closeExact(old))
+        assertFalse(owner.claimDispatch(old, oldRequest))
+        assertFalse(owner.complete(old, oldRequest, absent))
+        assertFalse(owner.fail(old, oldRequest))
+        assertFalse(owner.cancelled(old, oldRequest))
+        assertFalse(owner.abandonUnregistered(old, oldRequest))
+        val late = Child()
+        assertFalse(owner.register(old, oldRequest, late))
+        assertEquals(1, late.cancellations)
+        // Even an incorrectly supplied handle already belonging to the new
+        // request cannot be cancelled by an obsolete callback.
+        assertFalse(owner.register(old, oldRequest, freshChild))
+        assertEquals(0, freshChild.cancellations)
+        assertSame(fresh, owner.currentModal())
+        assertEquals(LocalReviewPanelStatus.Busy, owner.panelStatus(fresh))
+        assertTrue(owner.complete(fresh, freshRequest, unknown))
+        assertEquals(LocalReviewPanelStatus.Observation(unknown), owner.panelStatus(fresh))
+        assertFalse(owner.closeExact(old))
+        assertEquals(1, oldChild.cancellations)
+    }
+
+    @Test
+    fun navigationRoundTripRevokesBeforeTabMutationAndNeverResumesOldRequest() {
+        var gate = allowed
+        val owner = LocalReviewModalAuthority { gate }
+        val old = requireNotNull(owner.openExplicit())
+        val request = requireNotNull(owner.beginExplicit(old))
+        assertSame(old, owner.currentModal())
+        // Parent synchronously performs this exact close before changing tab.
+        assertTrue(owner.closeExact(requireNotNull(owner.currentModal())))
+        gate = allowed.copy(tabEligible = false)
+        assertFalse(owner.isModalCurrent(old))
+        gate = allowed
+        assertNull(owner.currentModal())
+        val oldChild = Child()
+        assertFalse(owner.register(old, request, oldChild))
+        assertEquals(1, oldChild.cancellations)
+        assertFalse(owner.claimDispatch(old, request))
+        assertFalse(owner.complete(old, request, absent))
+        val fresh = requireNotNull(owner.openExplicit())
+        assertNotSame(old, fresh)
+        assertEquals(LocalReviewPanelStatus.NotReviewed, owner.panelStatus(fresh))
+    }
+
+    @Test
+    fun livePauseAndTrustLossDenyAdmissionAndPublicationBeforeComposition() {
+        var gate = allowed
+        val owner = LocalReviewModalAuthority { gate }
+        val old = requireNotNull(owner.openExplicit())
+        val request = requireNotNull(owner.beginExplicit(old))
+        val child = Child()
+        assertTrue(owner.register(old, request, child))
+        assertTrue(owner.claimDispatch(old, request))
+        gate = allowed.copy(resumed = false)
+        assertFalse(owner.isModalCurrent(old))
+        assertNull(owner.panelStatus(old))
+        assertNull(owner.beginExplicit(old))
+        assertFalse(owner.complete(old, request, absent))
+        // Actual parent ON_PAUSE/STOP/DESTROY must synchronously call this,
+        // independently of any eventual composition disposal.
+        assertTrue(owner.closeExact(old))
+        assertEquals(1, child.cancellations)
+        assertNull(owner.openExplicit())
+        gate = allowed
+        assertNull(owner.currentModal())
+        val fresh = requireNotNull(owner.openExplicit())
+        val freshRequest = requireNotNull(owner.beginExplicit(fresh))
+        val freshChild = Child()
+        assertTrue(owner.register(fresh, freshRequest, freshChild))
+        gate = allowed.copy(trustConfigured = false)
+        assertFalse(owner.claimDispatch(fresh, freshRequest))
+        assertFalse(owner.complete(fresh, freshRequest, absent))
+        assertEquals(
+            LocalReviewPanelStatus.Observation(
+                LocalReviewPanelProjection(LocalReviewPanelLabel.NO_TRUSTED_KEY)
+            ),
+            owner.panelStatus(fresh)
+        )
+        assertTrue(owner.closeExact(fresh))
+        assertEquals(1, freshChild.cancellations)
+    }
+
+    @Test
+    fun cancellationNotificationCannotPublishOrClaimGlobalCleanup() {
+        val owner = LocalReviewModalAuthority { allowed }
+        val old = requireNotNull(owner.openExplicit())
+        val request = requireNotNull(owner.beginExplicit(old))
+        var oldCancelRequested = false
+        val oldChild = LocalReviewModalAuthority.Cancellation {
+            oldCancelRequested = true
+            // Synchronous cancellation callback cannot publish after revocation.
+            assertNull(owner.currentModal())
+            assertFalse(owner.complete(old, request, absent))
+        }
+        assertTrue(owner.register(old, request, oldChild))
+        assertTrue(owner.claimDispatch(old, request))
+        assertTrue(owner.closeExact(old))
+        assertTrue(oldCancelRequested)
+
+        // The fake result represents a globally retained operation. A new
+        // explicit click may report UNKNOWN, but must not auto-retry or
+        // assert that the earlier physical IO stopped.
+        val fresh = requireNotNull(owner.openExplicit())
+        val next = requireNotNull(owner.beginExplicit(fresh))
+        assertTrue(owner.register(fresh, next, Child()))
+        assertTrue(owner.claimDispatch(fresh, next))
+        assertTrue(owner.complete(fresh, next, unknown))
+        assertEquals(LocalReviewPanelStatus.Observation(unknown), owner.panelStatus(fresh))
+        assertFalse(owner.claimDispatch(fresh, next))
+        val retry = requireNotNull(owner.beginExplicit(fresh))
+        assertTrue(owner.register(fresh, retry, Child()))
+        assertTrue(owner.claimDispatch(fresh, retry))
+        assertTrue(owner.cancelled(fresh, retry))
+        assertEquals(LocalReviewPanelStatus.NotReviewed, owner.panelStatus(fresh))
+        assertFalse(owner.complete(fresh, retry, absent))
+    }
+
+    @Test
+    fun failedRegistrationAndUnregisteredAbandonmentAreExact() {
+        val owner = LocalReviewModalAuthority { allowed }
+        val modal = requireNotNull(owner.openExplicit())
+        val request = requireNotNull(owner.beginExplicit(modal))
+        assertTrue(owner.abandonUnregistered(modal, request))
+        assertEquals(LocalReviewPanelStatus.Observation(unknown), owner.panelStatus(modal))
+        val next = requireNotNull(owner.beginExplicit(modal))
+        val child = Child()
+        assertTrue(owner.register(modal, next, child))
+        assertFalse(owner.abandonUnregistered(modal, next))
+        val duplicate = Child()
+        assertFalse(owner.register(modal, next, duplicate))
+        assertEquals(1, duplicate.cancellations)
+        assertEquals(0, child.cancellations)
+        assertTrue(owner.cancelled(modal, next)) // lazy child cancelled before dispatch
+        assertEquals(LocalReviewPanelStatus.NotReviewed, owner.panelStatus(modal))
+        assertFalse(owner.claimDispatch(modal, next))
+    }
+
+    @Test
+    fun failedCancellationNotificationStillRevokesOnlyTheExactModal() {
+        val owner = LocalReviewModalAuthority { allowed }
+        val old = requireNotNull(owner.openExplicit())
+        val request = requireNotNull(owner.beginExplicit(old))
+        var attempts = 0
+        val child = LocalReviewModalAuthority.Cancellation {
+            attempts++
+            throw IllegalStateException("synthetic cancellation notification failed")
+        }
+        assertTrue(owner.register(old, request, child))
+        assertTrue(owner.claimDispatch(old, request))
+        assertTrue(owner.closeExact(old))
+        assertEquals(1, attempts)
+        assertNull(owner.currentModal())
+        assertFalse(owner.complete(old, request, absent))
+        val fresh = requireNotNull(owner.openExplicit())
+        assertFalse(owner.closeExact(old))
+        assertEquals(LocalReviewPanelStatus.NotReviewed, owner.panelStatus(fresh))
+        assertEquals(1, attempts)
+    }
+
+    @Test
+    fun synchronousCancellationNotificationCannotReopenOrAcquireNewAuthority() {
+        val owner = LocalReviewModalAuthority { allowed }
+        val old = requireNotNull(owner.openExplicit())
+        val request = requireNotNull(owner.beginExplicit(old))
+        val unregistered = Child()
+        val child = LocalReviewModalAuthority.Cancellation {
+            assertNull(owner.currentModal())
+            assertNull(owner.openExplicit())
+            assertNull(owner.beginExplicit(old))
+            assertFalse(owner.register(old, request, unregistered))
+            assertFalse(owner.claimDispatch(old, request))
+            assertFalse(owner.complete(old, request, absent))
+        }
+        assertTrue(owner.register(old, request, child))
+        assertTrue(owner.claimDispatch(old, request))
+        assertTrue(owner.closeExact(old))
+        assertNull(owner.currentModal())
+        // Reentrant registration refused without delivering a recursive
+        // notification; its caller owns retirement of that unstarted child.
+        assertEquals(0, unregistered.cancellations)
+        unregistered.requestCancel()
+        assertEquals(1, unregistered.cancellations)
+
+        val fresh = requireNotNull(owner.openExplicit())
+        val late = LocalReviewModalAuthority.Cancellation {
+            assertSame(fresh, owner.currentModal())
+            assertFalse(owner.isModalCurrent(fresh))
+            assertNull(owner.openExplicit())
+            assertNull(owner.beginExplicit(fresh))
+            assertFalse(owner.closeExact(fresh))
+        }
+        assertFalse(owner.register(old, request, late))
+        assertSame(fresh, owner.currentModal())
+        assertTrue(owner.isModalCurrent(fresh))
+        val freshRequest = requireNotNull(owner.beginExplicit(fresh))
+        val freshChild = Child()
+        assertTrue(owner.register(fresh, freshRequest, freshChild))
+        val lateWhileBusy = LocalReviewModalAuthority.Cancellation {
+            assertFalse(owner.claimDispatch(fresh, freshRequest))
+            assertFalse(owner.cancelled(fresh, freshRequest))
+            assertFalse(owner.complete(fresh, freshRequest, absent))
+            assertFalse(owner.closeExact(fresh))
+        }
+        assertFalse(owner.register(old, request, lateWhileBusy))
+        assertEquals(0, freshChild.cancellations)
+        assertEquals(LocalReviewPanelStatus.Busy, owner.panelStatus(fresh))
+        assertTrue(owner.claimDispatch(fresh, freshRequest))
+        assertTrue(owner.complete(fresh, freshRequest, unknown))
+    }
+
+    @Test
+    fun wrongThreadCannotReadOrMutatePresentationAuthority() {
+        val owner = LocalReviewModalAuthority { allowed }
+        val modal = requireNotNull(owner.openExplicit())
+        val error = AtomicReference<Throwable?>()
+        val child = Thread {
+            try {
+                owner.beginExplicit(modal)
+            } catch (failure: Throwable) {
+                error.set(failure)
+            }
+        }
+        child.start()
+        child.join(2000)
+        assertFalse(child.isAlive)
+        assertTrue(error.get() is IllegalStateException)
+        assertSame(modal, owner.currentModal())
+        assertEquals(LocalReviewPanelStatus.NotReviewed, owner.panelStatus(modal))
+    }
+
+    @Test
+    fun allLocalReviewStatesProjectToFixedNeutralLabelsAndImpossibleHistoryIsUnknown() {
+        val simple = listOf(
+            LocalReviewState.NotDownloadableProfile to LocalReviewPanelLabel.NOT_DOWNLOADABLE_PROFILE,
+            LocalReviewState.NoTrustedKey to LocalReviewPanelLabel.NO_TRUSTED_KEY,
+            LocalReviewState.NoExistingReviewObserved to LocalReviewPanelLabel.NO_EXISTING_REVIEW_OBSERVED,
+            LocalReviewState.InFlightRetained to LocalReviewPanelLabel.IN_FLIGHT_RETAINED,
+            LocalReviewState.PreparedReceiptNeedsReproof to LocalReviewPanelLabel.PREPARED_RECEIPT_NEEDS_REPROOF,
+            LocalReviewState.CleanupPendingOrUnknown to LocalReviewPanelLabel.CLEANUP_PENDING_OR_UNKNOWN
+        )
+        for ((state, label) in simple) {
+            assertEquals(LocalReviewPanelProjection(label), projectLocalReview(state))
+        }
+        val historical = mapOf(
+            Kind.AVAILABLE to LocalReviewPanelLabel.HISTORICAL_OFFER_RECORDED,
+            Kind.EMPTY to LocalReviewPanelLabel.HISTORICAL_EMPTY,
+            Kind.INCOMPATIBLE to LocalReviewPanelLabel.HISTORICAL_INCOMPATIBLE
+        )
+        for (kind in Kind.entries) {
+            for (previousPrepared in listOf(false, true)) {
+                val state = LocalReviewState.HistoricalCatalogReceipt(kind, previousPrepared)
+                val label = historical[kind]
+                val expected = if (label == null) unknown else {
+                    LocalReviewPanelProjection(label, historicalOnly = true,
+                        previousPreparedObserved = previousPrepared)
+                }
+                assertEquals(expected, projectLocalReview(state))
+            }
+        }
+    }
+}
