@@ -1,0 +1,445 @@
+name: NCNN fresh-archive synthetic qualification
+on:
+  push:
+    branches: ['qual/ncnn-fresh-archive-ea735dd6-v6']
+    paths: ['.github/workflows/ncnn-fresh-archive-synthetic-qualification.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/ncnn-fresh-archive-ea735dd6-v6' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    concurrency:
+      group: shelfpulse-ncnn-fresh-archive-ea735dd6-v6
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact audited source and synthetic-only admission
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -I - <<'PY'
+          import json,os,subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(["git",*args],text=True).strip()
+          def need(ok):
+              if not ok: raise ValueError("NCNN exact source admission HOLD")
+          base="ea735dd6d2b9e1f48cf4bdd72f60456fbefdb57e"
+          workflow=".github/workflows/ncnn-fresh-archive-synthetic-qualification.yml"
+          branch="refs/heads/qual/ncnn-fresh-archive-ea735dd6-v6"
+          head=git("rev-parse","HEAD")
+          need(head==os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD")==f"{head} {base}")
+          event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+          need(event.get("before")=="0"*40 and event.get("after")==head and event.get("ref")==branch and
+               event.get("created") is True and event.get("deleted") is False and
+               event.get("sender",{}).get("login")=="tahadeab-ai" and event.get("sender",{}).get("id")==298242713)
+          need(os.environ["GITHUB_REF"]==branch and os.environ["GITHUB_EVENT_NAME"]=="push" and
+               os.environ["GITHUB_RUN_ATTEMPT"]=="1" and os.environ["GITHUB_REPOSITORY"]=="tahadeab-ai/shelf-pulse-ai" and
+               os.environ["GITHUB_WORKFLOW_SHA"]==head and
+               os.environ["GITHUB_WORKFLOW_REF"]==f"tahadeab-ai/shelf-pulse-ai/{workflow}@{branch}")
+          allowed={"scripts/fetch_native_deps.sh":"M","scripts/stage_ncnn_archive.py":"A",
+                   "scripts/tests/test_stage_ncnn_archive.py":"A",workflow:"A"}
+          need(sorted(git("diff","--name-status","--no-renames",base,"HEAD").splitlines())==
+               sorted(f"{status}\t{name}" for name,status in allowed.items()))
+          need(git("rev-parse",base+":scripts/fetch_native_deps.sh")=="d70d27f0ec7a1d0f39fd8039df650d172a994d3e")
+          for name,status in allowed.items():
+              if status=="A": need(not git("ls-tree",base,name))
+          pins={"scripts/fetch_native_deps.sh":"e56e1eb21cde237534403329bb5f6b06030c7068","app/src/main/cpp/CMakeLists.txt":"3ae9ca6f2d80843220c5050a527b246c4ddcab52","scripts/fetch_native_deps.ps1":"e943ba69b8a3f47b1719080f1fc9c1aab2821cbd",".github/workflows/android-ci.yml":"81270136adb23fe0cd0e1e861e60c5d2aa01a96c",".github/workflows/android-release.yml":"07ccfdf6400385cdc70b595fcc298c11dc14d95d","scripts/stage_ncnn_archive.py":"eba1b031c3202d8144e015c801a538cc524d1a73","scripts/tests/test_stage_ncnn_archive.py":"c4872f74d69d72771e76b63ae2f342e94e74afb6",".github/workflows/android-ota-packaging.yml":"fb6cfa999cf9bf934a22fa44d2c9324fc50a7e5a",".github/workflows/android-manual-prerelease-packaging.yml":"6e5184e624ebbd95c6d94bcc6821e7e9d0912688"}
+          need(len(pins)==9)
+          for name,digest in pins.items():
+              item=Path(name)
+              need(item.is_file() and not item.is_symlink() and
+                   git("rev-parse","HEAD:"+name)==digest and git("hash-object","--no-filters",name)==digest)
+              if name not in allowed: need(git("rev-parse",base+":"+name)==digest)
+          need(Path(workflow).is_file() and not Path(workflow).is_symlink() and
+               git("hash-object","--no-filters",workflow)==git("rev-parse","HEAD:"+workflow))
+          need(not git("status","--porcelain","--untracked-files=all"))
+          need(git("ls-files","app/src/main/assets/models")=="app/src/main/assets/models/.gitkeep")
+          models=Path("app/src/main/assets/models")
+          keep=models/".gitkeep"
+          need(models.is_dir() and not models.is_symlink() and list(models.iterdir())==[keep] and
+               keep.is_file() and not keep.is_symlink())
+          target=Path("app/src/main/cpp/third_party")
+          need(not target.exists() and not target.is_symlink())
+          print("SHELFPULSE_NCNN_EXACT_SOURCE_PASS pins=9 delta=4 NO_NATIVE_ASSETS")
+          PY
+      - name: Syntax only; never invoke dependency fetcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/bash --noprofile --norc -n -- scripts/fetch_native_deps.sh
+          echo SHELFPULSE_NCNN_BASH_SYNTAX_ONLY_PASS
+      - name: Owned isolated networkless Linux synthetic archive cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          repo="$(pwd -P)"
+          [[ "$repo" == "$GITHUB_WORKSPACE" && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -e -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          uid="$(id -u)" gid="$(id -g)"
+          [[ "$uid" =~ ^[1-9][0-9]*$ && "$gid" =~ ^[0-9]+$ ]]
+          outer_net="$(stat -Lc '%i' /proc/self/ns/net)"
+          [[ "$outer_net" =~ ^[1-9][0-9]*$ ]]
+          root="$(mktemp -d "$RUNNER_TEMP/shelfpulse-ncnn-fixture.XXXXXXXX")"
+          [[ -d "$root" && ! -L "$root" && "$(stat -c '%u:%a' "$root")" == "$uid:700" ]]
+          root_identity="$(stat -c '%d:%i:%u:%a' "$root")"
+          mkdir "$root/tmp" "$root/home"
+          temp_identity="$(stat -c '%d:%i:%u:%a' "$root/tmp")"
+          home_identity="$(stat -c '%d:%i:%u:%a' "$root/home")"
+          settled=1  # no child has been started yet
+          runner="$root/runner.py"
+          report="$root/report.txt"
+          errors="$root/errors.txt"
+          runner_identity=
+          report_identity=
+          errors_identity=
+          exact_file() {
+            local item="$1" expected="$2"
+            [[ -n "$expected" && -f "$item" && ! -L "$item" &&
+               "$(stat -c '%d:%i:%u:%h' -- "$item")" == "$expected" ]]
+          }
+          capture_file() {
+            local fd="$1" item="$2" identity
+            identity="$(stat -Lc '%d:%i:%u:%h' "/proc/$$/fd/$fd")" || return 1
+            [[ "$identity" =~ ^[0-9]+:[0-9]+:$uid:1$ ]] && exact_file "$item" "$identity" || return 1
+            printf '%s' "$identity"
+          }
+          cleanup() {
+            local rc=$? bad=0 item expected_identity
+            trap - EXIT
+            # Never remove private files after an uncertain child exit or
+            # an unrecognized terminal receipt. Preserve unknown replacements.
+            if (( ! settled )) || [[ ! -d "$root" || -L "$root" ||
+                "$(stat -c '%d:%i:%u:%a' "$root")" != "$root_identity" ]]; then
+              echo SHELFPULSE_NCNN_OWNED_TEMP_RETAINED_HOLD
+              exit 1
+            fi
+            for item in "$root/tmp" "$root/home"; do
+              case "$item" in
+                "$root/tmp") expected_identity="$temp_identity" ;;
+                "$root/home") expected_identity="$home_identity" ;;
+              esac
+              if [[ ! -d "$item" || -L "$item" ||
+                    "$(stat -c '%d:%i:%u:%a' "$item")" != "$expected_identity" ||
+                    -n "$(find "$item" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
+                echo SHELFPULSE_NCNN_OWNED_TEMP_RETAINED_HOLD
+                exit 1
+              fi
+            done
+            # Preflight all three names before any removal. Missing or changed
+            # original identity, or an unidentified new object, is HOLD.
+            for item in "$runner" "$report" "$errors"; do
+              case "$item" in
+                "$runner") expected_identity="$runner_identity" ;;
+                "$report") expected_identity="$report_identity" ;;
+                "$errors") expected_identity="$errors_identity" ;;
+              esac
+              if [[ -n "$expected_identity" ]]; then
+                exact_file "$item" "$expected_identity" || bad=1
+              elif [[ -e "$item" || -L "$item" ]]; then
+                bad=1
+              fi
+            done
+            if (( bad )); then
+              echo SHELFPULSE_NCNN_OWNED_TEMP_RETAINED_HOLD
+              exit 1
+            fi
+            for item in "$runner" "$report" "$errors"; do
+              case "$item" in
+                "$runner") expected_identity="$runner_identity" ;;
+                "$report") expected_identity="$report_identity" ;;
+                "$errors") expected_identity="$errors_identity" ;;
+              esac
+              if [[ -n "$expected_identity" ]]; then
+                if ! exact_file "$item" "$expected_identity" || ! rm -- "$item"; then
+                  echo SHELFPULSE_NCNN_OWNED_TEMP_CLEANUP_HOLD
+                  exit 1
+                fi
+              fi
+            done
+            for item in "$root/tmp" "$root/home" "$root"; do
+              case "$item" in
+                "$root/tmp") expected_identity="$temp_identity" ;;
+                "$root/home") expected_identity="$home_identity" ;;
+                "$root") expected_identity="$root_identity" ;;
+              esac
+              if [[ -d "$item" && ! -L "$item" && "$(stat -c '%d:%i:%u:%a' "$item")" == "$expected_identity" ]]; then
+                rmdir -- "$item" 2>/dev/null || bad=1
+              else
+                bad=1
+              fi
+            done
+            if (( bad )); then
+              echo SHELFPULSE_NCNN_OWNED_TEMP_CLEANUP_HOLD
+              exit 1
+            fi
+            echo SHELFPULSE_NCNN_OWNED_TEMP_CLEANUP_PASS
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          test ! -e "$runner" && test ! -L "$runner"
+          set -C
+          exec {runner_fd}>"$runner"
+          set +C
+          runner_identity="$(capture_file "$runner_fd" "$runner")"
+          cat >&"$runner_fd" <<'PY'
+          import importlib,os,resource,stat,sys,tempfile,unittest
+          from pathlib import Path
+          EXPECTED=["scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_exact_official_pin","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_valid_explicit_and_implicit_directories","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_wrong_size_and_hash_deny_before_any_output","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_bad_hash_grammar_denies","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_digest_matching_non_zip_denies","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_reject_unsafe_path_components","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_embedded_nul_central_name_denies","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_exact_duplicate_casefold_and_implicit_parent_collision","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_file_ancestor_conflict_denies","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_symlink_special_file_and_type_disagreement_deny","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_entry_single_file_and_total_bounds","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_corrupt_payload_is_not_a_successful_extraction","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_existing_extraction_root_not_overwritten","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_project_absent_leaf_creates_only_fixed_target","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_project_existing_plain_leaf_preserves_unrelated_objects","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_project_symlink_ancestor_denies_without_leaf_or_download","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_project_symlink_leaf_denies_without_external_mutation","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_project_missing_tracked_parent_denies_without_mkdir","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_project_missing_or_linked_cmake_anchor_denies_without_leaf","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_existing_final_and_stale_stage_deny_before_download","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_destination_symlink_denies_before_download","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_fixed_https_command_and_bounds_without_network","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_synthetic_fresh_atomic_publication_and_exact_cleanup","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_bad_digest_retains_only_owned_stage_and_blocks_retry","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_download_failure_retains_partial_and_no_destination","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_racing_destination_is_not_replaced"]
+          def need(ok):
+              if not ok: raise ValueError("synthetic qualification HOLD")
+          def plain_private(path,uid):
+              st=path.lstat()
+              return stat.S_ISDIR(st.st_mode) and st.st_uid==uid and stat.S_IMODE(st.st_mode)==0o700 and path.resolve()==path
+          phase="ARGV"
+          def main():
+              global phase
+              repo=Path(sys.argv[1]); temp=Path(sys.argv[2]); uid=int(sys.argv[3]); gid=int(sys.argv[4]); outer=int(sys.argv[5])
+              home=temp.parent/"home"
+              phase="NONROOT_IDS_AND_GROUPS"
+              need(len(sys.argv)==6 and uid>0 and os.getuid()==os.geteuid()==uid and os.getgid()==os.getegid()==gid and os.getgroups()==[])
+              phase="EXACT_ENVIRONMENT"
+              need(dict(os.environ)=={"PATH":"/usr/bin:/bin","HOME":str(home),"TMPDIR":str(temp),"LANG":"C.UTF-8","LC_ALL":"C.UTF-8"})
+              phase="PRIVATE_EMPTY_DIRS"
+              need(plain_private(temp,uid) and plain_private(home,uid) and not list(temp.iterdir()) and not list(home.iterdir()))
+              phase="TEMPFILE_LOCATION"
+              need(Path(tempfile.gettempdir())==temp)
+              phase="REPO_CANONICAL"
+              need(repo.resolve()==repo and repo.is_dir())
+              phase="PROC_STATUS_READ"
+              status={}
+              for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
+                  if ":" in line:
+                      k,v=line.split(":",1); status[k]=v.strip()
+              phase="CAPABILITIES_ZERO"
+              need(status.get("CapEff")=="0000000000000000")
+              phase="NO_NEW_PRIVILEGES"
+              need(status.get("NoNewPrivs")=="1")
+              phase="NETWORK_NAMESPACE"
+              need(os.stat("/proc/self/ns/net").st_ino!=outer)
+              phase="NETWORK_INTERFACE_READ"
+              interfaces=[line.split(":",1)[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
+              phase="LOOPBACK_ONLY"
+              need(interfaces==["lo"])
+              phase="IPV4_ROUTES"
+              # Linux fib_route_seq_start returns NULL before the header when
+              # RT_TABLE_MAIN is absent. Otherwise the header is %-127s + LF.
+              header=(b"Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT".ljust(127,b" ")+b"\n")
+              with Path("/proc/net/route").open("rb") as routes:
+                  route_bytes=routes.read(129)
+              need(route_bytes in (b"",header))
+              route_state="MAIN_ABSENT" if route_bytes==b"" else "HEADER_ONLY"
+              phase="IPV4_FORWARDING"
+              with Path("/proc/sys/net/ipv4/ip_forward").open("rb") as forwarding:
+                  need(forwarding.read(3)==b"0\n")
+              phase="IPV6_ROUTES"
+              ipv6=Path("/proc/net/ipv6_route")
+              if ipv6.exists():
+                  need(all(line.split()[-1]=="lo" for line in ipv6.read_text().splitlines() if line.strip()))
+              phase="RESOURCE_LIMITS"
+              for kind,maximum,category in ((resource.RLIMIT_FSIZE,1048576,"RESOURCE_FSIZE"),(resource.RLIMIT_CPU,30,"RESOURCE_CPU"),(resource.RLIMIT_NOFILE,128,"RESOURCE_NOFILE")):
+                  phase=category
+                  _,hard=resource.getrlimit(kind)
+                  cap=maximum if hard==resource.RLIM_INFINITY else min(maximum,hard)
+                  need(cap>0)
+                  resource.setrlimit(kind,(cap,cap))
+              phase="AUDIT_HOOK"
+              blocked=[]
+              def deny_external(event,args):
+                  if event.startswith(("socket.","subprocess.")) or event in (
+                          "os.system","os.exec","os.posix_spawn","os.fork","os.forkpty","os.spawn"):
+                      blocked.append(1)
+                      raise RuntimeError("external action forbidden")
+              sys.addaudithook(deny_external)
+              print("SHELFPULSE_NCNN_IPV4_ROUTE_PASS state="+route_state+" forwarding=OFF",flush=True)
+              phase="AFTER_PREFLIGHT"
+              print("SHELFPULSE_NCNN_SYNTHETIC_ISOLATION_PASS",flush=True)
+              sys.path.insert(0,str(repo))
+              module=importlib.import_module("scripts.tests.test_stage_ncnn_archive")
+              def ids(suite):
+                  result=[]
+                  for item in suite:
+                      if isinstance(item,unittest.TestSuite): result.extend(ids(item))
+                      else: result.append(item.id())
+                  return result
+              loader=unittest.TestLoader()
+              discovered=ids(loader.loadTestsFromModule(module))
+              need(not loader.errors and len(EXPECTED)==len(set(EXPECTED))==26 and sorted(discovered)==sorted(EXPECTED))
+              suite=loader.loadTestsFromNames(EXPECTED)
+              need(not loader.errors and ids(suite)==EXPECTED)
+              print("SHELFPULSE_NCNN_SYNTHETIC_DISCOVERY_PASS count=26",flush=True)
+              class Receipt(unittest.TestResult):
+                  def __init__(self):
+                      super().__init__()
+                      self.started=[]; self.passed=[]
+                  def startTest(self,test):
+                      super().startTest(test); self.started.append(test.id())
+                  def addSuccess(self,test):
+                      super().addSuccess(test); self.passed.append(test.id())
+              result=Receipt()
+              result.failfast=True
+              suite.run(result)
+              ok=(result.wasSuccessful() and result.testsRun==26 and not result.skipped and
+                  not result.expectedFailures and not result.unexpectedSuccesses and
+                  result.started==EXPECTED and result.passed==EXPECTED and not blocked)
+              if not ok:
+                  first=next((name for name in EXPECTED if name not in result.passed),"NONE")
+                  print(f"SHELFPULSE_NCNN_SYNTHETIC_TEST_HOLD started={len(result.started)} passed={len(result.passed)} first={first}",flush=True)
+                  raise ValueError("test contract HOLD")
+              need(not list(temp.iterdir()) and not list(home.iterdir()))
+              for name in EXPECTED:
+                  print("SHELFPULSE_NCNN_SYNTHETIC_CASE_PASS "+name)
+              print("SHELFPULSE_NCNN_SYNTHETIC_ALL_PASS tests=26 blocked_events=0")
+              print("SHELFPULSE_NCNN_SYNTHETIC_TEMP_EMPTY_PASS")
+          try:
+              main()
+          except BaseException:
+              if phase!="AFTER_PREFLIGHT":
+                  print("SHELFPULSE_NCNN_ISOLATION_DIAGNOSTIC_HOLD stage="+phase,flush=True)
+              print("SHELFPULSE_NCNN_SYNTHETIC_HOLD",flush=True)
+              sys.exit(1)
+          PY
+          exec {runner_fd}>&-
+          exact_file "$runner" "$runner_identity"
+          test ! -e "$report" && test ! -L "$report" && test ! -e "$errors" && test ! -L "$errors"
+          set -C
+          exec {report_fd}>"$report"
+          report_identity="$(capture_file "$report_fd" "$report")"
+          exec {errors_fd}>"$errors"
+          errors_identity="$(capture_file "$errors_fd" "$errors")"
+          set +C
+          exact_file "$runner" "$runner_identity"
+          settled=0
+          set +e
+          (
+            ulimit -f 64 || exit 125
+            exec /usr/bin/timeout --kill-after=5s 90s /usr/bin/sudo -n /usr/bin/unshare --net --fork --kill-child=KILL -- \
+              /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups --no-new-privs \
+              /usr/bin/env -i PATH=/usr/bin:/bin HOME="$root/home" TMPDIR="$root/tmp" LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+              /usr/bin/python3 -I -B "$runner" "$repo" "$root/tmp" "$uid" "$gid" "$outer_net"
+          ) </dev/null >&"$report_fd" 2>&"$errors_fd"
+          rc=$?
+          set -e
+          exec {report_fd}>&-
+          exec {errors_fd}>&-
+          # Only the full fixed terminal grammar can authorize cleanup.
+          # Positive and recognized HOLD results have distinct exit codes.
+          if ! exact_file "$runner" "$runner_identity"; then
+            echo NCNN_SYNTHETIC_RECEIPT_IDENTITY_HOLD
+            exit 1
+          fi
+          if ! exact_file "$report" "$report_identity"; then
+            echo NCNN_SYNTHETIC_RECEIPT_IDENTITY_HOLD
+            exit 1
+          fi
+          if ! exact_file "$errors" "$errors_identity"; then
+            echo NCNN_SYNTHETIC_RECEIPT_IDENTITY_HOLD
+            exit 1
+          fi
+          set +e
+          /usr/bin/python3 -B -I - "$report" "$errors" "$rc" "$report_identity" "$errors_identity" <<'PY'
+          import os,re,stat,sys
+          from pathlib import Path
+          names=["scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_exact_official_pin","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_valid_explicit_and_implicit_directories","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_wrong_size_and_hash_deny_before_any_output","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_bad_hash_grammar_denies","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_digest_matching_non_zip_denies","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_reject_unsafe_path_components","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_embedded_nul_central_name_denies","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_exact_duplicate_casefold_and_implicit_parent_collision","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_file_ancestor_conflict_denies","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_symlink_special_file_and_type_disagreement_deny","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_entry_single_file_and_total_bounds","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_corrupt_payload_is_not_a_successful_extraction","scripts.tests.test_stage_ncnn_archive.ArchiveAdmissionTest.test_existing_extraction_root_not_overwritten","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_project_absent_leaf_creates_only_fixed_target","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_project_existing_plain_leaf_preserves_unrelated_objects","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_project_symlink_ancestor_denies_without_leaf_or_download","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_project_symlink_leaf_denies_without_external_mutation","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_project_missing_tracked_parent_denies_without_mkdir","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_project_missing_or_linked_cmake_anchor_denies_without_leaf","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_existing_final_and_stale_stage_deny_before_download","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_destination_symlink_denies_before_download","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_fixed_https_command_and_bounds_without_network","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_synthetic_fresh_atomic_publication_and_exact_cleanup","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_bad_digest_retains_only_owned_stage_and_blocks_retry","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_download_failure_retains_partial_and_no_destination","scripts.tests.test_stage_ncnn_archive.FreshInstallTest.test_racing_destination_is_not_replaced"]
+          def file_identity(s):
+              return f"{s.st_dev}:{s.st_ino}:{s.st_uid}:{s.st_nlink}"
+          def bounded(path,identity):
+              p=Path(path)
+              fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+              with os.fdopen(fd,"rb") as f:
+                  s=os.fstat(f.fileno())
+                  if not stat.S_ISREG(s.st_mode) or file_identity(s)!=identity or s.st_size>65536:
+                      raise ValueError("bounded receipt HOLD")
+                  data=f.read(65537)
+                  after=os.fstat(f.fileno())
+                  current=p.lstat()
+                  if (len(data)!=s.st_size or file_identity(after)!=identity or
+                      file_identity(current)!=identity or not stat.S_ISREG(current.st_mode) or
+                      (after.st_size,after.st_mtime_ns,after.st_ctime_ns)!=(s.st_size,s.st_mtime_ns,s.st_ctime_ns)):
+                      raise ValueError("bounded receipt HOLD")
+              return data
+          expected=["SHELFPULSE_NCNN_SYNTHETIC_ISOLATION_PASS","SHELFPULSE_NCNN_SYNTHETIC_DISCOVERY_PASS count=26"]
+          expected+=["SHELFPULSE_NCNN_SYNTHETIC_CASE_PASS "+name for name in names]
+          expected+=["SHELFPULSE_NCNN_SYNTHETIC_ALL_PASS tests=26 blocked_events=0","SHELFPULSE_NCNN_SYNTHETIC_TEMP_EMPTY_PASS"]
+          route_rows=["SHELFPULSE_NCNN_IPV4_ROUTE_PASS state=MAIN_ABSENT forwarding=OFF","SHELFPULSE_NCNN_IPV4_ROUTE_PASS state=HEADER_ONLY forwarding=OFF"]
+          categories=["ARGV","NONROOT_IDS_AND_GROUPS","EXACT_ENVIRONMENT","PRIVATE_EMPTY_DIRS","TEMPFILE_LOCATION","REPO_CANONICAL","PROC_STATUS_READ","CAPABILITIES_ZERO","NO_NEW_PRIVILEGES","NETWORK_NAMESPACE","NETWORK_INTERFACE_READ","LOOPBACK_ONLY","IPV4_ROUTES","IPV4_FORWARDING","IPV6_ROUTES","RESOURCE_LIMITS","AUDIT_HOOK","RESOURCE_FSIZE","RESOURCE_CPU","RESOURCE_NOFILE"]
+          stage="UNKNOWN"
+          known_hold=False
+          failed=None
+          try:
+              output=bounded(sys.argv[1],sys.argv[4]); errors=bounded(sys.argv[2],sys.argv[5])
+              lines=output.decode("ascii",errors="strict").splitlines()
+              route_row=lines[0] if lines and lines[0] in route_rows else None
+              exact=("\n".join([route_row]+expected)+"\n").encode("ascii") if route_row else b""
+              ok=sys.argv[3]=="0" and errors==b"" and route_row is not None and output==exact
+              canonical=output==("\n".join(lines)+"\n").encode("ascii")
+              hold="SHELFPULSE_NCNN_SYNTHETIC_HOLD"
+              if sys.argv[3]=="1" and errors==b"" and canonical:
+                  if len(lines)==2 and lines[-1]==hold and lines[0] in [
+                          "SHELFPULSE_NCNN_ISOLATION_DIAGNOSTIC_HOLD stage="+category for category in categories]:
+                      stage=lines[0].split("=")[-1]; known_hold=True
+                  elif route_row is not None and lines==[route_row,expected[0],hold]: stage="DISCOVERY"; known_hold=True
+                  elif route_row is not None and lines==[route_row,expected[0],expected[1],hold]: stage="AFTER_DISCOVERY"; known_hold=True
+                  elif route_row is not None and len(lines)==5 and lines[1:3]==expected[:2] and lines[-1]==hold:
+                      fixed=re.fullmatch(r"SHELFPULSE_NCNN_SYNTHETIC_TEST_HOLD started=(0|[1-9][0-9]?) passed=(0|[1-9][0-9]?) first=([A-Za-z0-9_.]+)",lines[3])
+                      if fixed:
+                          started,passed=int(fixed[1]),int(fixed[2])
+                          first=fixed[3]
+                          if (0<=passed<=started<=26 and
+                              ((first=="NONE" and passed==started==26) or (first in names and passed<26 and names.index(first)<=passed))):
+                              stage="TESTS"; known_hold=True
+                              failed=(first,fixed[1],fixed[2])
+          except (OSError,ValueError,UnicodeError):
+              ok=False
+              known_hold=False
+          if ok:
+              print(exact.decode("ascii"),end="")
+              sys.exit(0)
+          if known_hold:
+              if route_row is not None: print(route_row)
+              if failed is not None:
+                  print("SHELFPULSE_NCNN_SYNTHETIC_FAILED_CASE "+failed[0]+" started="+failed[1]+" passed="+failed[2])
+              print("SHELFPULSE_NCNN_SYNTHETIC_RECEIPT_HOLD stage="+stage+" terminal=RECOGNIZED")
+              sys.exit(10)
+          print("SHELFPULSE_NCNN_SYNTHETIC_RECEIPT_HOLD stage=UNKNOWN terminal=UNRECOGNIZED")
+          sys.exit(11)
+          PY
+          parsed=$?
+          set -e
+          case "$parsed" in
+            0) settled=1 ;;
+            10) settled=1; exit 1 ;;
+            *) exit 1 ;;
+          esac
+      - name: Verify source and absence of real native or model artifacts
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code --no-ext-diff HEAD --
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test ! -e app/src/main/cpp/third_party && test ! -L app/src/main/cpp/third_party
+          test "$(git ls-files app/src/main/assets/models)" = "app/src/main/assets/models/.gitkeep"
+          python3 -B -I - <<'PY'
+          import subprocess
+          from pathlib import Path
+          models=Path("app/src/main/assets/models")
+          keep=models/".gitkeep"
+          if not models.is_dir() or models.is_symlink() or list(models.iterdir())!=[keep] or not keep.is_file() or keep.is_symlink():
+              raise ValueError("model assets HOLD")
+          pins={"scripts/fetch_native_deps.sh":"e56e1eb21cde237534403329bb5f6b06030c7068","app/src/main/cpp/CMakeLists.txt":"3ae9ca6f2d80843220c5050a527b246c4ddcab52","scripts/fetch_native_deps.ps1":"e943ba69b8a3f47b1719080f1fc9c1aab2821cbd",".github/workflows/android-ci.yml":"81270136adb23fe0cd0e1e861e60c5d2aa01a96c",".github/workflows/android-release.yml":"07ccfdf6400385cdc70b595fcc298c11dc14d95d","scripts/stage_ncnn_archive.py":"eba1b031c3202d8144e015c801a538cc524d1a73","scripts/tests/test_stage_ncnn_archive.py":"c4872f74d69d72771e76b63ae2f342e94e74afb6",".github/workflows/android-ota-packaging.yml":"fb6cfa999cf9bf934a22fa44d2c9324fc50a7e5a",".github/workflows/android-manual-prerelease-packaging.yml":"6e5184e624ebbd95c6d94bcc6821e7e9d0912688"}
+          for name,digest in pins.items():
+              p=Path(name)
+              if not p.is_file() or p.is_symlink() or subprocess.check_output(
+                      ["git","hash-object","--no-filters",name],text=True).strip()!=digest:
+                  raise ValueError("source integrity HOLD")
+          print("SHELFPULSE_NCNN_FINAL_SOURCE_NO_NATIVE_DOWNLOAD_BUILD_PASS")
+          print("SHELFPULSE_NCNN_SYNTHETIC_ONLY_CACHE_OTHER_DEPS_RELEASE_HOLD")
+          PY
