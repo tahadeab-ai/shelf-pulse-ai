@@ -1,0 +1,348 @@
+name: OpenCV v34 official fresh archive static qualification
+on:
+  push:
+    branches: ['qual/opencv-v34-official-fresh-e12adc6d-v1']
+    paths: ['.github/workflows/opencv-v34-official-fresh-qualification.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/opencv-v34-official-fresh-e12adc6d-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: shelfpulse-opencv-v34-official-fresh-e12adc6d-v1
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact actual-qualified source and fresh archive admission
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -I - <<'PY'
+          import json,os,subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(["git",*args],text=True).strip()
+          def need(ok):
+              if not ok: raise ValueError("OpenCV v34 exact source admission HOLD")
+          base="e12adc6da8f4d7b762e43a50e5e47da5d11ac7ab"
+          workflow=".github/workflows/opencv-v34-official-fresh-qualification.yml"
+          branch="refs/heads/qual/opencv-v34-official-fresh-e12adc6d-v1"
+          head=git("rev-parse","HEAD")
+          need(head==os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD")==f"{head} {base}")
+          event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+          need(event.get("before")=="0"*40 and event.get("after")==head and event.get("ref")==branch and
+               event.get("created") is True and event.get("deleted") is False and
+               event.get("sender",{}).get("login")=="tahadeab-ai" and event.get("sender",{}).get("id")==298242713)
+          need(os.environ["GITHUB_REF"]==branch and os.environ["GITHUB_EVENT_NAME"]=="push" and
+               os.environ["GITHUB_RUN_ATTEMPT"]=="1" and os.environ["GITHUB_REPOSITORY"]=="tahadeab-ai/shelf-pulse-ai" and
+               os.environ["GITHUB_WORKFLOW_SHA"]==head and
+               os.environ["GITHUB_WORKFLOW_REF"]==f"tahadeab-ai/shelf-pulse-ai/{workflow}@{branch}")
+          need(git("diff","--name-status","--no-renames",base,"HEAD")==f"A\t{workflow}")
+          need(not git("ls-tree",base,workflow))
+          pins={"scripts/stage_ncnn_archive.py":"eba1b031c3202d8144e015c801a538cc524d1a73","scripts/fetch_native_deps.sh":"e56e1eb21cde237534403329bb5f6b06030c7068","scripts/fetch_native_deps.ps1":"e943ba69b8a3f47b1719080f1fc9c1aab2821cbd","app/src/main/cpp/CMakeLists.txt":"3ae9ca6f2d80843220c5050a527b246c4ddcab52","app/build.gradle.kts":"e89839529d1b42a742577c8af615240e69be980b","app/src/main/cpp/src/jni_bridge.cpp":"7d8f4370bcc2fb9fb1b32ae3660774e29a8ae8a0",".github/workflows/ncnn-fresh-archive-synthetic-qualification.yml":"492aa09322298617ce9f501f41b047016a1f661c",".github/workflows/ncnn-official-fresh-archive-qualification.yml":"1dc53112c99418e892093d140d7707eda48acc97",".github/workflows/android-ci.yml":"81270136adb23fe0cd0e1e861e60c5d2aa01a96c",".github/workflows/android-release.yml":"07ccfdf6400385cdc70b595fcc298c11dc14d95d",".github/workflows/android-ota-packaging.yml":"fb6cfa999cf9bf934a22fa44d2c9324fc50a7e5a",".github/workflows/android-manual-prerelease-packaging.yml":"6e5184e624ebbd95c6d94bcc6821e7e9d0912688","scripts/stage_opencv_archive.py":"890845870f7f9a6cceab896cdac1c66c36ff27cb","scripts/tests/test_stage_opencv_archive.py":"1bb8ec6f39a273449f09aa9a6ee82314e1173f90",".github/workflows/opencv-v34-fresh-synthetic-qualification.yml":"f4aa17fe927e7f71deeff37b3e276adf8a2ddf5c"}
+          need(len(pins)==15)
+          for name,digest in pins.items():
+              item=Path(name)
+              need(item.is_file() and not item.is_symlink() and
+                   git("rev-parse","HEAD:"+name)==digest and git("hash-object","--no-filters",name)==digest and
+                   git("rev-parse",base+":"+name)==digest)
+          need(Path(workflow).is_file() and not Path(workflow).is_symlink() and
+               git("hash-object","--no-filters",workflow)==git("rev-parse","HEAD:"+workflow))
+          need(not git("status","--porcelain","--untracked-files=all"))
+          need(git("ls-files","app/src/main/assets/models")=="app/src/main/assets/models/.gitkeep")
+          models=Path("app/src/main/assets/models")
+          keep=models/".gitkeep"
+          need(models.is_dir() and not models.is_symlink() and list(models.iterdir())==[keep] and
+               keep.is_file() and not keep.is_symlink())
+          target=Path("app/src/main/cpp/third_party")
+          need(not target.exists() and not target.is_symlink())
+          print("SHELFPULSE_OPENCV_V34_OFFICIAL_EXACT_SOURCE_PASS pins=15 delta=1 NO_NATIVE_ASSETS")
+          PY
+      - name: One official authenticated archive and static inventory only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          /usr/bin/python3 -I -B - "$(pwd -P)" "$RUNNER_TEMP" <<'PY'
+          import hashlib,os,re,resource,signal,stat,subprocess,sys,tempfile
+          from pathlib import Path
+          SOURCE=(
+              ("scripts/stage_ncnn_archive.py",14421,"67c296e8aafe51023003aad790ad12bcf60aaf12d0a7f565e9922bb978507fd8","eba1b031c3202d8144e015c801a538cc524d1a73"),
+              ("scripts/stage_opencv_archive.py",14337,"a2312df0730b19123f8399a29ffb3e2c4ba3fe3f5e9367e97d03e87d886f9baf","890845870f7f9a6cceab896cdac1c66c36ff27cb"),
+              ("app/src/main/cpp/CMakeLists.txt",1589,"c7cd11a97bd7374bc04b2982c64a9fc9e7847c0c4d3ba5cfda5508ae653c4ecd","3ae9ca6f2d80843220c5050a527b246c4ddcab52"),
+          )
+          ABIS=("armeabi-v7a","arm64-v8a","x86","x86_64")
+          JNI=("sdk","native","jni")
+          STATIC=("sdk","native","staticlibs")
+          VERSION=JNI+("include","opencv2","core","version.hpp")
+          API={JNI+("abi-"+abi,"OpenCVConfig.cmake") for abi in ABIS}
+          TEXT_LIMITS={VERSION:8192,**{name:65536 for name in API}}
+          REQUIRED=(JNI+("OpenCVConfig.cmake",),JNI+("include","opencv2","core.hpp"),
+                    JNI+("include","opencv2","imgproc.hpp"),VERSION)
+          MAX_FILES=8192
+          MAX_DIRS=32768
+          MAX_FILE=256*1024*1024
+          MAX_TOTAL=512*1024*1024
+          CHUNK=65536
+          COMPONENT=re.compile(r"[A-Za-z0-9_.+-]{1,128}\Z",re.ASCII)
+          stage="ADMISSION"
+          root=None
+          def need(ok):
+              if not ok: raise ValueError("official fresh archive HOLD")
+          def ident(st):
+              return (st.st_dev,st.st_ino,st.st_uid,st.st_mode,st.st_size,st.st_nlink,st.st_mtime_ns,st.st_ctime_ns)
+          def did(st):
+              return (st.st_dev,st.st_ino,st.st_uid,st.st_mode)
+          def owned_dir(path):
+              st=path.lstat()
+              need(stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700)
+              return did(st)
+          def source_bytes(path,limit):
+              fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+              try:
+                  before=os.fstat(fd)
+                  need(stat.S_ISREG(before.st_mode) and before.st_uid==os.getuid() and
+                       before.st_nlink==1 and 0<before.st_size<=limit)
+                  with os.fdopen(os.dup(fd),"rb") as reader:
+                      data=reader.read(limit+1)
+                  need(len(data)==before.st_size and ident(os.fstat(fd))==ident(before) and
+                       ident(path.lstat())==ident(before))
+                  return data
+              finally:
+                  os.close(fd)
+          def file_from_bytes(path,data):
+              with path.open("xb") as out:
+                  need(out.write(data)==len(data))
+              need(path.lstat().st_nlink==1 and source_bytes(path,16384)==data)
+              return ident(path.lstat())
+          def git_hash(data):
+              return hashlib.sha1(("blob "+str(len(data))+"\0").encode("ascii")+data).hexdigest()
+          def cap_child():
+              for kind,maximum in ((resource.RLIMIT_FSIZE,MAX_FILE),(resource.RLIMIT_CPU,120),(resource.RLIMIT_NOFILE,128)):
+                  _,hard=resource.getrlimit(kind)
+                  cap=maximum if hard==resource.RLIM_INFINITY else min(maximum,hard)
+                  if cap<=0: raise ValueError("resource HOLD")
+                  resource.setrlimit(kind,(cap,cap))
+          def main():
+              global stage,root
+              need(len(sys.argv)==3 and os.getuid()==os.geteuid()>0 and os.getgid()==os.getegid())
+              repo=Path(sys.argv[1]); parent=Path(sys.argv[2])
+              need(repo==repo.resolve(strict=True) and parent==parent.resolve(strict=True) and
+                   repo.is_dir() and parent.is_dir() and repo!=parent and
+                   parent.lstat().st_uid==os.getuid() and stat.S_IMODE(parent.lstat().st_mode)&0o022==0)
+              fs=os.statvfs(parent)
+              need(fs.f_bavail*fs.f_frsize>=MAX_TOTAL+19462316+32*1024*1024)
+              stage="SOURCE_COPY"
+              root=Path(tempfile.mkdtemp(prefix="shelfpulse-opencv-v34-official-",dir=parent))
+              root_id=owned_dir(root)
+              project=root/"project"; home=root/"home"; temp=root/"tmp"
+              for p in (project,home,temp): p.mkdir(mode=0o700)
+              for name in ("scripts","app","app/src","app/src/main","app/src/main/cpp"):
+                  (project/name).mkdir(mode=0o700)
+              roots={p:owned_dir(p) for p in (root,project,home,temp,project/"scripts",project/"app",project/"app/src",project/"app/src/main",project/"app/src/main/cpp")}
+              originals={}
+              for name,size,sha,expected_git in SOURCE:
+                  data=source_bytes(repo/name,16384)
+                  need(len(data)==size and hashlib.sha256(data).hexdigest()==sha and git_hash(data)==expected_git)
+                  destination=project/name
+                  originals[destination]=(file_from_bytes(destination,data),data)
+              target=project/"app/src/main/cpp/third_party"
+              need(not target.exists() and not target.is_symlink())
+              def reprove():
+                  need(owned_dir(root)==root_id)
+                  for path,original in roots.items(): need(owned_dir(path)==original)
+                  for path,(original,data) in originals.items():
+                      need(ident(path.lstat())==original and source_bytes(path,16384)==data)
+                  need(not list(home.iterdir()) and not list(temp.iterdir()))
+                  need(set(os.listdir(project))=={"scripts","app"} and set(os.listdir(project/"scripts"))=={"stage_ncnn_archive.py","stage_opencv_archive.py"} and
+                       set(os.listdir(project/"app"))=={"src"} and set(os.listdir(project/"app/src"))=={"main"} and
+                       set(os.listdir(project/"app/src/main"))=={"cpp"})
+              reprove()
+              need(set(os.listdir(root))=={"project","home","tmp"} and
+                   set(os.listdir(project/"app/src/main/cpp"))=={"CMakeLists.txt"})
+              stage="ONE_TRANSFER"
+              print("SHELFPULSE_OPENCV_V34_OFFICIAL_ONE_TRANSFER_BEGIN bytes=19462316 sha256=d2561021f763ec45b81ebf20681460f9bbcde5c97ac0af9a367c1e3c82caf56a",flush=True)
+              env={"PATH":"/usr/bin:/bin","HOME":str(home),"TMPDIR":str(temp),"LANG":"C.UTF-8","LC_ALL":"C.UTF-8"}
+              # No shell or legacy dependency script. One exact helper CLI invocation;
+              # helper itself authenticates the only fixed upstream asset twice.
+              report=root/"helper.stdout"; errors=root/"helper.stderr"
+              with report.open("xb") as out, errors.open("xb") as err:
+                  report_id=did(os.fstat(out.fileno())); errors_id=did(os.fstat(err.fileno()))
+                  child=subprocess.Popen(["/usr/bin/python3","-I","-B",str(project/"scripts/stage_opencv_archive.py")],
+                                         cwd=project,env=env,stdin=subprocess.DEVNULL,stdout=out,stderr=err,
+                                         start_new_session=True,preexec_fn=cap_child,close_fds=True)
+                  try:
+                      rc=child.wait(timeout=300)
+                  except subprocess.TimeoutExpired:
+                      # Own direct child remains unreaped; only exact own process group.
+                      if os.getpgid(child.pid)==child.pid:
+                          os.killpg(child.pid,signal.SIGKILL)
+                      child.wait(timeout=5)
+                      raise ValueError("timeout HOLD")
+                  need(did(os.fstat(out.fileno()))==report_id and did(os.fstat(err.fileno()))==errors_id)
+              stage="HELPER_RECEIPT"
+              def receipt(path,original):
+                  fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+                  try:
+                      st=os.fstat(fd)
+                      need(did(st)==original and stat.S_ISREG(st.st_mode) and st.st_nlink==1 and st.st_size<=1024)
+                      with os.fdopen(os.dup(fd),"rb") as reader: value=reader.read(1025)
+                      need(len(value)==st.st_size and ident(os.fstat(fd))==ident(st) and ident(path.lstat())==ident(st))
+                      return value
+                  finally:
+                      os.close(fd)
+              out=receipt(report,report_id); err=receipt(errors,errors_id)
+              need(rc==0 and out==b"OPENCV_V34_FRESH_SHA256_SIZE_STATIC_LAYOUT_PASS (candidate only; release HOLD)\n" and err==b"")
+              reprove()
+              need(set(os.listdir(root))=={"project","home","tmp","helper.stdout","helper.stderr"} and
+                   set(os.listdir(project/"app/src/main/cpp"))=={"CMakeLists.txt","third_party"})
+              print("SHELFPULSE_OPENCV_V34_OFFICIAL_AUTHENTICATED_FRESH_STAGE_PASS archive_bytes=19462316",flush=True)
+              stage="STATIC_INVENTORY"
+              target_id=owned_dir(target)
+              final=target/"opencv-mobile-android"
+              need(os.listdir(target)==["opencv-mobile-android"])
+              final_id=owned_dir(final)
+              files={}; dirs=set(); text_files={}; total=0
+              def walk(fd,rel):
+                  nonlocal total
+                  info=os.fstat(fd)
+                  need(stat.S_ISDIR(info.st_mode) and info.st_uid==os.getuid() and
+                       stat.S_IMODE(info.st_mode)==0o700 and info.st_dev==final_id[0] and len(rel)<=24)
+                  names=sorted(os.listdir(fd))
+                  need(len(names)<=MAX_DIRS+MAX_FILES)
+                  for name in names:
+                      need(COMPONENT.fullmatch(name) is not None and name not in (".",".."))
+                      path=rel+(name,)
+                      need(len("/".join(path))<=512)
+                      st=os.stat(name,dir_fd=fd,follow_symlinks=False)
+                      need(st.st_uid==os.getuid() and st.st_dev==final_id[0])
+                      if stat.S_ISDIR(st.st_mode):
+                          need(len(dirs)<MAX_DIRS and stat.S_IMODE(st.st_mode)==0o700)
+                          dirs.add(path)
+                          child_fd=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=fd)
+                          try:
+                              need(did(os.fstat(child_fd))==did(st))
+                              walk(child_fd,path)
+                              need(did(os.fstat(child_fd))==did(st) and
+                                   did(os.stat(name,dir_fd=fd,follow_symlinks=False))==did(st))
+                          finally:
+                              os.close(child_fd)
+                      else:
+                          need(stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode)==0o600 and
+                               st.st_nlink==1 and len(files)<MAX_FILES and 0<=st.st_size<=MAX_FILE)
+                          total+=st.st_size
+                          need(total<=MAX_TOTAL)
+                          file_fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=fd)
+                          try:
+                              need(ident(os.fstat(file_fd))==ident(st))
+                              digest=hashlib.sha256(); count=0; magic=b""
+                              limit=TEXT_LIMITS.get(path)
+                              if limit is not None: need(0<st.st_size<=limit)
+                              text_bytes=bytearray() if limit is not None else None
+                              with os.fdopen(os.dup(file_fd),"rb") as source:
+                                  while True:
+                                      block=source.read(CHUNK)
+                                      if not block: break
+                                      if count==0: magic=block[:8]
+                                      count+=len(block); need(count<=st.st_size)
+                                      digest.update(block)
+                                      if text_bytes is not None:
+                                          need(count<=limit)
+                                          text_bytes.extend(block)
+                              need(count==st.st_size and ident(os.fstat(file_fd))==ident(st) and
+                                   ident(os.stat(name,dir_fd=fd,follow_symlinks=False))==ident(st))
+                              files[path]=(count,digest.hexdigest(),magic)
+                              if text_bytes is not None: text_files[path]=bytes(text_bytes)
+                          finally:
+                              os.close(file_fd)
+                  need(did(os.fstat(fd))==did(info) and sorted(os.listdir(fd))==names)
+              final_fd=os.open(final,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+              try:
+                  need(did(os.fstat(final_fd))==final_id)
+                  walk(final_fd,())
+                  need(did(os.fstat(final_fd))==final_id and owned_dir(final)==final_id and owned_dir(target)==target_id)
+              finally:
+                  os.close(final_fd)
+              need(files and dirs and set(text_files)==set(TEXT_LIMITS))
+              need(all(path in files and files[path][0]>0 for path in REQUIRED))
+              static_abis={name[3] for name in dirs if len(name)==4 and name[:3]==STATIC}
+              need(static_abis==set(ABIS))
+              need(not any(name[:3]==STATIC and (len(name)<5 or name[3] not in ABIS) for name in files))
+              version=text_files[VERSION]
+              for name,expected in ((b"MAJOR",b"4"),(b"MINOR",b"12"),(b"REVISION",b"0")):
+                  rows=re.findall(rb"(?m)^#define[ \t]+CV_VERSION_"+name+rb"[ \t]+([^\r\n]+)\r?$",version)
+                  need(rows==[expected])
+              for abi in ABIS:
+                  config=text_files[JNI+("abi-"+abi,"OpenCVConfig.cmake")]
+                  rows=re.findall(rb'(?m)^set\(OpenCV_ANDROID_NATIVE_API_LEVEL[ \t]+\"([0-9]+)\"\)[ \t]*\r?$',config)
+                  need(rows==[b"21"])
+                  for name in ("libopencv_core.a","libopencv_imgproc.a"):
+                      required=STATIC+(abi,name)
+                      need(required in files and files[required][0]>=8 and files[required][2]==b"!<arch>\n")
+              manifest=hashlib.sha256()
+              for path in sorted(dirs):
+                  manifest.update(("D "+"/".join(path)+"\n").encode("ascii"))
+              for path,(count,digest,_) in sorted(files.items()):
+                  manifest.update(("F "+"/".join(path)+" "+str(count)+" "+digest+"\n").encode("ascii"))
+              need(os.listdir(target)==["opencv-mobile-android"] and owned_dir(final)==final_id and owned_dir(target)==target_id)
+              reprove()
+              need(set(os.listdir(root))=={"project","home","tmp","helper.stdout","helper.stderr"} and
+                   set(os.listdir(project/"app/src/main/cpp"))=={"CMakeLists.txt","third_party"})
+              need(receipt(report,report_id)==out and receipt(errors,errors_id)==err)
+              print("SHELFPULSE_OPENCV_V34_OFFICIAL_STATIC_INVENTORY_PASS files="+str(len(files))+" dirs="+str(len(dirs))+" bytes="+str(total)+" sha256="+manifest.hexdigest())
+              print("SHELFPULSE_OPENCV_V34_OFFICIAL_HEADER_VERSION_API_PASS version=4.12.0 min_api=21 abi_count=4")
+              for abi in ABIS:
+                  selected=[entry for path,entry in files.items() if path[:4]==STATIC+(abi,)]
+                  print("SHELFPULSE_OPENCV_V34_OFFICIAL_ABI_LAYOUT_PASS abi="+abi+" static_files="+str(len(selected))+" static_bytes="+str(sum(item[0] for item in selected))+" core_imgproc_ar_magic=PASS")
+              licenses=sum(path[-1].lower().startswith(("license","licence","copying","notice")) for path in files)
+              print("SHELFPULSE_OPENCV_V34_OFFICIAL_LICENSE_NAMED_FILES count="+str(licenses)+" rights=HOLD")
+              print("SHELFPULSE_OPENCV_V34_OFFICIAL_OWNED_EPHEMERAL_STAGE_RETAINED no_cache_no_upload")
+              print("SHELFPULSE_OPENCV_V34_OFFICIAL_FRESH_ONLY_NO_LOAD_NO_BUILD_OTHER_DEPS_CACHE_RELEASE_HOLD")
+          try:
+              main()
+          except BaseException:
+              print("SHELFPULSE_OPENCV_V34_OFFICIAL_HOLD stage="+stage+" no_retry",flush=True)
+              if root is not None:
+                  print("SHELFPULSE_OPENCV_V34_OFFICIAL_EPHEMERAL_ROOT_RETAINED no_cache_no_upload",flush=True)
+              sys.exit(1)
+          PY
+      - name: Verify checkout unchanged and no native or model artifacts in checkout
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code --no-ext-diff HEAD --
+          checkout_status="$(git status --porcelain --untracked-files=all)" || exit 1
+          test -z "$checkout_status"
+          test ! -e app/src/main/cpp/third_party
+          test ! -L app/src/main/cpp/third_party
+          tracked_models="$(git ls-files app/src/main/assets/models)" || exit 1
+          test "$tracked_models" = "app/src/main/assets/models/.gitkeep"
+          python3 -B -I - <<'PY'
+          import subprocess
+          from pathlib import Path
+          models=Path("app/src/main/assets/models")
+          keep=models/".gitkeep"
+          if not models.is_dir() or models.is_symlink() or list(models.iterdir())!=[keep] or not keep.is_file() or keep.is_symlink():
+              raise ValueError("model assets HOLD")
+          pins={"scripts/stage_ncnn_archive.py":"eba1b031c3202d8144e015c801a538cc524d1a73","scripts/fetch_native_deps.sh":"e56e1eb21cde237534403329bb5f6b06030c7068","scripts/fetch_native_deps.ps1":"e943ba69b8a3f47b1719080f1fc9c1aab2821cbd","app/src/main/cpp/CMakeLists.txt":"3ae9ca6f2d80843220c5050a527b246c4ddcab52","app/build.gradle.kts":"e89839529d1b42a742577c8af615240e69be980b","app/src/main/cpp/src/jni_bridge.cpp":"7d8f4370bcc2fb9fb1b32ae3660774e29a8ae8a0",".github/workflows/ncnn-fresh-archive-synthetic-qualification.yml":"492aa09322298617ce9f501f41b047016a1f661c",".github/workflows/ncnn-official-fresh-archive-qualification.yml":"1dc53112c99418e892093d140d7707eda48acc97",".github/workflows/android-ci.yml":"81270136adb23fe0cd0e1e861e60c5d2aa01a96c",".github/workflows/android-release.yml":"07ccfdf6400385cdc70b595fcc298c11dc14d95d",".github/workflows/android-ota-packaging.yml":"fb6cfa999cf9bf934a22fa44d2c9324fc50a7e5a",".github/workflows/android-manual-prerelease-packaging.yml":"6e5184e624ebbd95c6d94bcc6821e7e9d0912688","scripts/stage_opencv_archive.py":"890845870f7f9a6cceab896cdac1c66c36ff27cb","scripts/tests/test_stage_opencv_archive.py":"1bb8ec6f39a273449f09aa9a6ee82314e1173f90",".github/workflows/opencv-v34-fresh-synthetic-qualification.yml":"f4aa17fe927e7f71deeff37b3e276adf8a2ddf5c"}
+          for name,digest in pins.items():
+              p=Path(name)
+              if not p.is_file() or p.is_symlink() or subprocess.check_output(
+                      ["git","hash-object","--no-filters",name],text=True).strip()!=digest:
+                  raise ValueError("source integrity HOLD")
+          workflow=Path(".github/workflows/opencv-v34-official-fresh-qualification.yml")
+          if not workflow.is_file() or workflow.is_symlink() or subprocess.check_output(
+                  ["git","hash-object","--no-filters",str(workflow)],text=True).strip()!=subprocess.check_output(
+                  ["git","rev-parse","HEAD:"+str(workflow)],text=True).strip():
+              raise ValueError("qualification workflow integrity HOLD")
+          print("SHELFPULSE_OPENCV_V34_OFFICIAL_FINAL_CHECKOUT_SOURCE_NO_NATIVE_ARTIFACTS_PASS")
+          print("SHELFPULSE_OPENCV_V34_OFFICIAL_OTHER_DEPS_CACHE_RELEASE_HOLD")
+          PY
