@@ -1,0 +1,177 @@
+package com.shelfpulse.ai.ui
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ManualReviewEntryTest {
+    private val live = NavigationTab.LIVE_SCAN
+    private val video = NavigationTab.VIDEO_AUDIT
+    private val snap = NavigationTab.SNAP_VERIFY
+    private val history = NavigationTab.HISTORY
+
+    @Test
+    fun manualLiveAndVideoEachOfferSnapOnly() {
+        for (tab in listOf(live, video)) {
+            val entry = requireNotNull(ManualReviewEntry.create(true, tab, true))
+            assertEquals(ManualReviewDestination(snap, true), entry.destinationIfCurrent(entry, true, tab, true, false))
+        }
+    }
+
+    @Test
+    fun packagedBackgroundAndUnrelatedDestinationsOfferNothing() {
+        for (tab in NavigationTab.values()) {
+            assertNull(ManualReviewEntry.create(false, tab, true))
+            assertNull(ManualReviewEntry.create(true, tab, false))
+        }
+        assertNull(ManualReviewEntry.create(true, snap, true))
+        assertNull(ManualReviewEntry.create(true, history, true))
+    }
+
+    @Test
+    fun currentAdmissionIsRecheckedAtClick() {
+        val entry = requireNotNull(ManualReviewEntry.create(true, live, true))
+        assertNull(entry.destinationIfCurrent(entry, false, live, true, false))
+        assertNull(entry.destinationIfCurrent(entry, true, live, false, false))
+        assertNull(entry.destinationIfCurrent(entry, true, live, true, true))
+        for (tab in listOf(video, snap, history)) {
+            assertNull(entry.destinationIfCurrent(entry, true, tab, true, false))
+        }
+    }
+
+    @Test
+    fun rapidClickAfterNavigationCannotDispatchAgain() {
+        val entry = requireNotNull(ManualReviewEntry.create(true, live, true))
+        val target = requireNotNull(entry.destinationIfCurrent(entry, true, live, true, false))
+        val next = ManualReviewEntry.create(true, target.tab, true)
+        assertNull(next)
+        assertNull(entry.destinationIfCurrent(next, true, target.tab, true, false))
+    }
+
+    @Test
+    fun roundTripAndResumeDoNotReviveOldEntry() {
+        val first = requireNotNull(ManualReviewEntry.create(true, live, true))
+        val intermediate = requireNotNull(ManualReviewEntry.create(true, video, true))
+        val returned = requireNotNull(ManualReviewEntry.create(true, live, true))
+        assertNotSame(first, returned)
+        assertNull(first.destinationIfCurrent(intermediate, true, video, true, false))
+        assertNull(first.destinationIfCurrent(returned, true, live, true, false))
+        assertNull(returned.destinationIfCurrent(null, true, live, false, false))
+        val resumed = requireNotNull(ManualReviewEntry.create(true, live, true))
+        assertNull(returned.destinationIfCurrent(resumed, true, live, true, false))
+        assertEquals(ManualReviewDestination(snap, true), resumed.destinationIfCurrent(resumed, true, live, true, false))
+    }
+
+    @Test
+    fun shortcutKeepsCameraDeferredEvenWithPermission() {
+        val entry = requireNotNull(ManualReviewEntry.create(true, live, true))
+        val target = requireNotNull(entry.destinationIfCurrent(entry, true, live, true, false))
+        assertFalse(manualCameraAllowed(true, target.deferCamera))
+        assertFalse(manualCameraAllowed(false, target.deferCamera))
+        assertFalse(manualCameraAllowed(false, false))
+        assertTrue(manualCameraAllowed(true, false))
+    }
+
+    @Test
+    fun explicitEnableRequiresLiveExactDeferredOwner() {
+        val entry = requireNotNull(ManualCameraEntry.create(true, snap, true, true))
+        assertTrue(entry.mayEnable(entry, true, snap, true, true, false))
+        assertFalse(entry.mayEnable(null, true, snap, true, true, false))
+        assertFalse(entry.mayEnable(entry, false, snap, true, true, false))
+        assertFalse(entry.mayEnable(entry, true, live, true, true, false))
+        assertFalse(entry.mayEnable(entry, true, snap, false, true, false))
+        assertFalse(entry.mayEnable(entry, true, snap, true, false, false))
+        assertFalse(entry.mayEnable(entry, true, snap, true, true, true))
+        assertNull(ManualCameraEntry.create(false, snap, true, true))
+        assertNull(ManualCameraEntry.create(true, live, true, true))
+        assertNull(ManualCameraEntry.create(true, snap, false, true))
+        assertNull(ManualCameraEntry.create(true, snap, true, false))
+    }
+
+    @Test
+    fun recreatedDeferredRouteRequiresFreshEnableOwner() {
+        val previous = requireNotNull(ManualCameraEntry.create(true, snap, true, true))
+        assertFalse(previous.mayEnable(null, true, snap, true, false, false))
+        val restored = requireNotNull(ManualCameraEntry.create(true, snap, true, true))
+        assertNotSame(previous, restored)
+        assertFalse(previous.mayEnable(restored, true, snap, true, true, false))
+        assertTrue(restored.mayEnable(restored, true, snap, true, true, false))
+        // A restored deferral still blocks an already authorized camera.
+        assertFalse(manualCameraAllowed(true, true))
+        // Clearing deferral revokes the old owner before normal preview.
+        assertFalse(restored.mayEnable(null, true, snap, false, true, false))
+        assertTrue(manualCameraAllowed(true, false))
+    }
+
+    @Test
+    fun modalRoundTripRevokesReviewAndCameraOwnersBeforeVisibilityChanges() {
+        for (tab in listOf(live, video, snap)) {
+            var generation = ManualEntryGeneration()
+            var review = ManualReviewEntry.create(true, tab, true)
+            var camera = ManualCameraEntry.create(true, tab, tab == snap, true)
+            val originalGeneration = generation
+            val originalReview = review
+            val originalCamera = camera
+            var visible = false
+            var retirements = 0
+            fun setVisible(next: Boolean) {
+                applyManualModalTransition(visible, next, {
+                    review = null
+                    camera = null
+                    generation = ManualEntryGeneration()
+                    retirements++
+                }) {
+                    assertNull(review)
+                    assertNull(camera)
+                    visible = next
+                }
+            }
+            assertTrue(generation.permitsPublication(generation, true, true, visible))
+            setVisible(true)
+            assertEquals(1, retirements)
+            val openedGeneration = generation
+            assertFalse(openedGeneration.permitsPublication(generation, true, true, visible))
+            setVisible(true)
+            assertEquals(1, retirements)
+            setVisible(false)
+            assertEquals(2, retirements)
+            setVisible(false)
+            assertEquals(2, retirements)
+            assertFalse(originalGeneration.permitsPublication(generation, true, true, visible))
+            assertFalse(openedGeneration.permitsPublication(generation, true, true, visible))
+            assertTrue(generation.permitsPublication(generation, true, true, visible))
+            review = ManualReviewEntry.create(true, tab, true)
+            camera = ManualCameraEntry.create(true, tab, tab == snap, true)
+            if (tab == snap) {
+                assertFalse(requireNotNull(originalCamera).mayEnable(camera, true, snap, true, true, false))
+                assertTrue(requireNotNull(camera).mayEnable(camera, true, snap, true, true, false))
+                assertFalse(manualCameraAllowed(true, true))
+            } else {
+                assertNull(requireNotNull(originalReview).destinationIfCurrent(review, true, tab, true, false))
+                assertEquals(ManualReviewDestination(snap, true),
+                    requireNotNull(review).destinationIfCurrent(review, true, tab, true, false))
+            }
+        }
+    }
+
+    @Test
+    fun publicationRechecksCurrentProfileLifecycleAndModal() {
+        val generation = ManualEntryGeneration()
+        assertFalse(generation.permitsPublication(ManualEntryGeneration(), true, true, false))
+        assertFalse(generation.permitsPublication(generation, false, true, false))
+        assertFalse(generation.permitsPublication(generation, true, false, false))
+        assertFalse(generation.permitsPublication(generation, true, true, true))
+        assertTrue(generation.permitsPublication(generation, true, true, false))
+    }
+
+    @Test
+    fun staleHistoryCallbackCannotOpenModalFromOtherTabOrBackground() {
+        for (tab in NavigationTab.values()) {
+            assertFalse(canOpenHistoryModal(tab, false))
+            assertEquals(tab == history, canOpenHistoryModal(tab, true))
+        }
+    }
+}

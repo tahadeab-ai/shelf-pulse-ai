@@ -1,0 +1,306 @@
+name: Isolated manual review CTA Kotlin and resource qualification
+on:
+  push:
+    branches: [qual/manual-review-cta-ea735dd6-v2]
+    paths: ['.github/workflows/android-manual-review-cta-qualification.yml']
+permissions:
+  contents: read
+jobs:
+  isolated-jvm:
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/manual-review-cta-ea735dd6-v2' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact source admission
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin_support() {
+            python3 -B -I - "$1" <<'PY'
+          import hashlib,os,stat,sys
+          from pathlib import Path
+          def need(ok):
+              if not ok: raise RuntimeError("SHELFPULSE_MANUAL_CTA_SUPPORT_PIN_HOLD")
+          def verify():
+              need(len(sys.argv)==2)
+              pins={
+                  "guard":("qualifications/manual-review-cta-v2/qualify.py",42638,"a4f66a8f6acafbb7707544de95ac1ebba9064b1bf6b51c15b6f966ce1b354d58","ee64525669284f6cd2f043cca82ca515b87760d8"),
+                  "graph":("qualifications/manual-review-cta-v2/exact-jvm-graph.init.gradle",1456,"4daa6ebf613f81b687eaa62a32798b0403aa2f386747694e78bf84ec64d83703","1a3a08dca7e55e187efb8017c44a321484275597"),
+              }
+              relative,size,sha,oid=pins[sys.argv[1]]
+              root=Path(os.environ["GITHUB_WORKSPACE"])
+              need(root.is_absolute() and root.resolve(strict=True)==root and stat.S_ISDIR(root.lstat().st_mode))
+              path=root/relative
+              need(path.resolve(strict=True)==path)
+              def stamp(s): return (s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+              pre=path.lstat()
+              need(stat.S_ISREG(pre.st_mode) and pre.st_uid==os.getuid() and pre.st_nlink==1 and pre.st_size==size and 0<size<=65536)
+              fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+              try:
+                  need(stamp(os.fstat(fd))==stamp(pre))
+                  with os.fdopen(fd,"rb",closefd=False) as file:
+                      raw=file.read(size+1)
+                  need(len(raw)==size and stamp(os.fstat(fd))==stamp(pre) and stamp(path.lstat())==stamp(pre))
+                  need(hashlib.sha256(raw).hexdigest()==sha and hashlib.sha1(b"blob "+str(size).encode("ascii")+b"\0"+raw).hexdigest()==oid)
+              finally:
+                  os.close(fd)
+          try:
+              verify()
+          except Exception:
+              raise SystemExit("SHELFPULSE_MANUAL_CTA_SUPPORT_PIN_HOLD") from None
+          PY
+          }
+          run_guard() {
+            pin_support guard || return 1
+            python3 -B -I "$GITHUB_WORKSPACE/qualifications/manual-review-cta-v2/qualify.py" "$@"
+          }
+          run_guard primary
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Existing stock Android SDK only
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$(realpath -e "${ANDROID_HOME:?}")"
+          test -d "$sdk"
+          if test -n "${ANDROID_SDK_ROOT:-}"; then
+            test "$(realpath -e "$ANDROID_SDK_ROOT")" = "$sdk"
+          fi
+          test -f "$sdk/platforms/android-35/android.jar"
+          test -s "$sdk/platforms/android-35/android.jar"
+          test -f "$sdk/platforms/android-35/source.properties"
+          test "$(grep -Fxc 'AndroidVersion.ApiLevel=35' "$sdk/platforms/android-35/source.properties")" = 1
+          test -f "$sdk/build-tools/34.0.0/source.properties"
+          test "$(grep -Fxc 'Pkg.Revision=34.0.0' "$sdk/build-tools/34.0.0/source.properties")" = 1
+          test -x "$sdk/build-tools/34.0.0/aapt2"
+          test -x "$sdk/build-tools/34.0.0/aidl"
+          echo SHELFPULSE_MANUAL_CTA_EXISTING_SDK_35_BUILD_TOOLS_34_PASS
+      - name: Fresh checksum-pinned standard Gradle distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$(mktemp -d "$(realpath "$RUNNER_TEMP")/shelfpulse-manual-review-cta.XXXXXXXX")"
+          test -d "$root"
+          printf 'SHELFPULSE_MANUAL_CTA_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
+          mkdir "$root/tool" "$root/gradle-home"
+          (
+            ulimit -f 163840
+            curl -q --fail --silent --show-error --location --max-redirs 3 --proto '=https' --proto-redir '=https' --max-filesize 167772160 --connect-timeout 10 --max-time 180 --retry 0 --noproxy '*' --proxy '' 'https://services.gradle.org/distributions/gradle-8.9-bin.zip' --output "$root/gradle-8.9-bin.zip"
+          )
+          printf '%s  %s\n' 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab' "$root/gradle-8.9-bin.zip" | sha256sum --check --status
+          python3 -B -I - "$root" <<'PY'
+          import stat,sys,zipfile
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          with zipfile.ZipFile(root/"gradle-8.9-bin.zip") as archive:
+              entries=archive.infolist()
+              names=set()
+              if not 0<len(entries)<=4096:
+                  raise RuntimeError("GRADLE_ARCHIVE_COUNT_HOLD")
+              total=0
+              for row in entries:
+                  raw=row.filename
+                  path=raw.rstrip("/")
+                  parts=path.split("/")
+                  if not path or parts[0]!="gradle-8.9" or any(x in ("",".","..") for x in parts) or "\\" in raw or ":" in raw or path.casefold() in names:
+                      raise RuntimeError("GRADLE_ARCHIVE_PATH_HOLD")
+                  names.add(path.casefold())
+                  mode=(row.external_attr>>16)&0xffff
+                  if stat.S_IFMT(mode) not in (0,stat.S_IFREG,stat.S_IFDIR) or row.flag_bits&1:
+                      raise RuntimeError("GRADLE_ARCHIVE_TYPE_HOLD")
+                  total+=row.file_size
+                  if total>536870912:
+                      raise RuntimeError("GRADLE_ARCHIVE_SIZE_HOLD")
+              if "gradle-8.9/bin/gradle" not in names or archive.testzip() is not None:
+                  raise RuntimeError("GRADLE_ARCHIVE_INTEGRITY_HOLD")
+              archive.extractall(root/"tool")
+          PY
+          export GRADLE_USER_HOME="$root/gradle-home"
+          bash "$root/tool/gradle-8.9/bin/gradle" --version > "$root/version.txt"
+          test "$(grep -Fxc 'Gradle 8.9' "$root/version.txt")" = 1
+          echo SHELFPULSE_MANUAL_CTA_OFFICIAL_GRADLE_8_9_SHA256_PASS
+      - name: Exact private worktrees
+        id: stage
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin_support() {
+            python3 -B -I - "$1" <<'PY'
+          import hashlib,os,stat,sys
+          from pathlib import Path
+          def need(ok):
+              if not ok: raise RuntimeError("SHELFPULSE_MANUAL_CTA_SUPPORT_PIN_HOLD")
+          def verify():
+              need(len(sys.argv)==2)
+              pins={
+                  "guard":("qualifications/manual-review-cta-v2/qualify.py",42638,"a4f66a8f6acafbb7707544de95ac1ebba9064b1bf6b51c15b6f966ce1b354d58","ee64525669284f6cd2f043cca82ca515b87760d8"),
+                  "graph":("qualifications/manual-review-cta-v2/exact-jvm-graph.init.gradle",1456,"4daa6ebf613f81b687eaa62a32798b0403aa2f386747694e78bf84ec64d83703","1a3a08dca7e55e187efb8017c44a321484275597"),
+              }
+              relative,size,sha,oid=pins[sys.argv[1]]
+              root=Path(os.environ["GITHUB_WORKSPACE"])
+              need(root.is_absolute() and root.resolve(strict=True)==root and stat.S_ISDIR(root.lstat().st_mode))
+              path=root/relative
+              need(path.resolve(strict=True)==path)
+              def stamp(s): return (s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+              pre=path.lstat()
+              need(stat.S_ISREG(pre.st_mode) and pre.st_uid==os.getuid() and pre.st_nlink==1 and pre.st_size==size and 0<size<=65536)
+              fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+              try:
+                  need(stamp(os.fstat(fd))==stamp(pre))
+                  with os.fdopen(fd,"rb",closefd=False) as file:
+                      raw=file.read(size+1)
+                  need(len(raw)==size and stamp(os.fstat(fd))==stamp(pre) and stamp(path.lstat())==stamp(pre))
+                  need(hashlib.sha256(raw).hexdigest()==sha and hashlib.sha1(b"blob "+str(size).encode("ascii")+b"\0"+raw).hexdigest()==oid)
+              finally:
+                  os.close(fd)
+          try:
+              verify()
+          except Exception:
+              raise SystemExit("SHELFPULSE_MANUAL_CTA_SUPPORT_PIN_HOLD") from None
+          PY
+          }
+          run_guard() {
+            pin_support guard || return 1
+            python3 -B -I "$GITHUB_WORKSPACE/qualifications/manual-review-cta-v2/qualify.py" "$@"
+          }
+          for profile in manual; do
+            GIT_LFS_SKIP_SMUDGE=1 git -c core.hooksPath=/dev/null worktree add --detach "$SHELFPULSE_MANUAL_CTA_ROOT/stage-$profile" "$GITHUB_SHA"
+            run_guard copy "$profile"
+            mkdir "$SHELFPULSE_MANUAL_CTA_ROOT/project-cache-$profile" "$SHELFPULSE_MANUAL_CTA_ROOT/kotlin-cache-$profile"
+          done
+      - name: Exact eleven manual CTA JVM cases with product Kotlin and resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$SHELFPULSE_MANUAL_CTA_ROOT"
+          test -z "${ANDROID_KEYSTORE_PATH:-}"
+          test -z "${ANDROID_KEYSTORE_PASSWORD:-}"
+          test -z "${ANDROID_KEY_ALIAS:-}"
+          test -z "${ANDROID_KEY_PASSWORD:-}"
+          pin_support() {
+            python3 -B -I - "$1" <<'PY'
+          import hashlib,os,stat,sys
+          from pathlib import Path
+          def need(ok):
+              if not ok: raise RuntimeError("SHELFPULSE_MANUAL_CTA_SUPPORT_PIN_HOLD")
+          def verify():
+              need(len(sys.argv)==2)
+              pins={
+                  "guard":("qualifications/manual-review-cta-v2/qualify.py",42638,"a4f66a8f6acafbb7707544de95ac1ebba9064b1bf6b51c15b6f966ce1b354d58","ee64525669284f6cd2f043cca82ca515b87760d8"),
+                  "graph":("qualifications/manual-review-cta-v2/exact-jvm-graph.init.gradle",1456,"4daa6ebf613f81b687eaa62a32798b0403aa2f386747694e78bf84ec64d83703","1a3a08dca7e55e187efb8017c44a321484275597"),
+              }
+              relative,size,sha,oid=pins[sys.argv[1]]
+              root=Path(os.environ["GITHUB_WORKSPACE"])
+              need(root.is_absolute() and root.resolve(strict=True)==root and stat.S_ISDIR(root.lstat().st_mode))
+              path=root/relative
+              need(path.resolve(strict=True)==path)
+              def stamp(s): return (s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+              pre=path.lstat()
+              need(stat.S_ISREG(pre.st_mode) and pre.st_uid==os.getuid() and pre.st_nlink==1 and pre.st_size==size and 0<size<=65536)
+              fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+              try:
+                  need(stamp(os.fstat(fd))==stamp(pre))
+                  with os.fdopen(fd,"rb",closefd=False) as file:
+                      raw=file.read(size+1)
+                  need(len(raw)==size and stamp(os.fstat(fd))==stamp(pre) and stamp(path.lstat())==stamp(pre))
+                  need(hashlib.sha256(raw).hexdigest()==sha and hashlib.sha1(b"blob "+str(size).encode("ascii")+b"\0"+raw).hexdigest()==oid)
+              finally:
+                  os.close(fd)
+          try:
+              verify()
+          except Exception:
+              raise SystemExit("SHELFPULSE_MANUAL_CTA_SUPPORT_PIN_HOLD") from None
+          PY
+          }
+          run_guard() {
+            pin_support guard || return 1
+            python3 -B -I "$GITHUB_WORKSPACE/qualifications/manual-review-cta-v2/qualify.py" "$@"
+          }
+          graph="$GITHUB_WORKSPACE/qualifications/manual-review-cta-v2/exact-jvm-graph.init.gradle"
+          export GRADLE_USER_HOME="$root/gradle-home"
+          for profile in manual; do
+            run_guard stage "$profile"
+            flag=true
+            args=(:app:testDebugUnitTest "-PmodelFree=$flag" -PotaUnsigned=true -Pandroid.builder.sdkDownload=false --no-daemon --console=plain --no-build-cache --rerun-tasks --project-cache-dir "$root/project-cache-$profile" "-Pkotlin.project.persistent.dir=$root/kotlin-cache-$profile" -Pkotlin.compiler.execution.strategy=in-process --init-script "$graph" --tests com.shelfpulse.ai.ui.ManualReviewEntryTest.manualLiveAndVideoEachOfferSnapOnly --tests com.shelfpulse.ai.ui.ManualReviewEntryTest.packagedBackgroundAndUnrelatedDestinationsOfferNothing --tests com.shelfpulse.ai.ui.ManualReviewEntryTest.currentAdmissionIsRecheckedAtClick --tests com.shelfpulse.ai.ui.ManualReviewEntryTest.rapidClickAfterNavigationCannotDispatchAgain --tests com.shelfpulse.ai.ui.ManualReviewEntryTest.roundTripAndResumeDoNotReviveOldEntry --tests com.shelfpulse.ai.ui.ManualReviewEntryTest.shortcutKeepsCameraDeferredEvenWithPermission --tests com.shelfpulse.ai.ui.ManualReviewEntryTest.explicitEnableRequiresLiveExactDeferredOwner --tests com.shelfpulse.ai.ui.ManualReviewEntryTest.recreatedDeferredRouteRequiresFreshEnableOwner --tests com.shelfpulse.ai.ui.ManualReviewEntryTest.modalRoundTripRevokesReviewAndCameraOwnersBeforeVisibilityChanges --tests com.shelfpulse.ai.ui.ManualReviewEntryTest.publicationRechecksCurrentProfileLifecycleAndModal --tests com.shelfpulse.ai.ui.ManualReviewEntryTest.staleHistoryCallbackCannotOpenModalFromOtherTabOrBackground)
+            (
+              cd "$root/stage-$profile"
+              pin_support graph
+              timeout --signal=TERM --kill-after=30s 180s bash "$root/tool/gradle-8.9/bin/gradle" "${args[@]}" --dry-run | tee "$root/dry-$profile.txt"
+              test "$(grep -Fxc 'SHELFPULSE_LOCAL_REVIEW_EXACT_JVM_GRAPH_PASS tasks=32' "$root/dry-$profile.txt")" = 1
+              test ! -e app/build/test-results/testDebugUnitTest
+              test ! -e app/build/generated/source/buildConfig/debug/com/shelfpulse/ai/BuildConfig.java
+              run_guard stage "$profile"
+              pin_support graph
+              start="$(python3 -B -I -c 'import time;print(time.time_ns())')"
+              timeout --signal=TERM --kill-after=30s 720s bash "$root/tool/gradle-8.9/bin/gradle" "${args[@]}" | tee "$root/jvm-$profile.txt"
+              test "$(grep -Fxc 'SHELFPULSE_LOCAL_REVIEW_EXACT_JVM_GRAPH_PASS tasks=32' "$root/jvm-$profile.txt")" = 1
+              test "$(grep -Fxc '> Task :app:compileDebugKotlin' "$root/jvm-$profile.txt")" = 1
+              test "$(grep -Fxc '> Task :app:processDebugResources' "$root/jvm-$profile.txt")" = 1
+              echo SHELFPULSE_MANUAL_CTA_ACTUAL_KOTLIN_AND_RESOURCE_TASKS_PASS
+              run_guard report "$profile" "$start"
+            )
+          done
+          echo SHELFPULSE_MANUAL_CTA_MANUAL_ELEVEN_JVM_PASS
+      - name: Final primary and staged source guard
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        env:
+          STAGED_OUTCOME: ${{ steps.stage.outcome }}
+        run: |
+          set -euo pipefail
+          pin_support() {
+            python3 -B -I - "$1" <<'PY'
+          import hashlib,os,stat,sys
+          from pathlib import Path
+          def need(ok):
+              if not ok: raise RuntimeError("SHELFPULSE_MANUAL_CTA_SUPPORT_PIN_HOLD")
+          def verify():
+              need(len(sys.argv)==2)
+              pins={
+                  "guard":("qualifications/manual-review-cta-v2/qualify.py",42638,"a4f66a8f6acafbb7707544de95ac1ebba9064b1bf6b51c15b6f966ce1b354d58","ee64525669284f6cd2f043cca82ca515b87760d8"),
+                  "graph":("qualifications/manual-review-cta-v2/exact-jvm-graph.init.gradle",1456,"4daa6ebf613f81b687eaa62a32798b0403aa2f386747694e78bf84ec64d83703","1a3a08dca7e55e187efb8017c44a321484275597"),
+              }
+              relative,size,sha,oid=pins[sys.argv[1]]
+              root=Path(os.environ["GITHUB_WORKSPACE"])
+              need(root.is_absolute() and root.resolve(strict=True)==root and stat.S_ISDIR(root.lstat().st_mode))
+              path=root/relative
+              need(path.resolve(strict=True)==path)
+              def stamp(s): return (s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+              pre=path.lstat()
+              need(stat.S_ISREG(pre.st_mode) and pre.st_uid==os.getuid() and pre.st_nlink==1 and pre.st_size==size and 0<size<=65536)
+              fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+              try:
+                  need(stamp(os.fstat(fd))==stamp(pre))
+                  with os.fdopen(fd,"rb",closefd=False) as file:
+                      raw=file.read(size+1)
+                  need(len(raw)==size and stamp(os.fstat(fd))==stamp(pre) and stamp(path.lstat())==stamp(pre))
+                  need(hashlib.sha256(raw).hexdigest()==sha and hashlib.sha1(b"blob "+str(size).encode("ascii")+b"\0"+raw).hexdigest()==oid)
+              finally:
+                  os.close(fd)
+          try:
+              verify()
+          except Exception:
+              raise SystemExit("SHELFPULSE_MANUAL_CTA_SUPPORT_PIN_HOLD") from None
+          PY
+          }
+          run_guard() {
+            pin_support guard || return 1
+            python3 -B -I "$GITHUB_WORKSPACE/qualifications/manual-review-cta-v2/qualify.py" "$@"
+          }
+          run_guard primary
+          if test "$STAGED_OUTCOME" = success; then
+            run_guard stage manual
+            echo SHELFPULSE_MANUAL_CTA_FINAL_PRIMARY_AND_STAGED_SOURCE_PASS
+          else
+            echo SHELFPULSE_MANUAL_CTA_FINAL_PRIMARY_ONLY_STAGE_HOLD
+            exit 1
+          fi

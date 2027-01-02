@@ -1,0 +1,85 @@
+package com.shelfpulse.ai.ui
+
+internal data class ManualReviewDestination(val tab: NavigationTab, val deferCamera: Boolean)
+
+/**
+ * One visible manual-mode entry, owned by the current Activity composition.
+ * Identity, rather than tab equality alone, rejects a late click after a
+ * navigation round-trip or pause/resume. This grants navigation only.
+ */
+internal class ManualReviewEntry private constructor(private val sourceTab: NavigationTab) {
+    fun destinationIfCurrent(
+        current: ManualReviewEntry?,
+        manualOnly: Boolean,
+        selectedTab: NavigationTab,
+        resumed: Boolean,
+        otherModal: Boolean
+    ): ManualReviewDestination? =
+        if (current === this && manualOnly && resumed && !otherModal && selectedTab == sourceTab) {
+            ManualReviewDestination(NavigationTab.SNAP_VERIFY, deferCamera = true)
+        } else null
+
+    companion object {
+        fun create(manualOnly: Boolean, tab: NavigationTab, resumed: Boolean): ManualReviewEntry? =
+            if (manualOnly && resumed && (tab == NavigationTab.LIVE_SCAN || tab == NavigationTab.VIDEO_AUDIT)) {
+                ManualReviewEntry(tab)
+            } else null
+    }
+}
+
+/** CAMERA permission is necessary, but not sufficient on the shortcut route. */
+internal fun manualCameraAllowed(granted: Boolean, deferred: Boolean): Boolean =
+    granted && !deferred
+
+/** Exact owner for the explicit Enable camera action on the import-only route. */
+internal class ManualCameraEntry private constructor() {
+    fun mayEnable(
+        current: ManualCameraEntry?,
+        manualOnly: Boolean,
+        selectedTab: NavigationTab,
+        deferred: Boolean,
+        resumed: Boolean,
+        otherModal: Boolean
+    ): Boolean =
+        current === this && manualOnly && selectedTab == NavigationTab.SNAP_VERIFY &&
+            deferred && resumed && !otherModal
+
+    companion object {
+        fun create(
+            manualOnly: Boolean,
+            tab: NavigationTab,
+            deferred: Boolean,
+            resumed: Boolean
+        ): ManualCameraEntry? =
+            if (manualOnly && tab == NavigationTab.SNAP_VERIFY && deferred && resumed) {
+                ManualCameraEntry()
+            } else null
+    }
+}
+
+/** A committed composition cannot publish owners from an earlier generation. */
+internal class ManualEntryGeneration {
+    fun permitsPublication(
+        current: ManualEntryGeneration,
+        manualOnly: Boolean,
+        resumed: Boolean,
+        otherModal: Boolean
+    ): Boolean = current === this && manualOnly && resumed && !otherModal
+}
+
+/** Retire before every actual modal transition, including dismissal. */
+internal fun applyManualModalTransition(
+    current: Boolean,
+    visible: Boolean,
+    retire: () -> Unit,
+    update: () -> Unit
+) {
+    if (current != visible) {
+        retire()
+        update()
+    }
+}
+
+/** History callbacks may not open a parent modal from another destination. */
+internal fun canOpenHistoryModal(tab: NavigationTab, resumed: Boolean): Boolean =
+    tab == NavigationTab.HISTORY && resumed
