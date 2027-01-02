@@ -1,0 +1,148 @@
+name: Model unavailable bilingual resource-only qualification
+on:
+  push:
+    branches: ['qual/model-unavailable-copy-ea735dd6-v1']
+    paths: ['.github/workflows/model-unavailable-copy-qualification.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/model-unavailable-copy-ea735dd6-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    concurrency:
+      group: shelfpulse-model-unavailable-copy-ea735dd6-v1
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact owner-created source-only delta
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B - <<'PY'
+          import json,os,subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(["git",*args],text=True).strip()
+          def need(ok):
+              if not ok: raise ValueError("resource source HOLD")
+          base="ea735dd6d2b9e1f48cf4bdd72f60456fbefdb57e"
+          branch="refs/heads/qual/model-unavailable-copy-ea735dd6-v1"
+          workflow=".github/workflows/model-unavailable-copy-qualification.yml"
+          head=git("rev-parse","HEAD")
+          need(head==os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD")==f"{head} {base}")
+          event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+          need(event.get("before")=="0"*40 and event.get("after")==head and event.get("ref")==branch and
+               event.get("created") is True and event.get("deleted") is False and
+               event.get("sender",{}).get("login")=="tahadeab-ai" and event.get("sender",{}).get("id")==298242713)
+          need(os.environ["GITHUB_REF"]==branch and os.environ["GITHUB_EVENT_NAME"]=="push" and
+               os.environ["GITHUB_RUN_ATTEMPT"]=="1" and os.environ["GITHUB_REPOSITORY"]=="tahadeab-ai/shelf-pulse-ai" and
+               os.environ["GITHUB_WORKFLOW_SHA"]==head and
+               os.environ["GITHUB_WORKFLOW_REF"]==f"tahadeab-ai/shelf-pulse-ai/{workflow}@{branch}")
+          changed={"app/src/main/res/values/strings.xml":"c0eb909d479f6cafcf2aa8108b5b339e60f6b14b","app/src/main/res/values-ar/strings.xml":"706183e2ef06b36758c2c8f6b19adac0c4fafa69"}
+          expected=sorted(["A\t"+workflow]+["M\t"+name for name in changed])
+          need(sorted(git("diff","--name-status","--no-renames",base,"HEAD").splitlines())==expected)
+          need(not git("ls-tree",base,workflow))
+          pins={"app/src/main/java/com/shelfpulse/ai/ui/MainActivity.kt":"446bab62e61dcb2f3786c49d2909adcecf28c0d4","app/src/main/java/com/shelfpulse/ai/ui/screens/ModelDiagnosticScreen.kt":"7539cc0f117a0a7f54a1be9929557272adffa1b5","app/src/main/java/com/shelfpulse/ai/nativebridge/ModelStartupGate.kt":"9c1a9c44554f4bd39243856d02c86a2e08aa7b77","app/src/main/java/com/shelfpulse/ai/nativebridge/ModelAssetValidator.kt":"25779aa9ab85b9d9fe489cfb99f93851730fbe23","app/src/main/java/com/shelfpulse/ai/nativebridge/ShelfPulseNativeEngine.kt":"de03d47f79e0478d1187a12c1649b08bd8489a30","app/build.gradle.kts":"e89839529d1b42a742577c8af615240e69be980b","app/src/main/res/values/strings.xml":"3c1fc8b3d05f3dbd63ac33ac16b23976ea0551ef","app/src/main/res/values-ar/strings.xml":"0288a0f47aa0e8166fd2002495add33cc1a15971",".github/workflows/android-ci.yml":"81270136adb23fe0cd0e1e861e60c5d2aa01a96c",".github/workflows/android-release.yml":"07ccfdf6400385cdc70b595fcc298c11dc14d95d","scripts/fetch_native_deps.sh":"d70d27f0ec7a1d0f39fd8039df650d172a994d3e","app/src/main/assets/models/.gitkeep":"b718a3686e1ebb9b263a43427e756be3a504608a"}
+          need(len(pins)==12)
+          for name,expected_sha in pins.items():
+              item=Path(name)
+              need(item.is_file() and not item.is_symlink() and
+                   git("rev-parse","HEAD:"+name)==expected_sha and
+                   git("hash-object","--no-filters",name)==expected_sha and
+                   git("rev-parse",base+":"+name)==changed.get(name,expected_sha))
+          need(Path(workflow).is_file() and not Path(workflow).is_symlink() and
+               git("hash-object","--no-filters",workflow)==git("rev-parse","HEAD:"+workflow))
+          need(not git("status","--porcelain","--untracked-files=all"))
+          assets=Path("app/src/main/assets/models")
+          keep=assets/".gitkeep"
+          need(assets.is_dir() and not assets.is_symlink() and list(assets.iterdir())==[keep] and
+               keep.is_file() and not keep.is_symlink() and
+               git("ls-files","app/src/main/assets/models")==str(keep))
+          native=Path("app/src/main/cpp/third_party")
+          need(not native.exists() and not native.is_symlink())
+          print("SHELFPULSE_MODEL_COPY_EXACT_SOURCE_PASS pins=12 delta=3")
+          PY
+      - name: Exact XML translation and reverse-byte parity only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B - <<'PY'
+          import hashlib,subprocess,xml.etree.ElementTree as ET
+          from pathlib import Path
+          base="ea735dd6d2b9e1f48cf4bdd72f60456fbefdb57e"
+          cases=[{"locale":"en","path":"app/src/main/res/values/strings.xml","pre":{"bytes":34044,"git":"c0eb909d479f6cafcf2aa8108b5b339e60f6b14b","sha256":"0a5077f5b0c0857d4a2e35de12fd7eaacd3cc9ac55a604a9d75113393c5ecf4a"},"post":{"bytes":34182,"git":"3c1fc8b3d05f3dbd63ac33ac16b23976ea0551ef","sha256":"eeed7cd28c1da5de009d96a24d390d31091e69757d915b9031f0711c837a90d7"},"old":"    <string name=\"model_init_failed_msg\">The model files are available, but the inference engine could not load them. Retry initialization before starting an audit.</string>","new":"    <string name=\"model_init_failed_msg\">The offline model is not ready. Wait for any previous scan or audit to stop, then retry initialization. If the problem continues, back up your inventory in History and contact the developer about a verified compatible update. Do not uninstall or clear app data.</string>","line":185},{"locale":"ar","path":"app/src/main/res/values-ar/strings.xml","pre":{"bytes":43876,"git":"706183e2ef06b36758c2c8f6b19adac0c4fafa69","sha256":"5f5fea9233bb8a7b741c09393ab100bbc7754e380bb9e8b876ff1d25ef9ec01f"},"post":{"bytes":44126,"git":"0288a0f47aa0e8166fd2002495add33cc1a15971","sha256":"1913c5df2cfc720402e01ec4f60e5537f198cfe95d4986027c1555d6f37ffae1"},"old":"    <string name=\"model_init_failed_msg\">ملفات النموذج متوفرة، لكن محرك الاستدلال لم يتمكن من تحميلها. أعد محاولة التهيئة قبل بدء الجرد.</string>","new":"    <string name=\"model_init_failed_msg\">النموذج المحلي غير جاهز. انتظر حتى يتوقف أي مسح أو جرد سابق بالكامل، ثم أعد محاولة التهيئة. إذا استمرت المشكلة، احفظ نسخة احتياطية من مخزونك عبر السجل وتواصل مع المطوّر بشأن تحديث متوافق تم التحقق منه. لا تحذف التطبيق أو تمسح بياناته.</string>","line":186}]
+          def need(ok):
+              if not ok: raise ValueError("resource XML parity HOLD")
+          def check_hash(value,pin):
+              need(len(value)==pin["bytes"] and 0<len(value)<=65536 and
+                   hashlib.sha256(value).hexdigest()==pin["sha256"] and
+                   hashlib.sha1(("blob "+str(len(value))+"\0").encode("ascii")+value).hexdigest()==pin["git"])
+          def parsed(value):
+              text=value.decode("utf-8",errors="strict")
+              need("<!DOCTYPE" not in text.upper() and "<!ENTITY" not in text.upper())
+              root=ET.fromstring(value)
+              need(root.tag=="resources")
+              keys=[(node.tag,node.get("name")) for node in root if node.get("name") is not None]
+              need(len(keys)==len(set(keys)))
+              matches=[node for node in root if node.tag=="string" and node.get("name")=="model_init_failed_msg"]
+              need(len(matches)==1 and matches[0].attrib=={"name":"model_init_failed_msg"} and
+                   len(matches[0])==0 and matches[0].text is not None)
+              return root,keys,matches[0]
+          need(len(cases)==2 and [case["locale"] for case in cases]==["en","ar"])
+          for case in cases:
+              path=Path(case["path"])
+              need(path.is_file() and not path.is_symlink() and path.stat().st_size==case["post"]["bytes"])
+              old=subprocess.check_output(["git","show",base+":"+case["path"]])
+              new=path.read_bytes()
+              check_hash(old,case["pre"]); check_hash(new,case["post"])
+              before=case["old"].encode("utf-8"); after=case["new"].encode("utf-8")
+              need(old.count(before)==1 and new.count(after)==1 and
+                   old.replace(before,after)==new and new.replace(after,before)==old)
+              old_rows=old.split(b"\n"); new_rows=new.split(b"\n")
+              need(len(old_rows)==len(new_rows) and
+                   [i+1 for i,(a,b) in enumerate(zip(old_rows,new_rows)) if a!=b]==[case["line"]])
+              old_root,old_keys,old_node=parsed(old)
+              new_root,new_keys,new_node=parsed(new)
+              need(old_keys==new_keys and old_node.text==ET.fromstring(case["old"].strip()).text and
+                   new_node.text==ET.fromstring(case["new"].strip()).text and old_node.text!=new_node.text)
+              need(all(ch not in new_node.text for ch in ("%", "<", ">", "&", "\\", "\n", "\r", "\t", "'", "\"")))
+              new_node.text=old_node.text
+              need(ET.tostring(old_root,encoding="utf-8")==ET.tostring(new_root,encoding="utf-8"))
+              print("SHELFPULSE_MODEL_COPY_XML_PARITY_PASS locale="+case["locale"]+" only=model_init_failed_msg")
+          print("SHELFPULSE_MODEL_COPY_TRANSLATION_SOURCE_ONLY_PASS locales=2 no_native_no_model")
+          PY
+      - name: Final exact checkout, no generated native or model assets
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code --no-ext-diff HEAD --
+          python3 -I -B - <<'PY'
+          import subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(["git",*args],text=True).strip()
+          def need(ok):
+              if not ok: raise ValueError("resource final source HOLD")
+          pins={"app/src/main/java/com/shelfpulse/ai/ui/MainActivity.kt":"446bab62e61dcb2f3786c49d2909adcecf28c0d4","app/src/main/java/com/shelfpulse/ai/ui/screens/ModelDiagnosticScreen.kt":"7539cc0f117a0a7f54a1be9929557272adffa1b5","app/src/main/java/com/shelfpulse/ai/nativebridge/ModelStartupGate.kt":"9c1a9c44554f4bd39243856d02c86a2e08aa7b77","app/src/main/java/com/shelfpulse/ai/nativebridge/ModelAssetValidator.kt":"25779aa9ab85b9d9fe489cfb99f93851730fbe23","app/src/main/java/com/shelfpulse/ai/nativebridge/ShelfPulseNativeEngine.kt":"de03d47f79e0478d1187a12c1649b08bd8489a30","app/build.gradle.kts":"e89839529d1b42a742577c8af615240e69be980b","app/src/main/res/values/strings.xml":"3c1fc8b3d05f3dbd63ac33ac16b23976ea0551ef","app/src/main/res/values-ar/strings.xml":"0288a0f47aa0e8166fd2002495add33cc1a15971",".github/workflows/android-ci.yml":"81270136adb23fe0cd0e1e861e60c5d2aa01a96c",".github/workflows/android-release.yml":"07ccfdf6400385cdc70b595fcc298c11dc14d95d","scripts/fetch_native_deps.sh":"d70d27f0ec7a1d0f39fd8039df650d172a994d3e","app/src/main/assets/models/.gitkeep":"b718a3686e1ebb9b263a43427e756be3a504608a"}
+          for name,expected in pins.items():
+              path=Path(name)
+              need(path.is_file() and not path.is_symlink() and
+                   git("hash-object","--no-filters",name)==expected and git("rev-parse","HEAD:"+name)==expected)
+          workflow=Path(".github/workflows/model-unavailable-copy-qualification.yml")
+          need(workflow.is_file() and not workflow.is_symlink() and
+               git("hash-object","--no-filters",str(workflow))==git("rev-parse","HEAD:"+str(workflow)))
+          need(not git("status","--porcelain","--untracked-files=all"))
+          assets=Path("app/src/main/assets/models"); keep=assets/".gitkeep"
+          need(assets.is_dir() and not assets.is_symlink() and list(assets.iterdir())==[keep] and
+               keep.is_file() and not keep.is_symlink() and git("ls-files","app/src/main/assets/models")==str(keep))
+          native=Path("app/src/main/cpp/third_party")
+          need(not native.exists() and not native.is_symlink())
+          print("SHELFPULSE_MODEL_COPY_FINAL_SOURCE_PASS no_build_no_download")
+          PY
