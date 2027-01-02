@@ -1,0 +1,104 @@
+name: Isolated AGP CMake 3.31.5 File API qualification
+on:
+  push:
+    branches: [qual/agp-cmake3315-file-api-ea735dd6-v1]
+permissions:
+  contents: read
+jobs:
+  configure-only:
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/agp-cmake3315-file-api-ea735dd6-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact source admission
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          script=qualifications/agp-cmake3315-file-api/probe.py
+          test "$(git hash-object --no-filters "$script")" = 'd8d7168e0754e397a8dd0136b98d6e8b247115a5'
+          python3 -B -I "$script" source
+      - name: Stock toolchain and empty owned PID namespace admission before transfer
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          script="$GITHUB_WORKSPACE/qualifications/agp-cmake3315-file-api/probe.py"
+          export JAVA_HOME="$(realpath -e "${JAVA_HOME_17_X64:?}")"
+          printf 'JAVA_HOME=%s\n' "$JAVA_HOME" >> "$GITHUB_ENV"
+          python3 -B -I "$script" stock
+          root="$(mktemp -d "$(realpath "$RUNNER_TEMP")/shelfpulse-cmake3315.XXXXXXXX")"
+          printf 'SHELFPULSE_CMAKE3315_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
+          python3 -B -I "$script" preflight "$root"
+          python3 -B -I "$script" fixture "$root"
+      - name: Fresh checksum-pinned standard Gradle distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$SHELFPULSE_CMAKE3315_ROOT"
+          test -d "$root"
+          mkdir "$root/tool"
+          (
+            ulimit -f 163840
+            /usr/bin/curl -q --fail --silent --show-error --location --max-redirs 3 --proto '=https' --proto-redir '=https' --max-filesize 167772160 --connect-timeout 10 --max-time 180 --retry 0 --noproxy '*' --proxy '' 'https://services.gradle.org/distributions/gradle-8.9-bin.zip' --output "$root/gradle-8.9-bin.zip"
+          )
+          printf '%s  %s\n' 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab' "$root/gradle-8.9-bin.zip" | sha256sum --check --status
+          python3 -B -I - "$root" <<'PY'
+          import stat,sys,zipfile
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          with zipfile.ZipFile(root/"gradle-8.9-bin.zip") as archive:
+              entries=archive.infolist()
+              names=set()
+              if not 0<len(entries)<=4096:
+                  raise RuntimeError("GRADLE_ARCHIVE_COUNT_HOLD")
+              total=0
+              for row in entries:
+                  raw=row.filename
+                  path=raw.rstrip("/")
+                  parts=path.split("/")
+                  if not path or parts[0]!="gradle-8.9" or any(x in ("",".","..") for x in parts) or "\\" in raw or ":" in raw or path.casefold() in names:
+                      raise RuntimeError("GRADLE_ARCHIVE_PATH_HOLD")
+                  names.add(path.casefold())
+                  mode=(row.external_attr>>16)&0xffff
+                  if stat.S_IFMT(mode) not in (0,stat.S_IFREG,stat.S_IFDIR) or row.flag_bits&1:
+                      raise RuntimeError("GRADLE_ARCHIVE_TYPE_HOLD")
+                  total+=row.file_size
+                  if total>536870912:
+                      raise RuntimeError("GRADLE_ARCHIVE_SIZE_HOLD")
+              if "gradle-8.9/bin/gradle" not in names or archive.testzip() is not None:
+                  raise RuntimeError("GRADLE_ARCHIVE_INTEGRITY_HOLD")
+              archive.extractall(root/"tool")
+          PY
+          export GRADLE_USER_HOME="$root/gradle-home" HOME="$root/home" TMPDIR="$root/tmp"
+          timeout --signal=TERM --kill-after=5s 30s bash "$root/tool/gradle-8.9/bin/gradle" --version > "$root/version.txt"
+          test "$(grep -Fxc 'Gradle 8.9' "$root/version.txt")" = 1
+          echo SHELFPULSE_CMAKE3315_OFFICIAL_GRADLE_8_9_SHA256_PASS
+      - name: Exact configure task graph dry run with standard AGP dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -I "$GITHUB_WORKSPACE/qualifications/agp-cmake3315-file-api/probe.py" dry "$SHELFPULSE_CMAKE3315_ROOT"
+      - name: Owned offline actual AGP configuration and File API receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          script="$GITHUB_WORKSPACE/qualifications/agp-cmake3315-file-api/probe.py"
+          python3 -B -I "$script" configure "$SHELFPULSE_CMAKE3315_ROOT"
+          python3 -B -I "$script" receipt "$SHELFPULSE_CMAKE3315_ROOT"
+      - name: Final exact primary source guard
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          script="$GITHUB_WORKSPACE/qualifications/agp-cmake3315-file-api/probe.py"
+          python3 -B -I "$script" source
+          if test -n "${SHELFPULSE_CMAKE3315_ROOT:-}"; then
+            python3 -B -I "$script" final "$SHELFPULSE_CMAKE3315_ROOT"
+          fi
