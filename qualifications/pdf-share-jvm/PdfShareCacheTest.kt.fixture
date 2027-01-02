@@ -1,0 +1,116 @@
+package com.shelfpulse.ai.data.export
+
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.attribute.FileTime
+
+class PdfShareCacheTest {
+    @get:Rule val temporary = TemporaryFolder()
+    private val now = 1_700_000_000_000L
+    private val ttl = AnnotatedShareCache.TTL_MS
+    private val policy = AnnotatedShareCache.Policy(ttl, 100, 2)
+
+    private fun cache() = temporary.newFolder("cache")
+    private fun root(cache: File) = File(cache, "exports")
+    private fun bytes(value: String) = value.toByteArray(Charsets.UTF_8)
+    private fun pdf(cache: File, content: ByteArray, policy: AnnotatedShareCache.Policy = this.policy) =
+        AnnotatedShareCache.createPdfReport(cache, 7L, 100L, now, policy,
+            encode = { it.write(content) }, publish = { file ->
+                assertArrayEquals(content, file.readBytes())
+                file
+            })
+
+    @Test fun sameSessionSameTimestampPublishesSeparateCompleteFiles() {
+        val cache = cache()
+        val first = pdf(cache, bytes("Aden +0300"))
+        val second = pdf(cache, bytes("New York -0400"))
+        assertNotEquals(first.value.toURI(), second.value.toURI())
+        assertTrue(first.value.name.endsWith(".pdf"))
+        assertTrue(second.value.name.endsWith(".pdf"))
+        assertArrayEquals(bytes("Aden +0300"), first.value.readBytes())
+        assertArrayEquals(bytes("New York -0400"), second.value.readBytes())
+        first.reclaimAfterLaunchFailure()
+        assertFalse(first.value.exists())
+        assertArrayEquals(bytes("New York -0400"), second.value.readBytes())
+    }
+
+    @Test fun encodingAndPublicationFailureNeverExposeOrReplacePriorReport() {
+        val cache = cache()
+        val prior = pdf(cache, bytes("prior"))
+        assertThrows(IOException::class.java) {
+            AnnotatedShareCache.createPdfReport(cache, 7L, 100L, now, policy,
+                encode = { out -> out.write(1); throw IOException("encode failed") },
+                publish = { fail("Partial output published"); it })
+        }
+        assertThrows(IOException::class.java) {
+            AnnotatedShareCache.createPdfReport(cache, 7L, 100L, now, policy,
+                encode = { it.write(bytes("complete")) },
+                publish = { throw IOException("URI publication failed") })
+        }
+        assertEquals(listOf(prior.value.name), root(cache).list()!!.toList())
+        assertArrayEquals(bytes("prior"), prior.value.readBytes())
+    }
+
+    @Test fun byteAndCountLimitsDoNotEvictRetainedPdfShares() {
+        val cache = cache()
+        val limit = AnnotatedShareCache.Policy(ttl, 10, 2)
+        val first = pdf(cache, ByteArray(6) { 1 }, limit)
+        assertThrows(PdfShareCacheFullException::class.java) { pdf(cache, ByteArray(5), limit) }
+        // Even if an encoder suppresses a write exception, no URI is published.
+        assertThrows(PdfShareCacheFullException::class.java) {
+            AnnotatedShareCache.createPdfReport(cache, 7L, 100L, now, limit,
+                encode = { out -> out.write(1); runCatching { out.write(ByteArray(4)) } },
+                publish = { fail("Over-budget output published"); it })
+        }
+        val second = pdf(cache, ByteArray(3) { 2 }, limit)
+        assertThrows(PdfShareCacheFullException::class.java) { pdf(cache, byteArrayOf(3), limit) }
+        assertArrayEquals(ByteArray(6) { 1 }, first.value.readBytes())
+        assertArrayEquals(ByteArray(3) { 2 }, second.value.readBytes())
+        Files.setLastModifiedTime(first.value.toPath(), FileTime.fromMillis(now - ttl))
+        val third = pdf(cache, byteArrayOf(3), limit)
+        assertFalse(first.value.exists())
+        assertArrayEquals(ByteArray(3) { 2 }, second.value.readBytes())
+        assertArrayEquals(byteArrayOf(3), third.value.readBytes())
+    }
+
+    @Test fun pdfRetentionIsIndependentAndNeverPrunesLegacyUnknownOrOtherFormats() {
+        val cache = cache()
+        val one = AnnotatedShareCache.Policy(ttl, 10, 1)
+        val firstPdf = pdf(cache, byteArrayOf(1), one).value
+        val jpeg = AnnotatedShareCache.create(cache, 7L, now, one,
+            encode = { it.write(2) }, publish = { it }).value
+        val csv = AnnotatedShareCache.createReport(cache, AnnotatedShareCache.ReportFormat.SESSION_CSV,
+            7L, 100L, now, AnnotatedShareCache.Policy(ttl, 10, 2),
+            encode = { it.write(3) }, publish = { it }).value
+        val json = AnnotatedShareCache.createReport(cache, AnnotatedShareCache.ReportFormat.SESSION_JSON,
+            7L, 100L, now, AnnotatedShareCache.Policy(ttl, 10, 2),
+            encode = { it.write(4) }, publish = { it }).value
+        val legacy = File(root(cache), "shelfpulse_session_7_report.pdf").apply { writeBytes(byteArrayOf(5)) }
+        val unknown = File(root(cache), "operator.pdf").apply { writeBytes(byteArrayOf(6)) }
+        val link = File(root(cache), "shelfpulse_session_7_100_pdf_share_01234567-9abc-4def-8123-0123456789ab.pdf")
+        val directory = File(root(cache), "shelfpulse_session_7_100_pdf_share_11234567-9abc-4def-8123-0123456789ab.pdf")
+        Files.createSymbolicLink(link.toPath(), legacy.toPath())
+        assertTrue(directory.mkdir())
+        listOf(firstPdf, jpeg, csv, json, legacy, unknown).forEach {
+            Files.setLastModifiedTime(it.toPath(), FileTime.fromMillis(now - ttl))
+        }
+        AnnotatedShareCache.pruneExpiredPdfReports(cache, now, one)
+        assertFalse(firstPdf.exists())
+        listOf(jpeg, csv, json, legacy, unknown).forEachIndexed { index, file ->
+            assertArrayEquals(byteArrayOf((index + 2).toByte()), file.readBytes())
+        }
+        assertTrue(Files.isSymbolicLink(link.toPath()))
+        assertTrue(directory.isDirectory)
+        val next = pdf(cache, byteArrayOf(7), one).value
+        AnnotatedShareCache.pruneExpired(cache, now, one)
+        AnnotatedShareCache.pruneExpiredReports(cache, now, one)
+        assertArrayEquals(byteArrayOf(7), next.readBytes())
+        assertArrayEquals(byteArrayOf(5), legacy.readBytes())
+        assertArrayEquals(byteArrayOf(6), unknown.readBytes())
+    }
+}

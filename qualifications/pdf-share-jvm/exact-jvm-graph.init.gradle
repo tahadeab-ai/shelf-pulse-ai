@@ -1,0 +1,10 @@
+// Qualification only: assert exact previously executed JVM task graph.
+// This never disables, skips, adds, or reorders a Gradle task.
+def expected = [":app:checkKotlinGradlePluginConfigurationErrors",":app:preBuild",":app:preDebugBuild",":app:generateDebugBuildConfig",":app:generateDebugResValues",":app:checkDebugAarMetadata",":app:mapDebugSourceSetPaths",":app:generateDebugResources",":app:packageDebugResources",":app:mergeDebugResources",":app:createDebugCompatibleScreenManifests",":app:extractDeepLinksDebug",":app:parseDebugLocalResources",":app:processDebugMainManifest",":app:processDebugManifest",":app:preDebugUnitTestBuild",":app:processDebugManifestForPackage",":app:javaPreCompileDebug",":app:javaPreCompileDebugUnitTest",":app:processDebugResources",":app:kspDebugKotlin",":app:compileDebugKotlin",":app:compileDebugJavaWithJavac",":app:processDebugJavaRes",":app:bundleDebugClassesToCompileJar",":app:bundleDebugClassesToRuntimeJar",":app:kspDebugUnitTestKotlin",":app:compileDebugUnitTestKotlin",":app:compileDebugUnitTestJavaWithJavac",":app:copyRoomSchemas",":app:processDebugUnitTestJavaRes",":app:testDebugUnitTest"] as Set
+gradle.taskGraph.whenReady { graph ->
+    def names = graph.allTasks.collect { it.path }
+    if (names.size() != 32 || names.toSet() != expected) {
+        throw new GradleException("SHELFPULSE_PDF_EXACT_JVM_GRAPH_HOLD")
+    }
+    println("SHELFPULSE_PDF_EXACT_JVM_GRAPH_PASS tasks=32")
+}
