@@ -1,0 +1,81 @@
+package com.shelfpulse.ai.ui.viewmodel
+
+import androidx.lifecycle.viewModelScope
+import com.shelfpulse.ai.data.db.InventoryDao
+import com.shelfpulse.ai.data.db.InventorySessionWithUncertainty
+import com.shelfpulse.ai.data.repository.InventoryRepository
+import com.shelfpulse.ai.nativebridge.ShelfPulseNativeEngine
+import java.lang.reflect.Proxy
+import java.nio.ByteBuffer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.Assert.*
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class LegacyYuvRetirementTest {
+    @Test
+    fun defaultAndExplicitLegacyFrameRequestsRefuseSynchronouslyWithoutStateChange() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            var daoReads = 0
+            val dao = Proxy.newProxyInstance(
+                InventoryDao::class.java.classLoader,
+                arrayOf(InventoryDao::class.java)
+            ) { _, method, _ ->
+                check(method.name == "getAllSessionsWithUncertainty")
+                daoReads++
+                flowOf(emptyList<InventorySessionWithUncertainty>())
+            } as InventoryDao
+            val engine = ShelfPulseNativeEngine(nativeRequested = false) {
+                fail("Disabled engine must not load JNI")
+            }
+            val vm = LiveScanViewModel(engine, InventoryRepository(dao))
+            try {
+                runCurrent()
+                vm.toggleTorch()
+                vm.toggleResolution()
+                val before = vm.uiState.value
+                val owner = engine.liveOwnerChanges.value
+                val y = ByteBuffer.allocate(0)
+                val u = ByteBuffer.allocateDirect(1).apply { position(1) }
+                val v = ByteBuffer.allocate(0).asReadOnlyBuffer()
+                val buffers = listOf(y, u, v).map { it.position() to it.limit() }
+
+                val omittedEpoch = runCatching {
+                    vm.processFrame(y, u, v, -1, -1, -1, -1, -1, 17)
+                }.exceptionOrNull()
+                val explicitEpoch = runCatching {
+                    vm.processFrame(y, u, v, -1, -1, -1, -1, -1, 17, modelEpoch = 99L)
+                }.exceptionOrNull()
+
+                for (failure in listOf(omittedEpoch, explicitEpoch)) {
+                    assertTrue(failure is UnsupportedOperationException)
+                    assertEquals("Legacy YUV inference is unsupported; use RGBA input", failure?.message)
+                }
+                assertSame(before, vm.uiState.value)
+                runCurrent()
+                assertSame(before, vm.uiState.value)
+                assertEquals(buffers, listOf(y, u, v).map { it.position() to it.limit() })
+                assertEquals(owner, engine.liveOwnerChanges.value)
+                assertFalse(vm.hasClaimedOwner.value)
+                assertFalse(vm.ownsTracker.value)
+                assertFalse(vm.saving.value)
+                assertFalse(vm.saveFailed.value)
+                assertEquals(1, daoReads)
+            } finally {
+                vm.viewModelScope.cancel()
+                runCurrent()
+            }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+}

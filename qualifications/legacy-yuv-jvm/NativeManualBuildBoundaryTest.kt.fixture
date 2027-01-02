@@ -1,0 +1,80 @@
+package com.shelfpulse.ai.nativebridge
+
+import com.shelfpulse.ai.BuildConfig
+import java.nio.ByteBuffer
+import org.junit.Assert.*
+import org.junit.Test
+
+class NativeManualBuildBoundaryTest {
+
+    @Test
+    fun constructionHonorsBuildFlagEvenWhenNativeWasRequested() {
+        var loads = 0
+        val engine = ShelfPulseNativeEngine(nativeRequested = true) { loads++ }
+        assertEquals(if (BuildConfig.MODEL_FREE) 0 else 1, loads)
+        assertFalse(engine.modelReady.value)
+        assertNull(engine.detectorEpoch())
+        assertNull(engine.modelEpoch())
+    }
+
+    @Test
+    fun disabledEngineNeverLoadsOrAdmitsNativeInference() {
+        val engine = ShelfPulseNativeEngine(nativeRequested = false) {
+            fail("Disabled native engine must not load a shared library")
+        }
+        val bytes = ByteBuffer.allocateDirect(4)
+
+        assertFalse(engine.initialize("unused.param", "unused.bin", useGpu = false))
+        assertFalse(engine.setBackend(useGpu = true))
+        assertNull(engine.detectRgba(bytes, 1, 1, 4, 0))
+        val error = runCatching {
+            engine.detectYuv(bytes, bytes, bytes, 1, 1, 1, 1, 1, 0)
+        }.exceptionOrNull()
+        assertTrue("Unavailable YUV inference must fail, not produce an empty result", error is IllegalStateException)
+        assertEquals("AI inference unavailable in manual-only mode", error?.message)
+
+        val owner = engine.claimFreshLiveOwner()
+        assertNull(engine.modelEpochForLiveOwner(owner))
+        assertNull(engine.claimFreshLiveOwner(1L) { error("Unavailable tracker was admitted") })
+        assertNull(engine.claimVideoTracker(1L) { error("Unavailable video tracker was admitted") })
+        assertNull(engine.runForModelEpoch(1L) { error("Unavailable model epoch ran") })
+        assertNull(engine.runForDetectorEpoch(1L) { error("Unavailable detector epoch ran") })
+        engine.resetTracker()
+        engine.release()
+        assertFalse(engine.modelReady.value)
+        assertNull(engine.detectorEpoch())
+        assertNull(engine.modelEpoch())
+        assertNull(engine.activeVideoTrackerEpoch.value)
+    }
+
+    @Test
+    fun requestedEngineRejectsRetiredYuvWithoutReadingPlanesOrDispatchingJni() {
+        var loads = 0
+        val engine = ShelfPulseNativeEngine(nativeRequested = true) { loads++ }
+        val y = ByteBuffer.allocate(3).asReadOnlyBuffer().apply { position(2); limit(2) }
+        val u = ByteBuffer.allocateDirect(2).apply { position(1); limit(1) }
+        val v = ByteBuffer.allocate(0)
+        val before = listOf(y, u, v).map { it.position() to it.limit() }
+        val owner = engine.liveOwnerChanges.value
+
+        val failure = runCatching {
+            engine.detectYuv(y, u, v, Int.MAX_VALUE, -1, -1, 0, -1, 17)
+        }.exceptionOrNull()
+
+        if (BuildConfig.MODEL_FREE) {
+            assertTrue(failure is IllegalStateException)
+            assertEquals("AI inference unavailable in manual-only mode", failure?.message)
+        } else {
+            assertTrue(failure is UnsupportedOperationException)
+            assertEquals("Legacy YUV inference is unsupported; use RGBA input", failure?.message)
+        }
+        assertEquals(if (BuildConfig.MODEL_FREE) 0 else 1, loads)
+        assertEquals(before, listOf(y, u, v).map { it.position() to it.limit() })
+        assertFalse(engine.modelReady.value)
+        assertNull(engine.modelEpoch())
+        assertNull(engine.detectorEpoch())
+        assertEquals(owner, engine.liveOwnerChanges.value)
+        assertNull(engine.activeVideoTrackerEpoch.value)
+    }
+
+}
