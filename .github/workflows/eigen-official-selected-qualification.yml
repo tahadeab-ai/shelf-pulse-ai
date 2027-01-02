@@ -1,0 +1,381 @@
+name: Eigen exact selected source archive static qualification
+on:
+  push:
+    branches: ['qual/eigen-official-selected-8d2eae59-v1']
+    paths: ['.github/workflows/eigen-official-selected-qualification.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.run_attempt == '1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000' && github.event.created == true && github.event.deleted == false && github.repository == 'tahadeab-ai/shelf-pulse-ai' && github.ref == 'refs/heads/qual/eigen-official-selected-8d2eae59-v1' && github.event.sender.login == github.repository_owner && github.event.sender.id == 298242713
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: shelfpulse-eigen-official-selected-8d2eae59-v1
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact actual-qualified source and fresh archive admission
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -I - <<'PY'
+          import json,os,subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(["git",*args],text=True).strip()
+          def need(ok):
+              if not ok: raise ValueError("Eigen exact source admission HOLD")
+          base="8d2eae599f29d464a50cc5b7bf9ab066d59435bd"
+          workflow=".github/workflows/eigen-official-selected-qualification.yml"
+          branch="refs/heads/qual/eigen-official-selected-8d2eae59-v1"
+          head=git("rev-parse","HEAD")
+          need(head==os.environ["GITHUB_SHA"] and git("rev-list","--parents","-n","1","HEAD")==f"{head} {base}")
+          event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+          need(event.get("before")=="0"*40 and event.get("after")==head and event.get("ref")==branch and
+               event.get("created") is True and event.get("deleted") is False and
+               event.get("sender",{}).get("login")=="tahadeab-ai" and event.get("sender",{}).get("id")==298242713)
+          need(os.environ["GITHUB_REF"]==branch and os.environ["GITHUB_EVENT_NAME"]=="push" and
+               os.environ["GITHUB_RUN_ATTEMPT"]=="1" and os.environ["GITHUB_REPOSITORY"]=="tahadeab-ai/shelf-pulse-ai" and
+               os.environ["GITHUB_WORKFLOW_SHA"]==head and
+               os.environ["GITHUB_WORKFLOW_REF"]==f"tahadeab-ai/shelf-pulse-ai/{workflow}@{branch}")
+          need(git("diff","--name-status","--no-renames",base,"HEAD")==f"A\t{workflow}")
+          need(not git("ls-tree",base,workflow))
+          pins={"scripts/stage_ncnn_archive.py":"eba1b031c3202d8144e015c801a538cc524d1a73","scripts/fetch_native_deps.sh":"e56e1eb21cde237534403329bb5f6b06030c7068","scripts/fetch_native_deps.ps1":"e943ba69b8a3f47b1719080f1fc9c1aab2821cbd","app/src/main/cpp/CMakeLists.txt":"3ae9ca6f2d80843220c5050a527b246c4ddcab52","app/build.gradle.kts":"e89839529d1b42a742577c8af615240e69be980b","app/src/main/cpp/src/jni_bridge.cpp":"7d8f4370bcc2fb9fb1b32ae3660774e29a8ae8a0",".github/workflows/ncnn-fresh-archive-synthetic-qualification.yml":"492aa09322298617ce9f501f41b047016a1f661c",".github/workflows/ncnn-official-fresh-archive-qualification.yml":"1dc53112c99418e892093d140d7707eda48acc97",".github/workflows/android-ci.yml":"81270136adb23fe0cd0e1e861e60c5d2aa01a96c",".github/workflows/android-release.yml":"07ccfdf6400385cdc70b595fcc298c11dc14d95d",".github/workflows/android-ota-packaging.yml":"fb6cfa999cf9bf934a22fa44d2c9324fc50a7e5a",".github/workflows/android-manual-prerelease-packaging.yml":"6e5184e624ebbd95c6d94bcc6821e7e9d0912688","scripts/stage_opencv_archive.py":"890845870f7f9a6cceab896cdac1c66c36ff27cb","scripts/tests/test_stage_opencv_archive.py":"1bb8ec6f39a273449f09aa9a6ee82314e1173f90",".github/workflows/opencv-v34-fresh-synthetic-qualification.yml":"f4aa17fe927e7f71deeff37b3e276adf8a2ddf5c",".github/workflows/opencv-v34-official-fresh-qualification.yml":"bb952f355364a7e0454e693d88cae188490ac887","scripts/stage_eigen_tree.py":"9176f4f2aefaaa2c88732823a0b56cf91033cddd","scripts/tests/test_stage_eigen_tree.py":"324d2721720a6a715aa102053cfba38a987e0232",".github/workflows/eigen-tree-synthetic-qualification.yml":"22627e639b28ab9e8cdec2961f3607e5e3419e32","scripts/stage_eigen_archive.py":"b0a38d57a0ce89430b598d809321b91cb86c2c77","scripts/tests/test_stage_eigen_archive.py":"a33a23b0fded8d6f4ffe591450ef3e8a64a5b91f",".github/workflows/eigen-archive-synthetic-qualification.yml":"8b1bd6a4b96c99de62a052a9747b9377f426b9fd"}
+          need(len(pins)==22)
+          for name,digest in pins.items():
+              item=Path(name)
+              need(item.is_file() and not item.is_symlink() and
+                   git("rev-parse","HEAD:"+name)==digest and git("hash-object","--no-filters",name)==digest and
+                   git("rev-parse",base+":"+name)==digest)
+          need(Path(workflow).is_file() and not Path(workflow).is_symlink() and
+               git("hash-object","--no-filters",workflow)==git("rev-parse","HEAD:"+workflow))
+          need(not git("status","--porcelain","--untracked-files=all"))
+          need(git("ls-files","app/src/main/assets/models")=="app/src/main/assets/models/.gitkeep")
+          models=Path("app/src/main/assets/models")
+          keep=models/".gitkeep"
+          need(models.is_dir() and not models.is_symlink() and list(models.iterdir())==[keep] and
+               keep.is_file() and not keep.is_symlink())
+          target=Path("app/src/main/cpp/third_party")
+          need(not target.exists() and not target.is_symlink())
+          print("SHELFPULSE_EIGEN_OFFICIAL_EXACT_SOURCE_PASS pins=22 delta=1 NO_NATIVE_ASSETS")
+          PY
+      - name: One exact commit-addressed ZIP and selected static source only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          /usr/bin/python3 -I -B - "$(pwd -P)" "$RUNNER_TEMP" <<'PY'
+          import hashlib,os,re,resource,signal,stat,subprocess,sys,tempfile,types
+          from pathlib import Path
+          SOURCE=(
+              ("scripts/stage_eigen_tree.py",15688,"30854260e68815c7210813ff7632631b65050831209e4b621d5b41222adf8954","9176f4f2aefaaa2c88732823a0b56cf91033cddd"),
+              ("scripts/stage_eigen_archive.py",7199,"63cfa9a4b310e06ea2101473d9c1036836e0f34d3880bcf0e027b61f87c981d8","b0a38d57a0ce89430b598d809321b91cb86c2c77"),
+          )
+          URL=("https://gitlab.com/api/v4/projects/libeigen%2Feigen/repository/archive.zip"
+               "?sha=3147391d946bb4b6c68edd901f2add6ac1f31f8c&include_lfs_blobs=false")
+          CURL=Path("/usr/bin/curl")
+          LIMIT=16777216
+          MAX_TOTAL=33554432
+          MAX_FILE=4194304
+          METADATA="fb8eb045785452783aba950df9aa053c8e657b98f44c52733c01a47f942b0bc2"
+          TREE="3a87d0dab1c11e5ca0a260a372ad9e2a07759e5d"
+          stage="ADMISSION"
+          root=None
+          def need(ok):
+              if not ok: raise ValueError("exact selected source HOLD")
+          def did(st):
+              return (st.st_dev,st.st_ino,st.st_uid,st.st_mode)
+          def fid(st):
+              need(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and
+                   stat.S_IMODE(st.st_mode)==0o600 and st.st_nlink==1)
+              return (st.st_dev,st.st_ino,st.st_uid,st.st_mode,st.st_nlink)
+          def full(st):
+              return (st.st_dev,st.st_ino,st.st_uid,st.st_mode,st.st_nlink,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+          def owned_dir(path):
+              st=path.lstat()
+              need(stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700)
+              return did(st)
+          def source_bytes(path,size):
+              fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+              try:
+                  original=os.fstat(fd)
+                  need(stat.S_ISREG(original.st_mode) and original.st_uid==os.getuid() and
+                       original.st_nlink==1 and original.st_size==size)
+                  with os.fdopen(os.dup(fd),"rb") as stream: value=stream.read(size+1)
+                  need(len(value)==size and full(os.fstat(fd))==full(original) and full(path.lstat())==full(original))
+                  return value
+              finally:
+                  os.close(fd)
+          def limits(items):
+              for kind,maximum in items:
+                  _,hard=resource.getrlimit(kind)
+                  cap=maximum if hard==resource.RLIM_INFINITY else min(maximum,hard)
+                  need(cap>0)
+                  resource.setrlimit(kind,(cap,cap))
+          def cap_child():
+              limits(((resource.RLIMIT_FSIZE,LIMIT),(resource.RLIMIT_AS,512*1024*1024),
+                      (resource.RLIMIT_CPU,60),(resource.RLIMIT_NOFILE,128)))
+          def direct(argv,env,cwd,out,err,seconds):
+              child=subprocess.Popen(argv,cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=out,stderr=err,
+                                     start_new_session=True,preexec_fn=cap_child,close_fds=True)
+              try:
+                  return child.wait(timeout=seconds)
+              except subprocess.TimeoutExpired:
+                  # Unreaped owned direct child/group only, no external PID.
+                  try:
+                      if os.getpgid(child.pid)==child.pid:
+                          os.killpg(child.pid,signal.SIGKILL)
+                  except ProcessLookupError:
+                      pass
+                  child.wait(timeout=5)
+                  raise ValueError("owned child deadline HOLD")
+          def create_output(root,name):
+              path=root/name
+              fd=os.open(path,os.O_RDWR|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
+              try:
+                  identity=fid(os.fstat(fd))
+                  need(fid(path.lstat())==identity and os.fstat(fd).st_size==0)
+                  return path,fd,identity
+              except BaseException:
+                  os.close(fd)
+                  raise
+          def output_bytes(path,fd,identity,maximum):
+              st=os.fstat(fd)
+              need(fid(st)==identity and fid(path.lstat())==identity and 0<=st.st_size<=maximum)
+              os.lseek(fd,0,os.SEEK_SET)
+              with os.fdopen(os.dup(fd),"rb") as stream: value=stream.read(maximum+1)
+              need(len(value)==st.st_size and full(os.fstat(fd))==full(st) and full(path.lstat())==full(st))
+              return value
+          def main():
+              global stage,root
+              need(len(sys.argv)==3 and os.getuid()==os.geteuid()>0 and os.getgid()==os.getegid())
+              repo=Path(sys.argv[1]); parent=Path(sys.argv[2])
+              need(repo==repo.resolve(strict=True) and parent==parent.resolve(strict=True) and
+                   repo.is_dir() and parent.is_dir() and repo!=parent and
+                   parent.lstat().st_uid==os.getuid() and stat.S_IMODE(parent.lstat().st_mode)&0o022==0)
+              fs=os.statvfs(parent)
+              need(fs.f_bavail*fs.f_frsize>=LIMIT+MAX_TOTAL+32*1024*1024)
+              stage="EXACT_SOURCE_AND_CURL_PATH"
+              source={}
+              for name,size,sha,git in SOURCE:
+                  value=source_bytes(repo/name,size)
+                  need(hashlib.sha256(value).hexdigest()==sha and
+                       hashlib.sha1(("blob "+str(size)+"\0").encode("ascii")+value).hexdigest()==git)
+                  source[name]=value
+              tool=CURL.lstat()
+              need(CURL.resolve(strict=True)==CURL and stat.S_ISREG(tool.st_mode) and
+                   tool.st_uid==0 and tool.st_mode&0o022==0 and tool.st_mode&0o111!=0)
+              tool_identity=full(tool)
+              stage="OWNED_ROOT"
+              root=Path(tempfile.mkdtemp(prefix="shelfpulse-eigen-official-",dir=parent))
+              home=root/"home"; temp=root/"tmp"; candidate_parent=root/"candidate"
+              for path in (home,temp,candidate_parent): path.mkdir(mode=0o700)
+              roots={path:owned_dir(path) for path in (root,home,temp,candidate_parent)}
+              env={"PATH":"/usr/bin:/bin","HOME":str(home),"TMPDIR":str(temp),"LANG":"C.UTF-8","LC_ALL":"C.UTF-8"}
+              def reprove():
+                  for path,identity in roots.items(): need(owned_dir(path)==identity)
+                  need(not list(home.iterdir()) and not list(temp.iterdir()) and full(CURL.lstat())==tool_identity)
+                  for name,size,_,_ in SOURCE: need(source_bytes(repo/name,size)==source[name])
+              reprove()
+              need(set(os.listdir(root))=={"home","tmp","candidate"} and not list(candidate_parent.iterdir()))
+              stage="CURL_VERSION_PREFLIGHT"
+              version_path,vfd,vid=create_output(root,"curl.version")
+              verr_path,vefd,veid=create_output(root,"curl.version.stderr")
+              try:
+                  rc=direct([str(CURL),"--disable","--version"],env,root,vfd,vefd,10)
+                  version=output_bytes(version_path,vfd,vid,8192)
+                  errs=output_bytes(verr_path,vefd,veid,1024)
+                  need(rc==0 and errs==b"" and version.endswith(b"\n"))
+                  rows=version.decode("ascii",errors="strict").splitlines()
+                  match=re.fullmatch(r"curl ([0-9]+)\.([0-9]+)\.([0-9]+) .+",rows[0])
+                  protocols=[line.split()[1:] for line in rows if line.startswith("Protocols: ")]
+                  need(match is not None and tuple(map(int,match.groups()))>=(8,4,0) and
+                       len(protocols)==1 and protocols[0].count("https")==1)
+                  tool_version=".".join(match.groups())
+                  version_identity=full(os.fstat(vfd)); version_error_identity=full(os.fstat(vefd))
+              finally:
+                  os.close(vfd); os.close(vefd)
+              reprove()
+              need(full(version_path.lstat())==version_identity and full(verr_path.lstat())==version_error_identity)
+              print("SHELFPULSE_EIGEN_OFFICIAL_CURL_PREFLIGHT_PASS version="+tool_version+" max_body=16777216",flush=True)
+              stage="ONE_TRANSFER"
+              archive_path,afd,aid=create_output(root,"source.zip")
+              receipt_path,rfd,rid=create_output(root,"curl.receipt")
+              try:
+                  need(not list(candidate_parent.iterdir()) and
+                       set(os.listdir(root))=={"home","tmp","candidate","curl.version","curl.version.stderr","source.zip","curl.receipt"})
+                  print("SHELFPULSE_EIGEN_OFFICIAL_ONE_HTTPS_TRANSFER_BEGIN cap=16777216",flush=True)
+                  # One GET, no curl config, proxy, credentials, redirect,
+                  # content decoding, retries or URL expansion. Stdout is
+                  # only bounded body; stderr is exact fixed receipt on success.
+                  argv=[str(CURL),"--disable","--silent","--show-error","--fail","--globoff",
+                        "--proto","=https","--proto-redir","=https","--no-location","--max-redirs","0",
+                        "--proxy","","--noproxy","*","--no-netrc","--no-netrc-optional",
+                        "--http1.1","--request","GET","--header","Accept-Encoding: identity",
+                        "--no-compressed","--max-filesize",str(LIMIT),"--retry","0",
+                        "--connect-timeout","15","--max-time","90","--output","-",
+                        "--write-out","%{stderr}%{http_code}\n%{num_redirects}\n%{ssl_verify_result}\n%{url_effective}\n%{size_download}\n",
+                        "--url",URL]
+                  rc=direct(argv,env,root,afd,rfd,100)
+                  raw=output_bytes(archive_path,afd,aid,LIMIT)
+                  receipt=output_bytes(receipt_path,rfd,rid,1024)
+                  need(rc==0 and 0<len(raw)<=LIMIT and receipt==("200\n0\n0\n"+URL+"\n"+str(len(raw))+"\n").encode("ascii"))
+                  stable_archive=full(os.fstat(afd)); stable_receipt=full(os.fstat(rfd))
+                  archive_sha=hashlib.sha256(raw).hexdigest()
+                  reprove()
+                  print("SHELFPULSE_EIGEN_OFFICIAL_HTTPS_BODY_PASS bytes="+str(len(raw))+" observed_sha256="+archive_sha+" status=200 redirects=0",flush=True)
+                  stage="STATIC_SELECTED_ADAPTER"
+                  blocked=[]
+                  def deny_external(event,args):
+                      if event.startswith(("socket.","subprocess.")) or event in (
+                              "os.system","os.exec","os.posix_spawn","os.fork","os.forkpty","os.spawn"):
+                          blocked.append(1)
+                          raise RuntimeError("external action forbidden")
+                  sys.addaudithook(deny_external)
+                  # Execute only exact previously qualified local Python source;
+                  # no imports or code execution from the downloaded archive.
+                  need("scripts" not in sys.modules)
+                  package=types.ModuleType("scripts"); package.__path__=[]
+                  sys.modules["scripts"]=package
+                  for name,short in ((SOURCE[0][0],"stage_eigen_tree"),(SOURCE[1][0],"stage_eigen_archive")):
+                      mod=types.ModuleType("scripts."+short)
+                      mod.__package__="scripts"
+                      sys.modules[mod.__name__]=mod
+                      setattr(package,short,mod)
+                      exec(compile(source[name],"<qualified-local-source>","exec"),mod.__dict__)
+                  tree=package.stage_eigen_tree; adapter=package.stage_eigen_archive
+                  need(adapter.ARCHIVE_URL==URL and adapter.MAX_ARCHIVE==LIMIT and
+                       adapter.EXPECTED_FILES==344 and adapter.EXPECTED_DIRS==48 and
+                       adapter.EXPECTED_METADATA_BYTES==30201 and adapter.EXPECTED_METADATA_SHA256==METADATA and tree.EIGEN_TREE==TREE)
+                  result=adapter.materialize_archive_candidate(candidate_parent,raw)
+                  need(set(result)=={"files","bytes","sha256","tree","license_files","candidate_only"} and
+                       result["files"]==344 and 0<result["bytes"]<=MAX_TOTAL and result["tree"]==TREE and
+                       result["license_files"]==7 and result["candidate_only"] is True and
+                       re.fullmatch(r"[0-9a-f]{64}",result["sha256"]) is not None)
+                  need(list(candidate_parent.iterdir())==[candidate_parent/tree.CANDIDATE])
+                  print("SHELFPULSE_EIGEN_OFFICIAL_SELECTED_ADAPTER_PASS files=344 notices=7 tree="+TREE,flush=True)
+                  stage="INDEPENDENT_STATIC_INVENTORY"
+                  candidate=candidate_parent/tree.CANDIDATE
+                  candidate_id=owned_dir(candidate)
+                  dirs=set(); files={}; total=0
+                  def walk(fd,rel):
+                      nonlocal total
+                      before=tree.dir_identity(os.fstat(fd))
+                      need(before[0]==candidate_id[0] and len(rel)<=32)
+                      names=sorted(os.listdir(fd))
+                      need(len(names)<=392 and len({name.lower() for name in names})==len(names))
+                      for name in names:
+                          need(tree.component(name))
+                          parts=rel+(name,)
+                          path="/".join(parts)
+                          need(len(path)<=512)
+                          st=os.stat(name,dir_fd=fd,follow_symlinks=False)
+                          need(st.st_dev==candidate_id[0] and st.st_uid==os.getuid())
+                          if stat.S_ISDIR(st.st_mode):
+                              need(len(dirs)<48 and stat.S_IMODE(st.st_mode)==0o700)
+                              dirs.add(path)
+                              child=tree.open_dir(name,fd)
+                              try:
+                                  need(tree.dir_identity(os.fstat(child))==tree.dir_identity(st))
+                                  walk(child,parts)
+                                  need(tree.dir_identity(os.fstat(child))==tree.dir_identity(st) and
+                                       tree.dir_identity(os.stat(name,dir_fd=fd,follow_symlinks=False))==tree.dir_identity(st))
+                              finally: os.close(child)
+                          else:
+                              need(stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode)==0o600 and
+                                   st.st_nlink==1 and len(files)<344 and 0<=st.st_size<=MAX_FILE)
+                              total+=st.st_size
+                              need(total<=MAX_TOTAL)
+                              readfd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=fd)
+                              try:
+                                  need(full(os.fstat(readfd))==full(st))
+                                  with os.fdopen(os.dup(readfd),"rb") as stream: value=stream.read(st.st_size+1)
+                                  need(len(value)==st.st_size and full(os.fstat(readfd))==full(st) and
+                                       full(os.stat(name,dir_fd=fd,follow_symlinks=False))==full(st))
+                                  files[path]=(value,tree.git_oid("blob",value))
+                              finally: os.close(readfd)
+                      need(tree.dir_identity(os.fstat(fd))==before and sorted(os.listdir(fd))==names)
+                  fd=tree.open_dir(candidate)
+                  try:
+                      need(tree.dir_identity(os.fstat(fd))==candidate_id)
+                      walk(fd,())
+                      need(tree.dir_identity(os.fstat(fd))==candidate_id and owned_dir(candidate)==candidate_id)
+                  finally: os.close(fd)
+                  need(len(files)==344 and len(dirs)==48 and total==result["bytes"] and
+                       dirs=={"/".join(path.split("/")[:i]) for path in files for i in range(1,len(path.split("/")))})
+                  metadata=hashlib.sha256()
+                  manifest=hashlib.sha256()
+                  listing=[]
+                  for path,(value,oid) in sorted(files.items()):
+                      mode="100755" if path in tree.EXECUTABLE_HEADER_OBJECTS else "100644"
+                      metadata.update((mode+" blob "+oid+"\t"+path+"\0").encode("ascii"))
+                      listing.append((mode+" blob "+oid+" "+str(len(value))+"\t"+path+"\0").encode("ascii"))
+                      manifest.update((path+"\t"+str(len(value))+"\t"+hashlib.sha256(value).hexdigest()+"\n").encode("ascii"))
+                  need(metadata.hexdigest()==METADATA and manifest.hexdigest()==result["sha256"])
+                  tree.parse_listing(b"".join(listing))
+                  version=files[tree.VERSION_PATH][0]
+                  for key,wanted in ((b"WORLD",b"3"),(b"MAJOR",b"4"),(b"MINOR",b"0")):
+                      need(re.findall(rb"(?m)^#define[ \t]+EIGEN_"+key+rb"_VERSION[ \t]+([^\r\n]+)\r?$",version)==[wanted])
+                  need(all(files[key][1]==oid for key,oid in tree.COPYING.items()) and
+                       len(tree.EXECUTABLE_HEADER_OBJECTS)==9 and
+                       all(files[key][1]==oid for key,oid in tree.EXECUTABLE_HEADER_OBJECTS.items()))
+                  need(not blocked and full(os.fstat(afd))==stable_archive and full(archive_path.lstat())==stable_archive and
+                       full(os.fstat(rfd))==stable_receipt and full(receipt_path.lstat())==stable_receipt and
+                       output_bytes(archive_path,afd,aid,LIMIT)==raw and output_bytes(receipt_path,rfd,rid,1024)==receipt)
+                  reprove()
+                  need(full(version_path.lstat())==version_identity and full(verr_path.lstat())==version_error_identity and
+                       list(candidate_parent.iterdir())==[candidate] and owned_dir(candidate)==candidate_id and
+                       set(os.listdir(root))=={"home","tmp","candidate","curl.version","curl.version.stderr","source.zip","curl.receipt"})
+                  print("SHELFPULSE_EIGEN_OFFICIAL_SELECTED_CONTENT_PASS files=344 dirs=48 bytes="+str(total)+" sha256="+manifest.hexdigest()+" metadata_sha256="+metadata.hexdigest())
+                  print("SHELFPULSE_EIGEN_OFFICIAL_VERSION_NOTICE_MODE_PASS version=3.4.0 notices=7 metadata_exec=9 materialized_nonexec=344 blocked_events=0 rights=HOLD")
+                  print("SHELFPULSE_EIGEN_OFFICIAL_OWNED_EPHEMERAL_STAGE_RETAINED no_cache_no_upload")
+                  print("SHELFPULSE_EIGEN_OFFICIAL_SELECTED_ONLY_NO_RAW_COMMIT_NO_ORIGIN_NO_LOAD_NO_BUILD_RELEASE_HOLD")
+              finally:
+                  os.close(afd); os.close(rfd)
+          try:
+              main()
+          except BaseException:
+              print("SHELFPULSE_EIGEN_OFFICIAL_HOLD stage="+stage+" no_retry",flush=True)
+              if root is not None:
+                  print("SHELFPULSE_EIGEN_OFFICIAL_EPHEMERAL_ROOT_RETAINED no_cache_no_upload",flush=True)
+              sys.exit(1)
+          PY
+      - name: Verify checkout unchanged and no native or model artifacts in checkout
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code --no-ext-diff HEAD --
+          checkout_status="$(git status --porcelain --untracked-files=all)" || exit 1
+          test -z "$checkout_status"
+          test ! -e app/src/main/cpp/third_party
+          test ! -L app/src/main/cpp/third_party
+          tracked_models="$(git ls-files app/src/main/assets/models)" || exit 1
+          test "$tracked_models" = "app/src/main/assets/models/.gitkeep"
+          python3 -B -I - <<'PY'
+          import subprocess
+          from pathlib import Path
+          models=Path("app/src/main/assets/models")
+          keep=models/".gitkeep"
+          if not models.is_dir() or models.is_symlink() or list(models.iterdir())!=[keep] or not keep.is_file() or keep.is_symlink():
+              raise ValueError("model assets HOLD")
+          pins={"scripts/stage_ncnn_archive.py":"eba1b031c3202d8144e015c801a538cc524d1a73","scripts/fetch_native_deps.sh":"e56e1eb21cde237534403329bb5f6b06030c7068","scripts/fetch_native_deps.ps1":"e943ba69b8a3f47b1719080f1fc9c1aab2821cbd","app/src/main/cpp/CMakeLists.txt":"3ae9ca6f2d80843220c5050a527b246c4ddcab52","app/build.gradle.kts":"e89839529d1b42a742577c8af615240e69be980b","app/src/main/cpp/src/jni_bridge.cpp":"7d8f4370bcc2fb9fb1b32ae3660774e29a8ae8a0",".github/workflows/ncnn-fresh-archive-synthetic-qualification.yml":"492aa09322298617ce9f501f41b047016a1f661c",".github/workflows/ncnn-official-fresh-archive-qualification.yml":"1dc53112c99418e892093d140d7707eda48acc97",".github/workflows/android-ci.yml":"81270136adb23fe0cd0e1e861e60c5d2aa01a96c",".github/workflows/android-release.yml":"07ccfdf6400385cdc70b595fcc298c11dc14d95d",".github/workflows/android-ota-packaging.yml":"fb6cfa999cf9bf934a22fa44d2c9324fc50a7e5a",".github/workflows/android-manual-prerelease-packaging.yml":"6e5184e624ebbd95c6d94bcc6821e7e9d0912688","scripts/stage_opencv_archive.py":"890845870f7f9a6cceab896cdac1c66c36ff27cb","scripts/tests/test_stage_opencv_archive.py":"1bb8ec6f39a273449f09aa9a6ee82314e1173f90",".github/workflows/opencv-v34-fresh-synthetic-qualification.yml":"f4aa17fe927e7f71deeff37b3e276adf8a2ddf5c",".github/workflows/opencv-v34-official-fresh-qualification.yml":"bb952f355364a7e0454e693d88cae188490ac887","scripts/stage_eigen_tree.py":"9176f4f2aefaaa2c88732823a0b56cf91033cddd","scripts/tests/test_stage_eigen_tree.py":"324d2721720a6a715aa102053cfba38a987e0232",".github/workflows/eigen-tree-synthetic-qualification.yml":"22627e639b28ab9e8cdec2961f3607e5e3419e32","scripts/stage_eigen_archive.py":"b0a38d57a0ce89430b598d809321b91cb86c2c77","scripts/tests/test_stage_eigen_archive.py":"a33a23b0fded8d6f4ffe591450ef3e8a64a5b91f",".github/workflows/eigen-archive-synthetic-qualification.yml":"8b1bd6a4b96c99de62a052a9747b9377f426b9fd"}
+          for name,digest in pins.items():
+              p=Path(name)
+              if not p.is_file() or p.is_symlink() or subprocess.check_output(
+                      ["git","hash-object","--no-filters",name],text=True).strip()!=digest:
+                  raise ValueError("source integrity HOLD")
+          workflow=Path(".github/workflows/eigen-official-selected-qualification.yml")
+          if not workflow.is_file() or workflow.is_symlink() or subprocess.check_output(
+                  ["git","hash-object","--no-filters",str(workflow)],text=True).strip()!=subprocess.check_output(
+                  ["git","rev-parse","HEAD:"+str(workflow)],text=True).strip():
+              raise ValueError("qualification workflow integrity HOLD")
+          print("SHELFPULSE_EIGEN_OFFICIAL_FINAL_CHECKOUT_SOURCE_NO_NATIVE_ARTIFACTS_PASS")
+          print("SHELFPULSE_EIGEN_OFFICIAL_OTHER_DEPS_CACHE_RELEASE_HOLD")
+          PY
